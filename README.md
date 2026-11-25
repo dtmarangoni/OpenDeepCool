@@ -6,7 +6,7 @@ A Linux app, written in Rust, that drives the 14×14 pixel display of a **DeepCo
 
 ## Status
 
-Pre-alpha. The service, the settings app and the Arch package are built and tested, but no release is published yet; the first alpha comes in Phase 12 (see Install).
+Pre-alpha. The service, the settings app and the Arch package are built and tested, but no release is published yet; the first alpha comes in Phase 13, after the deep review of Phase 12 (see Install).
 
 - **Phase 1** (done, 2026-10-22): DeepCreative 1.2.14 runs under Wine on the target PC and drives the real cooler; every display mode was recorded. See [the report](docs/research/phase1-wine-spike.md).
 - **Phase 2** (done, 2026-10-22): this repository, with agent instructions and a commit guard.
@@ -21,7 +21,8 @@ Pre-alpha. The service, the settings app and the Arch package are built and test
 - **Phase 10** (done, 2026-11-07): the settings app. One GTK4 window mirrors the cooler with a live preview and changes every setting at once, as the service confirms it; it follows the Omarchy theme live and has its own theme elsewhere. Its tests drive the real app through the accessibility interface in an invisible display, against a fake service and against the real one. See [the report](docs/prp/reports/phase-10-settings-app.report.md).
 - **Phase 11** (done, 2026-11-17): the Arch package. One PKGBUILD for the AUR and for a GitHub clone; installing, upgrading and uninstalling leave nothing of OpenDeepCool behind, tested in a rootless throwaway root; the Start at boot switch; `opendeepcool --report` for bug reports; and a full unattended run of every end-to-end check against the installed package on the real cooler, with every row of the parity checklist proven. See [the report](docs/prp/reports/phase-11-packaging-final-validation.report.md).
 - **Phase 11a** (done, 2026-11-24): the owner's review of the settings app, in nine lists. Fans and pump leave the product; the app gets a new header, pages, window size and a Theme card with its own dark and light themes (Dusk and Snowday) and a Default Theme that greys out while the system theme is followed; its tiles go live; the Start at boot switch asks for the password in plain words; two-value pictures are centred on the cooler; the Music modes gain the owner's own emoji. A housekeeping pass over the whole repository closed it: leftovers removed, duplicated tables tied together by tests, large files split into topics. See [the plan](docs/prp/plans/phase-11a-settings-app-ui-review.plan.md) and [the report](docs/prp/reports/phase-11a-settings-app-ui-review.report.md).
-- **Releases** (Phase 12, after the package and its final validation in Phase 11): an alpha, then a beta, each a GitHub pre-release for one month and until its open bugs are fixed; then `v1.0.0`, on GitHub and the AUR.
+- **Phase 12** (in progress, from 2026-11-25): a deep review of the whole project before the alpha. Seven specialists in turn (software architecture, security, Rust, Arch Linux, clean code, UI/UX and an independent code review) each review everything against the official documentation, fix what they can justify and commit it; then an integration check, a final validation against the starting baseline and a final report. Its [plan](docs/prp/plans/phase-12-deep-review.plan.md) and [tracking file](docs/prp/deep-review/deep_review_tracking.md) show where it stands.
+- **Releases** (Phase 13, after the deep review): an alpha, then a beta, each a GitHub pre-release for one month and until its open bugs are fixed; then `v1.0.0`, on GitHub and the AUR.
 
 The [PRD phase table](docs/prp/prds/opendeepcool-lp360.prd.md#implementation-phases) is the only progress record.
 
@@ -53,7 +54,7 @@ The [PRD phase table](docs/prp/prds/opendeepcool-lp360.prd.md#implementation-pha
 
 ## Install
 
-There is no release yet: the first alpha, `0.1.z`, comes in Phase 12. The package builds the signed tag of the release it installs, so these steps work once a tag exists.
+There is no release yet: the first alpha, `0.1.z`, comes in Phase 13. The package builds the signed tag of the release it installs, so these steps work once a tag exists.
 
 From GitHub, on Arch Linux or an Arch-based distribution:
 
@@ -63,7 +64,7 @@ cd OpenDeepCool/packaging/arch
 makepkg -si
 ```
 
-From the AUR, from `v1.0.0` (Phase 12): `yay -S opendeepcool`, or any AUR helper, or clone `https://aur.archlinux.org/opendeepcool.git` and run `makepkg -si` in it. Releases are signed, and the steps to import the signing key come with the first release.
+From the AUR, from `v1.0.0` (Phase 13): `yay -S opendeepcool`, or any AUR helper, or clone `https://aur.archlinux.org/opendeepcool.git` and run `makepkg -si` in it. Releases are signed, and the steps to import the signing key come with the first release.
 
 `makepkg` builds one package with Arch's Rust toolchain and runs the tests first, which takes a few minutes. pacman installs what it needs: GTK 4, PipeWire's tools, polkit and the rest of its dependencies. `nvidia-utils` is optional, for NVIDIA GPUs.
 
