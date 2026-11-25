@@ -9,7 +9,7 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
 | Item | Value |
 |---|---|
 | Overall status | `IN_PROGRESS` |
-| Current sub-phase | 3, software security |
+| Current sub-phase | 4, Rust best practices |
 | Branch | `phase-12-deep-review`, from `main` at `a27d4fa`; not pushed (the guideline, section 7) |
 | Baseline commit | `a27d4fa` (Phase 11a complete) |
 | Started | 2026-11-25 |
@@ -20,9 +20,9 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
 | # | Sub-phase | Objective | Agent | Status | Started | Completed | Report | Commits | Validation |
 |---|---|---|---|---|---|---|---|---|---|
 | 1 | Initial assessment | Understand the project, preserve the owner's changes, establish the baseline, set up the phase and this file | Orchestrator | `COMPLETED` | 2026-11-25 | 2026-11-25 | This file; the plan; the solution review | `a77635d` (the phase's documents and this file's first version); `113ad8f` (this file: Sub-phase 1 closed with the package test's baseline) | [Baseline](#baseline-sub-phase-1-at-a27d4fa) |
-| 2 | Software architecture | Structure, boundaries, dependencies between crates, data flow, failure handling, coherence of design and documents | Subagent 1, software architecture | `COMPLETED_WITH_ISSUES` (three findings wait for the owner: [questions](#questions-for-the-owner) Q1–Q3) | 2026-11-25 | 2026-11-25 | [`architecture-review.md`](architecture-review.md) | `406ed67`, `b4841f2`, `140e94d`, `265f257`, `26a77f9`, `436eb51`, `41ad70d`; the report `5bd9fab`; this file's update is listed in the next | Workspace tests 753 passed, 0 failed, 6 ignored (the baseline's 751 and 2 new); build, clippy, fmt, udev, guard history (403 commits) passed; deny passed with the baseline's 3 warnings; weston tests 181 passed, 1 ignored; `--only app` 30 of 31 (`app_real` deferred, as at the baseline); package 26 of 26 on `41ad70d`. Rerun by the orchestrator on `5bd9fab`: `cargo test --workspace` 753 passed, 0 failed, 6 ignored, 116 suites |
-| 3 | Software security | Privilege boundaries, D-Bus and polkit, the root helpers, sandboxing, input validation, supply chain, privacy | Subagent 2, software security | `IN_PROGRESS` | 2026-11-25 | | [`security-review.md`](security-review.md) | | |
-| 4 | Rust best practices | Idiom, API design, error handling, `unsafe`, lints, tests, workspace configuration, against the official Rust documentation | Subagent 7, Rust | `PENDING` | | | [`rust-review.md`](rust-review.md) | | |
+| 2 | Software architecture | Structure, boundaries, dependencies between crates, data flow, failure handling, coherence of design and documents | Subagent 1, software architecture | `COMPLETED_WITH_ISSUES` (three findings wait for the owner: [questions](#questions-for-the-owner) Q1–Q3) | 2026-11-25 | 2026-11-25 | [`architecture-review.md`](architecture-review.md) | `406ed67`, `b4841f2`, `140e94d`, `265f257`, `26a77f9`, `436eb51`, `41ad70d`; the report `5bd9fab`; this file's update `cb18d0b` | Workspace tests 753 passed, 0 failed, 6 ignored (the baseline's 751 and 2 new); build, clippy, fmt, udev, guard history (403 commits) passed; deny passed with the baseline's 3 warnings; weston tests 181 passed, 1 ignored; `--only app` 30 of 31 (`app_real` deferred, as at the baseline); package 26 of 26 on `41ad70d`. Rerun by the orchestrator on `5bd9fab`: `cargo test --workspace` 753 passed, 0 failed, 6 ignored, 116 suites |
+| 3 | Software security | Privilege boundaries, D-Bus and polkit, the root helpers, sandboxing, input validation, supply chain, privacy | Subagent 2, software security | `COMPLETED_WITH_ISSUES` (four more findings wait for the owner: [questions](#questions-for-the-owner) Q4–Q7) | 2026-11-25 | 2026-11-25 | [`security-review.md`](security-review.md) | `6b49644`, `7792d12`, `6c72ab2`, `a5b4e3f`, `ddabef9`, `adb9ce4`, `48ece20`, `99ab7eb`; the report `eadd3bc`; this file's update is listed in the next | Workspace tests 760 passed, 0 failed, 6 ignored (753 and 7 new); build, clippy, fmt, udev (2 of 2), guard history (413 commits) passed; deny passed with no warning (the baseline's 3 are gone, SEC-01); `--only sensors` 11 of 11; `--only gpu-rank` 6 of 6; package 26 of 26 on `99ab7eb`; `systemd-analyze security --offline` 0.4, 0.4 and 0.6, as before. Not run, their inputs untouched: layer 2, the bindings check, the weston tests, `--only app`. Rerun by the orchestrator on `eadd3bc`: `cargo test --workspace` 760 passed, 0 failed, 6 ignored, 116 suites; clippy and `cargo deny check` passed, no warning |
+| 4 | Rust best practices | Idiom, API design, error handling, `unsafe`, lints, tests, workspace configuration, against the official Rust documentation | Subagent 7, Rust | `IN_PROGRESS` | 2026-11-25 | | [`rust-review.md`](rust-review.md) | | |
 | 5 | Arch Linux best practices | PKGBUILD, install script and hooks, units, sysusers, udev, polkit, D-Bus policy, file layout, against the Arch Wiki and Arch's package guidelines | Subagent 6, Arch Linux | `PENDING` | | | [`arch-linux-review.md`](arch-linux-review.md) | | |
 | 6 | Clean code and design patterns | Modularity, reuse, duplication, naming, size, abstractions and patterns | Subagent 3, clean code and design patterns | `PENDING` | | | [`clean-code-review.md`](clean-code-review.md) | | |
 | 7 | UI/UX | The settings app's usability, accessibility, consistency and polish, through the design first | Subagent 5: the `ui-ux-designer` agent, then its implementer (plan D7) | `PENDING` | | | [`ui-ux-review.md`](ui-ux-review.md) | | |
@@ -91,25 +91,59 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
   - `cargo test --workspace` was rerun on `5bd9fab`: 753 passed, 0 failed, 6 ignored, the same as the agent's.
 - Sub-phase 3 started: Subagent 2 (software security), with the leads below.
 
+### Sub-phase 3: software security (2026-11-25)
+
+- Subagent 2 reviewed the threat model against what is built, the privilege boundaries, the three units' sandboxes, D-Bus and polkit, the code that runs as root (the GPU helper's `unsafe` included), input handling, files and permissions, privacy, the supply chain and the commit guard. Its verdict: the security design is strong and built as designed. No Critical or High finding; 2 Medium and 13 Low (SEC-01 to SEC-15).
+- **Fixed** in eight commits:
+  - SEC-01 (`ddabef9`, Medium): `deny.toml` sets the unmaintained and unsound scopes to every crate of the graph. Since cargo-deny 0.19 and 0.22, both covered only the workspace's direct dependencies by default, which is also why the baseline's three ignores matched nothing; the ignores stay, because they apply again.
+  - SEC-02 (`adb9ce4`, Medium): the guard checks the lines of a message that start with `#`, which git keeps for `-m` and `-F` messages: in the hook up to git's scissors line, and recorded messages whole at push.
+  - SEC-03 (`6b49644`): `AttachAudio()` asks polkit first, so a caller it refuses isn't told whether a Music mode is shown; a new test calls all 20 methods from a refused caller; `dbus.md` says so.
+  - SEC-04 (`a5b4e3f`): the GPU-rank unit names `StateDirectoryMode=0700`, so its runs no longer set the shared state directory to systemd's default 0755.
+  - SEC-05 (`6c72ab2`): an energy counter above its own range starts a new interval, with dashes, instead of an overflow that stopped the service; `sensors.md` says so.
+  - SEC-06 (`48ece20`): the guard checks file names and the names of pushed branches and tags.
+  - SEC-07 (`99ab7eb`, the baseline's lead): the Phase 11a report names this PC's devices by role; the agent found no other such slip in the committed documents.
+  - SEC-14 (`7792d12`, the ARC-03 lead): a test proves that a caller whose polkit checks never answer holds up no other caller.
+
+  Each fix's test or check was shown to fail before it. The report is `eadd3bc`; its Appendix A drafts the entry-points table's "Phase 12 update" (Q3), not applied.
+- **For the owner:** Q4–Q7 are new (SEC-03's order, SEC-08, SEC-10, SEC-12); Q1 and Q2 carry new evidence (SEC-14, SEC-15); Q3's draft is ready. **Left as notes:** SEC-09 (an optional hardening, offered to the Rust specialist), SEC-11 (the accepted design for the development PC), SEC-13 (the release key waits for Phase 13).
+- **Behaviour that changed**, each for a defect the report proves: a refused caller gets `NotAuthorized` from `AttachAudio()` outside the Music modes, where it got `AudioNotWanted`; an out-of-range energy counter shows dashes for a second instead of stopping the service; the state directory stays 0700; the audit and the guard refuse more. The frames, the contract's names, methods and errors, the settings keys, the polkit action ids and the installed paths are as before.
+- **Q4 checked against the record:** a Phase 9 test comment credited the owner (2026-10-26) with refusing outside the Music modes "before polkit is asked". OV-05's Outcome and the Phase 9 plan's own citation give that decision as sound only in the Music modes; the order is one of the plan's implementation steps, and `dbus.md`'s rule from the same day says every call is checked with polkit and no remote or inactive session reads anything. The change follows the owner's rules, so Q4 only asks the owner to confirm.
+- **Stopped once by the usage limit:** 12 minutes in, the account's usage limit ended the agent's run after 51 read-only tool calls and before any change: the tree was clean at `cb18d0b`, with no commit of its own. After the reset, about 2 h 40 min later, the same agent was resumed with its whole conversation: it checked `git status` first and went on from its last step. Nothing was lost; it re-read only a few files.
+- **The orchestrator's verification:**
+  - the nine commits are on the branch, the tree is clean and nothing is stashed;
+  - every commit staged its files by path and went through the guard, with no `--no-verify`, amend, rebase, reset, stash or push in this repository; the guard refused one first attempt for formatting, which was formatted and committed;
+  - the commands that look like exceptions ran in throwaway repositories in the agent's scratchpad (`git config`, a `--no-verify` commit and a push to a local bare repository), to show the old guard let a `#` line through; to build the old guard, the agent swapped its own uncommitted guard files with HEAD's and back, from copies in its scratchpad;
+  - every commit has the repository's identity and no attribution line;
+  - the agent ran no system command: no `sudo`, `pkexec`, `pacman`, systemctl change, `odc-dev setup` or teardown, or `--dev-interface`; its checks of this PC were read-only (`systemd-analyze security --offline`, `systemctl show`, `stat`, `getfacl`);
+  - the added lines name no driver, device, path or other fact about this PC (the new tests' PCI address and listed values are fixtures);
+  - the report has the guideline's twelve sections; the Phase 11a report, a completed phase's record, was changed only to remove the privacy slip, as the rules allow;
+  - reruns on `eadd3bc`: `cargo test --workspace` 760 passed, 0 failed, 6 ignored, 116 suites, the same as the agent's; `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo deny check` passed with no warning.
+- Sub-phase 4 started: Subagent 7 (Rust), with the leads below.
+
 ## Leads for the specialists
 
 From the baseline and the finished sub-phases. Each is the named specialist's to judge; none is a finding yet.
 
 | Lead | From | For |
 |---|---|---|
-| `deny.toml` ignores three advisories that match no crate any more | Baseline | Security |
-| The Phase 11a report names one of this PC's drivers in two lists of capabilities (solution review P12-10; AGENTS.md rule 10, drivers tied to the owner's PC) | Baseline | Security |
+| `deny.toml` ignores three advisories that match no crate any more | Baseline | Security: judged in SEC-01 (the default scopes were the cause; the ignores stay) |
+| The Phase 11a report names one of this PC's drivers in two lists of capabilities (solution review P12-10; AGENTS.md rule 10, drivers tied to the owner's PC) | Baseline | Security: fixed, SEC-07 |
 | `Cargo.toml`'s comment still says Phase 12 for the alpha | Baseline | Rust (plan D6) |
 | The PKGBUILD's two comments and `packaging/FILES.md` still say Phase 12 for the releases | Baseline | Arch Linux (plan D6) |
 | Phase 11a's housekeeping left several large files unsplit and some changes undone on purpose, each with its reason (its report, "After the housekeeping"): read before proposing them again | Baseline | Clean code, Rust (the architecture review proposed none of them again) |
-| The D-Bus side waits on polkit without a time limit and is outside the watchdog: the availability side (Q1 waits for the owner) | ARC-03 | Security |
-| A lost bus ends the service with a core dump, which in a Music mode holds the latest sound window: who can read it (Q2 waits for the owner) | ARC-05 | Security |
-| The entry-points table, rule 5's reference, has stale rows: draft its "Phase 12 update" in the report, applied only with the owner's OK (Q3) | ARC-06 | Security |
+| The D-Bus side waits on polkit without a time limit and is outside the watchdog: the availability side (Q1 waits for the owner) | ARC-03 | Security: judged in SEC-14 (evidence for Q1) |
+| A lost bus ends the service with a core dump, which in a Music mode holds the latest sound window: who can read it (Q2 waits for the owner) | ARC-05 | Security: judged in SEC-15 (evidence for Q2) |
+| The entry-points table, rule 5's reference, has stale rows: draft its "Phase 12 update" in the report, applied only with the owner's OK (Q3) | ARC-06 | Security: drafted in its report's Appendix A (Q3) |
 | A failed `READY=1` leaves no journal line; a test needs `sd_notify` to take its socket as an argument | ARC-11 | Rust |
 | The service's `Sensors` port repeats `odc_sensors::Readings` | ARC-12 | Clean code |
 | Three shipped programs each write their own journal lines (the architecture review would leave it) | ARC-13 | Clean code |
 | The parity checklist's test checks that the spec files its `replaced:` rows link to exist, so renaming such a file skips the guard's checks | ARC-02 | Code review |
 | The new packaging test panics on a path dependency outside the workspace, on purpose | ARC-01 | Code review |
+| The settings and ranking files are checked by path, then opened by path; an optional hardening (open with `O_NOFOLLOW` and `O_NONBLOCK`, check the opened file, read at most the limit plus one), since no privilege boundary is crossed | SEC-09 | Rust |
+| A counter's wrap overflowed and stopped the service (`overflow-checks` with `panic = "abort"`): the same pattern may exist elsewhere | SEC-05 | Rust |
+| The GPU-rank unit lacked the state directory's mode: check every unit's directories and modes against systemd.exec(5) and `packaging/FILES.md` | SEC-04 | Arch Linux |
+| The PKGBUILD's `validpgpkeys` and checksum stay empty until Phase 13's first release, and the build fails closed until then: leave them | SEC-13 | Arch Linux |
+| Review the security fixes on their own: the guard's message checks (git's comment character, the scissors line, the `--cleanup` modes) and name checks, and the refusal test's method table, which must grow with the contract | SEC-02, SEC-03, SEC-06 | Code review |
 
 ## Outstanding issues and blockers
 
@@ -117,15 +151,19 @@ From the baseline and the finished sub-phases. Each is the named specialist's to
 |---|---|---|---|
 | 1 | The real-cooler checks need the owner's password | The owner, in Sub-phase 10 | Deferred (plan D1) |
 | 2 | Configuration comments still name Releases as Phase 12 | The Rust and Arch Linux specialists | Open (plan D6) |
-| 3 | ARC-03, ARC-05 and ARC-06 need the owner's decision before anything is changed (plan, first invariant) | The owner ([questions](#questions-for-the-owner) Q1–Q3) | Open |
+| 3 | ARC-03, ARC-05, ARC-06, SEC-08, SEC-10 and SEC-12 need the owner's decision before anything is changed (plan, first invariant); SEC-03's change needs the owner's confirmation | The owner ([questions](#questions-for-the-owner) Q1–Q7) | Open |
 
 ## Questions for the owner
 
-Collected from the specialists' reports. They are put to the owner once, in Sub-phase 9, together, unless one blocks a sub-phase before then (the guideline, section 8: questions only when a decision prevents safe and correct execution). Until the owner answers, nothing they cover is changed.
+Collected from the specialists' reports. They are put to the owner once, in Sub-phase 9, together, unless one blocks a sub-phase before then (the guideline, section 8: questions only when a decision prevents safe and correct execution). Until the owner answers, nothing they cover is changed. Q4 is the exception: it asks the owner to confirm a change already made under the owner's own rule.
 
 | # | From | Question | The specialist's recommendation |
 |---|---|---|---|
-| Q1 | ARC-03 | Should the service's own D-Bus calls get a time limit, so that a polkit check that never answers becomes a refused call with a journal line? And should the D-Bus side's once-a-second check count as progress for the watchdog? Today the watchdog sees only the device and sensor threads (solution review P7-01), while OV-03's outcome says every thread | Yes to both; the PRD's service model then names the D-Bus side among the watched threads |
-| Q2 | ARC-05 | Should the service end with an error line and a failure exit when its bus connection ends, instead of a panic and a core dump? systemd restarts it the same way | Yes; panics stay for bugs |
-| Q3 | ARC-06 | May the entry-points table in `project-overview.review.md` get a dated "Phase 12 update" for its stale rows, as its Phase 11a update did? | Yes; the security specialist drafts it in its report |
+| Q1 | ARC-03 | Should the service's own D-Bus calls get a time limit, so that a polkit check that never answers becomes a refused call with a journal line? And should the D-Bus side's once-a-second check count as progress for the watchdog? Today the watchdog sees only the device and sensor threads (solution review P7-01), while OV-03's outcome says every thread. The security review adds (SEC-14): a caller who may not use OpenDeepCool can't stall the D-Bus side, as a test proves; only a polkit that stops answering everyone would | Yes to both (both reviews); the PRD's service model then names the D-Bus side among the watched threads |
+| Q2 | ARC-05 | Should the service end with an error line and a failure exit when its bus connection ends, instead of a panic and a core dump? systemd restarts it the same way. The security review adds (SEC-15): the service's core dumps are readable by root alone, so the sound window they may hold exposes nothing beyond root | Yes, for a clear journal rather than for privacy; panics stay for bugs, and core dumps stay on (both reviews) |
+| Q3 | ARC-06 | May the entry-points table in `project-overview.review.md` get a dated "Phase 12 update" for its stale rows, as its Phase 11a update did? | Yes, as drafted in the security review's Appendix A |
+| Q4 | SEC-03 | `6b49644` makes `AttachAudio()` ask polkit before it checks the mode, so a caller polkit refuses learns nothing of the state. A Phase 9 test comment had credited the owner (2026-10-26) with the order "refused before polkit is asked"; the record gives that decision as sound only in the Music modes (OV-05; the Phase 9 plan), and `dbus.md` says every call is checked. Was the order meant too? | Keep polkit first, the contract's rule for every call; if the order was meant, Sub-phase 9 puts it back |
+| Q5 | SEC-08 | Should the service limit its journal lines for refused calls: the first from each caller, then at most one a minute with a count? Today any local account can make it log up to journald's per-service limit (10,000 lines in 30 s), which pushes its other lines out | Yes |
+| Q6 | SEC-10 | Should a watcher that keeps failing its check give up its slot to a new caller when a cap (8 per user, 32 in all) is reached? | No change for a PC with one user at a time; revisit if several accounts share one |
+| Q7 | SEC-12 | Should CI's three checkouts get `persist-credentials: false`, and its cargo commands `--locked`, applied at the phase's sign-off, where a CI run proves them? | Yes |
 | Note | ARC-02 | Since `140e94d`, a commit that touches only the README runs the guard's checks, about two and a half minutes, because two packaging tests read it | Keep it (P5-08's rule); otherwise the README leaves the list and its two tests run only with code |
