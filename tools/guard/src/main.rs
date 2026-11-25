@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use checks::{
-    Sensitive, check_file, check_identity, check_message, check_recorded, runs_rust_checks,
+    Sensitive, check_file, check_identity, check_message, check_recorded, check_ref,
+    runs_rust_checks,
 };
 use git::{binary_paths, git, git_text, nul_fields};
 
@@ -190,12 +191,14 @@ fn pre_push(remote: &str) -> Result<Vec<String>, String> {
     for line in io::stdin().lock().lines() {
         let line = line.map_err(|e| format!("the refs to push: {e}"))?;
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let [local_ref, local_sha, _remote_ref, remote_sha] = fields.as_slice() else {
+        let [local_ref, local_sha, remote_ref, remote_sha] = fields.as_slice() else {
             continue;
         };
+        // A deletion publishes nothing new.
         if is_zero(local_sha) {
             continue;
         }
+        problems.extend(check_ref(remote_ref, &sensitive));
         let mut tip = local_sha.to_string();
         if local_ref.starts_with("refs/tags/")
             && git_text(&["cat-file", "-t", local_sha])?.trim() == "tag"

@@ -216,6 +216,34 @@ fn a_binary_a_listed_value_or_a_local_file_is_refused_at_commit() {
     );
 }
 
+// A file's name and a pushed branch's name are published as much as a file's text (Phase 12
+// security review, SEC-06). Before, the guard read only the text, and let both through.
+#[test]
+fn a_listed_value_in_a_file_name_or_a_pushed_ref_name_is_refused() {
+    let repo = Repo::new("file-name");
+    let file = format!("notes-{LISTED}.txt");
+    refused(
+        &repo.commit(&file, "nothing private here\n", &[], &[]),
+        "its name contains a sensitive value",
+    );
+    let out = repo.git(&["commit", "-q", "--no-verify", "-m", "a change"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    refused(
+        &repo.git(&["push", "-q", "origin", "main"], &[]),
+        "its name contains a sensitive value",
+    );
+
+    let repo = Repo::new("ref-name");
+    assert!(repo.commit("a.txt", "x\n", &[], &[]).status.success());
+    let branch = format!("fix-{LISTED}");
+    repo.ok(&["branch", &branch]);
+    refused(
+        &repo.git(&["push", "-q", "origin", &branch], &[]),
+        "its name contains a sensitive value",
+    );
+    repo.ok(&["push", "-q", "origin", "main"]);
+}
+
 #[test]
 fn a_listed_value_in_the_message_is_refused_at_commit() {
     let repo = Repo::new("message");

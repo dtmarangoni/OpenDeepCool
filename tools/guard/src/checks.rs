@@ -143,9 +143,26 @@ pub fn check_recorded(what: &str, message: &str, sensitive: &Sensitive) -> Vec<S
     }
 }
 
-/// A file about to be committed or pushed.
+/// A ref a push publishes, by its name on the remote: no listed value in the name, which the
+/// remote shows to everyone (Phase 12 security review, SEC-06).
+pub fn check_ref(name: &str, sensitive: &Sensitive) -> Vec<String> {
+    match sensitive.hit(name) {
+        Some(hit) => vec![format!(
+            "{name}: its name contains a sensitive value (\"{hit}\")"
+        )],
+        None => Vec::new(),
+    }
+}
+
+/// A file about to be committed or pushed: its name, which the repository publishes too (SEC-06),
+/// then its kind, its size and its text.
 pub fn check_file(path: &str, content: &[u8], binary: bool, sensitive: &Sensitive) -> Vec<String> {
     let lower = path.to_lowercase();
+    if let Some(hit) = sensitive.hit(path) {
+        return vec![format!(
+            "{path}: its name contains a sensitive value (\"{hit}\")"
+        )];
+    }
     if LOCAL_ONLY.iter().any(|dir| path.starts_with(dir)) {
         return vec![format!("{path}: a local-only folder")];
     }
@@ -254,6 +271,18 @@ mod tests {
                 false,
                 "sensitive value",
             ),
+            (
+                "docs/SecretSerial123-notes.txt",
+                b"x",
+                false,
+                "its name contains a sensitive value",
+            ),
+            (
+                "img-secretserial123.png",
+                b"\x89PNG\0",
+                true,
+                "its name contains a sensitive value",
+            ),
         ];
         for (path, content, binary, reason) in refused {
             let problems = check_file(path, content, binary, &s);
@@ -294,6 +323,15 @@ mod tests {
         assert!(!is_scissors(
             "a b ------------------------ >8 ------------------------"
         ));
+    }
+
+    #[test]
+    fn a_pushed_ref_s_name_holds_no_listed_value() {
+        let s = sensitive();
+        assert!(check_ref("refs/heads/main", &s).is_empty());
+        assert!(check_ref("refs/tags/v0.1.0", &s).is_empty());
+        let named = check_ref("refs/heads/fix-SECRETSERIAL123", &s);
+        assert!(named[0].contains("its name contains a sensitive value"));
     }
 
     #[test]
