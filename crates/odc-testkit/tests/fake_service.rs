@@ -11,8 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_core::Stream;
-use odc_ipc::{BUS_NAME, CoolerState, Error, OpenDeepCoolProxy, State};
+use odc_ipc::{BUS_NAME, CoolerState, Error, INTERFACE, OBJECT_PATH, OpenDeepCoolProxy, State};
 use odc_testkit::bus::{PrivateBus, within};
+use odc_testkit::contract;
 use odc_testkit::fake_service::{CALL_LOG, FakeService, STATE_FILE};
 use zbus::fdo::DBusProxy;
 use zbus::message::Type;
@@ -140,6 +141,27 @@ fn it_serves_the_file_s_state_and_logs_every_call() {
             "GetState()",
         ]
     );
+}
+
+/// The fake serves the contract's main interface member for member, as `docs/spec/dbus.md`
+/// writes it, the check the service's own introspection passes: the settings app's layer 4
+/// scenarios run against the fake, so a fake that drifted from the contract would prove the app
+/// against an interface the service doesn't have.
+#[test]
+fn its_interface_is_the_contract_s() {
+    let dir = dir("contract");
+    let bus = PrivateBus::start(&dir.join("bus")).expect("the bus");
+    let _fake = FakeService::start(bus.address(), &dir).expect("the fake");
+    write(&dir, ON, &state(7));
+    logged(&dir, "state 1");
+    zbus::block_on(async {
+        let conn = connect(&bus).await;
+        let served = contract::introspect(&conn, OBJECT_PATH).await;
+        assert_eq!(
+            contract::members(&served, INTERFACE),
+            contract::members(&contract::dbus_md(), INTERFACE)
+        );
+    });
 }
 
 #[test]

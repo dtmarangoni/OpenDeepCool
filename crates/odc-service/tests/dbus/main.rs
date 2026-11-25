@@ -80,6 +80,8 @@ use odc_testkit::bus::{PrivateBus, sleep, within};
 
 use odc_testkit::capture::read_recording;
 
+use odc_testkit::contract::{dbus_md, introspect, members};
+
 use zbus::message::Header;
 
 use zbus::wire::OwnedVariant;
@@ -453,77 +455,6 @@ fn keys(changes: &HashMap<String, OwnedVariant>) -> Vec<String> {
     let mut keys: Vec<String> = changes.keys().cloned().collect();
     keys.sort();
     keys
-}
-
-/// The members of `interface` in an introspection document, each on one line with its
-/// arguments, sorted: `<x/>` and `<x></x>` alike, whitespace and attribute order ignored.
-fn members(xml: &str, interface: &str) -> Vec<String> {
-    let start = xml
-        .find(&format!("<interface name=\"{interface}\">"))
-        .unwrap_or_else(|| panic!("{interface} in {xml}"));
-    let body = &xml[start..];
-    let body = &body[..body.find("</interface>").expect("the interface's end")];
-    let mut members = Vec::new();
-    let mut current: Option<String> = None;
-    for tag in body.split('<').skip(1) {
-        let tag = tag.split('>').next().expect("a tag").trim();
-        let closing = tag.starts_with('/');
-        let empty = tag.ends_with('/');
-        let tag = tag.trim_matches('/').trim();
-        let (name, rest) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
-        let attributes: HashMap<&str, &str> = rest
-            .split('"')
-            .collect::<Vec<_>>()
-            .chunks(2)
-            .filter_map(|pair| match pair {
-                [key, value] => Some((key.trim().trim_end_matches('='), *value)),
-                _ => None,
-            })
-            .collect();
-        match (name, closing) {
-            ("method" | "signal" | "property", false) => {
-                let line = format!("{name} {}", attributes["name"]);
-                if empty {
-                    members.push(line);
-                } else {
-                    current = Some(line);
-                }
-            }
-            ("method" | "signal" | "property", true) => members.extend(current.take()),
-            ("arg", _) => {
-                let line = current.as_mut().expect("an argument inside a member");
-                line.push_str(&format!(
-                    " [{} {} {}]",
-                    attributes.get("direction").unwrap_or(&"-"),
-                    attributes.get("name").unwrap_or(&"-"),
-                    attributes["type"]
-                ));
-            }
-            (other, _) => assert!(
-                matches!(other, "interface" | "!--"),
-                "an unexpected element {other} in {interface}"
-            ),
-        }
-    }
-    members.sort();
-    members
-}
-
-fn dbus_md() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/dbus.md");
-    fs::read_to_string(path).expect("docs/spec/dbus.md")
-}
-
-async fn introspect(conn: &Connection, path: &str) -> String {
-    zbus::fdo::IntrospectableProxy::builder(conn)
-        .destination(BUS_NAME)
-        .path(path)
-        .build()
-        .await
-        .expect("a proxy")
-        .introspect()
-        .await
-        .expect("the introspection")
 }
 
 /// polkit's authority, faked on a peer-to-peer connection: it keeps every question and its
