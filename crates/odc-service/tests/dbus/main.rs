@@ -28,7 +28,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use std::sync::{Arc, Mutex, RwLock};
 
-use std::task::Poll;
+use std::task::{Poll, Waker};
 
 use std::time::Duration;
 
@@ -138,11 +138,14 @@ async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     .await
 }
 
-/// polkit, faked: every caller passes unless refused; every question asked is kept.
+/// polkit, faked: every caller passes unless refused; every question asked is kept. The
+/// questions of a caller held back get no answer until the test lets them through.
 #[derive(Clone, Default)]
 struct FakePolkit {
     refused: Arc<Mutex<HashSet<String>>>,
     asked: Arc<Mutex<Vec<(String, Action)>>>,
+    /// The callers held back, and the questions waiting for an answer.
+    held: Arc<Mutex<(HashSet<String>, Vec<Waker>)>>,
 }
 
 impl FakePolkit {
@@ -151,6 +154,21 @@ impl FakePolkit {
             .lock()
             .expect("refused")
             .insert(name.to_owned());
+    }
+
+    /// Answers none of `name`'s questions until [`FakePolkit::answer`]: a check that never
+    /// comes back.
+    fn hold(&self, name: &str) {
+        self.held.lock().expect("held").0.insert(name.to_owned());
+    }
+
+    /// Answers every question held back, and holds no caller any more.
+    fn answer(&self) {
+        let mut held = self.held.lock().expect("held");
+        held.0.clear();
+        for waker in held.1.drain(..) {
+            waker.wake();
+        }
     }
 
     fn allow(&self, name: &str) {
@@ -175,6 +193,16 @@ impl Authorizer for FakePolkit {
                 .lock()
                 .expect("asked")
                 .push((sender.to_owned(), action));
+            poll_fn(|cx| {
+                let mut held = self.held.lock().expect("held");
+                if held.0.contains(sender) {
+                    held.1.push(cx.waker().clone());
+                    Poll::Pending
+                } else {
+                    Poll::Ready(())
+                }
+            })
+            .await;
             Ok(!self.refused.lock().expect("refused").contains(sender))
         })
     }

@@ -99,3 +99,84 @@ fn every_method_refuses_a_caller_polkit_refuses_and_tells_it_nothing() {
         });
     }
 }
+
+/// How many calls the held caller sends.
+const HELD_CALLS: usize = 50;
+
+// The availability side of the architecture review's ARC-03 (Phase 12 security review, SEC-14):
+// zbus runs each method call in a task of its own (zbus 6.2's object server, `spawn` on by
+// default), so a caller whose polkit checks never come back keeps only its own calls waiting.
+// The user at the PC still reads, changes and gets their signal and their frames as usual, however
+// many such calls another caller sends without waiting for their replies.
+#[test]
+fn checks_that_never_answer_keep_only_their_own_calls_waiting() {
+    let h = Harness::start(
+        "held-checks",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+    );
+    zbus::block_on(async {
+        let (held, user, watcher, framer) = (
+            h.client().await,
+            h.client().await,
+            h.client().await,
+            h.client().await,
+        );
+        watcher.main.watch().await.expect("watches");
+        framer.main.watch_frames().await.expect("watches frames");
+        let mut changes = watcher
+            .main
+            .receive_state_changed()
+            .await
+            .expect("a stream");
+        let mut frames = framer.main.receive_frame().await.expect("a stream");
+        h.polkit.refuse(&held.name());
+        h.polkit.hold(&held.name());
+        for _ in 0..HELD_CALLS {
+            let call = zbus::Message::method_call(OBJECT_PATH, "SetMode")
+                .destination(BUS_NAME)
+                .interface(INTERFACE)
+                .with_flags(zbus::message::Flags::NO_REPLY_EXPECTED)
+                .build(&(2_u32,))
+                .expect("a call");
+            held.conn.send(&call).await.expect("sent");
+        }
+        assert!(
+            soon(|| h.polkit.asked(&held.name()).len() == HELD_CALLS).await,
+            "every held call waits on polkit"
+        );
+        let state = within(WAIT, user.main.get_state())
+            .await
+            .expect("GetState answered in time")
+            .expect("the state");
+        assert_eq!(state_of(&state).mode, Some(1));
+        within(WAIT, user.main.set_mode(3))
+            .await
+            .expect("SetMode answered in time")
+            .expect("mode 3");
+        let (keys, state) = next_changes(&mut changes, WAIT)
+            .await
+            .expect("StateChanged");
+        assert_eq!(keys, ["Mode"]);
+        assert_eq!(state.mode, Some(3));
+        h.frame(lit(7));
+        assert_eq!(next_frame(&mut frames, WAIT).await, Some(lit(7)));
+        // Once polkit answers, each held call is refused and changes nothing.
+        h.polkit.answer();
+        let refused = format!("SetMode(2) from {} refused", held.name());
+        assert!(
+            soon(|| {
+                h.journal
+                    .lines()
+                    .iter()
+                    .filter(|(_, line)| line.starts_with(&refused))
+                    .count()
+                    == HELD_CALLS
+            })
+            .await,
+            "every held call refused"
+        );
+        assert_eq!(h.saved_settings().mode, 3);
+    });
+}
