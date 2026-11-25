@@ -164,7 +164,7 @@ After a reboot, with no action from the owner, the LP360 shows the configured Lo
 
 **Architecture Notes**
 
-- **Rust workspace**, split by concern (names finalised in the plans):
+- **Rust workspace**, split by concern (the crates as built, with what each holds, are in AGENTS.md's Repository layout):
   - protocol: frame encoding and checksum (pure code)
   - sensors
   - renderers: mode → 14×14 frames (pure code)
@@ -172,7 +172,7 @@ After a reboot, with no action from the owner, the LP360 shows the configured Lo
   - GTK4 settings app
 
   The pure parts can be unit-tested without hardware.
-- **Device**: hidraw, through the `hidapi` crate or direct `/dev/hidraw` writes (chosen in the plan). The community projects document this "draw frame" message:
+- **Device**: hidraw, by direct writes to the cooler's `/dev/hidraw` node, found by its USB ID in sysfs (the Phase 5 plan chose them over the `hidapi` crate, which would add a native library and a second way of finding the device). The community projects document this "draw frame" message:
   - a 64-byte report with report ID `16`
   - header `104 1 5 29 1`
   - 28 pixel bytes: 14 columns × 2, odd rows then even rows, 7 bits each
@@ -188,7 +188,7 @@ After a reboot, with no action from the owner, the LP360 shows the configured Lo
   - GPU temperature, usage and power: the chosen GPU's driver. `amdgpu` through hwmon and its DRM busy-percent file; NVIDIA through NVML, because its driver has no hwmon; other drivers where their documentation gives the reading
   - RAM: `/proc/meminfo`
 
-  Nothing else is read: these are the display's seven values and the cooler's two speeds (owner, 2026-10-23).
+  Nothing else is read: these are the display's seven values (owner, 2026-10-23; the cooler's two speeds, read until then, left with the fans and pump, owner, 2026-11-18).
 
   Look devices up by name or driver, never by hwmon/DRM index, because indexes change between boots.
 - **Sensor architecture: ports and adapters** (owner, 2026-10-22). The display logic never touches files or drivers, so a driver change or new hardware means a new rule row, not new display code.
@@ -219,7 +219,7 @@ After a reboot, with no action from the owner, the LP360 shows the configured Lo
     - The helper waits for events (the service wanting sound, the service starting, the active session changing) instead of polling.
     - It doesn't run for system accounts.
     - Nobody sets it up by hand.
-- **Music Mode**: while a Music mode is shown, and only then (owner, 2026-10-26), the audio helper captures the monitor of the default audio output through PipeWire. It takes everything the PC plays there, not only the sound tagged as music, as DeepCreative takes its default output's loopback on Windows (owner, 2026-11-05, after the Phase 9 research; Open Questions). The plan decides whether the FFT runs in the helper or the service, and chooses the crates. The spectrum imitates Winamp's classic analyser: its bands span the whole audible range (user reports on the Winamp forums: tones up to about 15 kHz still show at its right edge), here across 14 columns. The owner chose its behaviour on 2026-10-25 from a preview page: bars and peak dots that fall with Winamp's falloff stops and defaults (moderate bars, 0.6 s; slow peaks), both adjustable, and peaks that can be switched off ([music spec](../../spec/music.md#opendeepcools-spectrum-precisely)); the tests check it automatically. The bars' size and position follow DeepCreative's layout.
+- **Music Mode**: while a Music mode is shown, and only then (owner, 2026-10-26), the audio helper captures the monitor of the default audio output through PipeWire. It takes everything the PC plays there, not only the sound tagged as music, as DeepCreative takes its default output's loopback on Windows (owner, 2026-11-05, after the Phase 9 research; Open Questions). The FFT runs in the service's engine, with `odc-render`'s analysis (the `realfft` crate), so every rule that decides a pixel stays in one pure crate, which the app's tiles draw with too (Phase 9 plan); the helper only hands over the sound. The spectrum imitates Winamp's classic analyser: its bands span the whole audible range (user reports on the Winamp forums: tones up to about 15 kHz still show at its right edge), here across 14 columns. The owner chose its behaviour on 2026-10-25 from a preview page: bars and peak dots that fall with Winamp's falloff stops and defaults (moderate bars, 0.6 s; slow peaks), both adjustable, and peaks that can be switched off ([music spec](../../spec/music.md#opendeepcools-spectrum-precisely)); the tests check it automatically. The bars' size and position follow DeepCreative's layout.
 - **Settings app ↔ service**: the D-Bus system bus (owner, 2026-10-24), through the pure-Rust `zbus` crate. Before the app exists (Phases 7–9), settings are changed with the generic `busctl` tool, so OpenDeepCool needs no command line of its own. polkit identifies the caller by its bus name (`system-bus-name` subject).
   - **Only the user at the PC uses OpenDeepCool** (owner, 2026-10-26, replacing the read-only access of 2026-10-23). The user of the active local session reads the state, sees the preview and changes settings without a password. A remote or inactive session can do nothing: polkit refuses it every read, watch and change (`allow_active` only). Nothing is broadcast: the service has no readable D-Bus properties, and its state changes and frames go as signals addressed to each authorized watcher alone, re-checked every second (Phase 7 and Phase 10 plans).
   - One user at a time (owner, 2026-10-26): OpenDeepCool is for a PC with one seat, used by one person at a time. Only the active user needs access to the cooler, and nothing is designed for simultaneous users.
