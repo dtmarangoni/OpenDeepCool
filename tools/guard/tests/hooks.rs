@@ -225,6 +225,43 @@ fn a_listed_value_in_the_message_is_refused_at_commit() {
     refused(&out, "the commit message contains a sensitive value");
 }
 
+// A message given with `-m` keeps its `#` lines (git-commit(1), `--cleanup`), so they are checked
+// at commit and at push like any other line (Phase 12 security review, SEC-02). Before, both
+// hooks skipped them, and this commit reached the remote.
+#[test]
+fn a_listed_value_on_a_hash_line_of_the_message_is_refused_at_commit_and_at_push() {
+    let repo = Repo::new("message-hash-line");
+    repo.write("a.txt", "x\n");
+    repo.ok(&["add", "a.txt"]);
+    let hidden = format!("# {LISTED}");
+    let out = repo.git(&["commit", "-q", "-m", "a change", "-m", &hidden], &[]);
+    refused(&out, "the commit message contains a sensitive value");
+
+    let out = repo.git(
+        &[
+            "commit",
+            "-q",
+            "--no-verify",
+            "-m",
+            "a change",
+            "-m",
+            &hidden,
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    let recorded = repo.git(&["log", "-1", "--format=%B"], &[]);
+    assert!(
+        said(&recorded).contains(&hidden),
+        "git kept the line: {}",
+        said(&recorded)
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "main"], &[]),
+        "message contains a sensitive value",
+    );
+}
+
 #[test]
 fn what_skipped_pre_commit_is_refused_at_push() {
     let repo = Repo::new("push-identity");

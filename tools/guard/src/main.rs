@@ -13,7 +13,9 @@ use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use checks::{Sensitive, check_file, check_identity, check_message, runs_rust_checks};
+use checks::{
+    Sensitive, check_file, check_identity, check_message, check_recorded, runs_rust_checks,
+};
 use git::{binary_paths, git, git_text, nul_fields};
 
 const USAGE: &str = "usage: odc-guard <hook>
@@ -227,7 +229,7 @@ fn check_tag(name: &str, tag: &str, sensitive: &Sensitive) -> Vec<String> {
             sensitive,
         ));
     }
-    problems.extend(check_message(
+    problems.extend(check_recorded(
         &format!("{name}'s message"),
         message,
         sensitive,
@@ -250,8 +252,9 @@ fn check_commit(commit: &str, sensitive: &Sensitive) -> Result<Vec<String>, Stri
         committer,
         sensitive,
     ));
+    // The message as recorded, so a `#` line git kept is in it.
     let message = git_text(&["log", "-1", "--format=%B", commit])?;
-    problems.extend(check_message(
+    problems.extend(check_recorded(
         &format!("{short}'s message"),
         &message,
         sensitive,

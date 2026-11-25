@@ -112,14 +112,32 @@ pub fn check_identity(who: &str, ident: &str, sensitive: &Sensitive) -> Vec<Stri
     problems
 }
 
-/// A commit or tag message: no listed value, comment lines aside.
+/// git's scissors line after its comment character (git-commit(1), `--cleanup=scissors`): with
+/// an editor, git drops it and everything after it, `git commit -v`'s diff among it.
+const SCISSORS: &str = " ------------------------ >8 ------------------------";
+
+/// Whether `line` is git's scissors line, whatever the comment character (`core.commentChar`).
+fn is_scissors(line: &str) -> bool {
+    line.strip_suffix(SCISSORS)
+        .is_some_and(|comment| !comment.is_empty() && !comment.contains(char::is_whitespace))
+}
+
+/// The message file the `commit-msg` hook is given: no listed value in any line before git's
+/// scissors line, comment lines included. git keeps a line that starts with `#` unless the
+/// message is edited (git-commit(1), `--cleanup`: the default for `-m` and `-F` is
+/// `whitespace`, which keeps `#commentary`), and the hook can't tell which it will be.
 pub fn check_message(what: &str, message: &str, sensitive: &Sensitive) -> Vec<String> {
     let text: String = message
         .lines()
-        .filter(|l| !l.starts_with('#'))
+        .take_while(|line| !is_scissors(line))
         .collect::<Vec<_>>()
         .join("\n");
-    match sensitive.hit(&text) {
+    check_recorded(what, &text, sensitive)
+}
+
+/// A message git has recorded, a commit's or a tag's: no listed value in any of it.
+pub fn check_recorded(what: &str, message: &str, sensitive: &Sensitive) -> Vec<String> {
+    match sensitive.hit(message) {
         Some(hit) => vec![format!("{what} contains a sensitive value (\"{hit}\")")],
         None => Vec::new(),
     }
@@ -252,11 +270,30 @@ mod tests {
         assert!(check_file("src/main.rs", b"fn main() {}", false, &s).is_empty());
     }
 
+    // git keeps a `#` line of a message given with `-m` or `-F` (Phase 12 security review,
+    // SEC-02): the hook checks it too, up to git's scissors line, and a recorded message is
+    // checked whole.
     #[test]
-    fn messages_are_checked_without_their_comment_lines() {
+    fn messages_are_checked_line_by_line_comment_lines_included() {
         let s = sensitive();
-        assert!(check_message("the message", "# SecretSerial123\nfix", &s).is_empty());
         assert!(!check_message("the message", "fix SecretSerial123", &s).is_empty());
+        assert!(!check_message("the message", "# SecretSerial123\nfix", &s).is_empty());
+        assert!(!check_message("the message", "fix\n; SecretSerial123", &s).is_empty());
+        let verbose = "fix\n# ------------------------ >8 ------------------------\n\
+                       # Do not modify or remove the line above.\n-SecretSerial123\n";
+        assert!(check_message("the message", verbose, &s).is_empty());
+        let other_char =
+            "fix\n; ------------------------ >8 ------------------------\n-SecretSerial123";
+        assert!(check_message("the message", other_char, &s).is_empty());
+        assert!(!check_recorded("a recorded message", verbose, &s).is_empty());
+        assert!(!check_recorded("a recorded message", "# SecretSerial123", &s).is_empty());
+        assert!(check_recorded("a recorded message", "fix\n# a comment", &s).is_empty());
+        assert!(!is_scissors(
+            "------------------------ >8 ------------------------"
+        ));
+        assert!(!is_scissors(
+            "a b ------------------------ >8 ------------------------"
+        ));
     }
 
     #[test]
