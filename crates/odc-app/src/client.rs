@@ -1,9 +1,10 @@
 //! The client (Phase 10 plan, Task 4; `docs/design/settings-app.md`, Talking to the service): the
 //! app's side of `odc-ipc`, on the D-Bus system bus, or on the bus `--service-address` names for
-//! the tests. zbus's default runtime runs a connection's I/O on two threads of its own (zbus
-//! README, Compatibility with async runtimes), so the app awaits its replies and signals on
-//! GLib's main loop, where the window lives, with no thread or channel of the app's own
-//! (decisions log D45).
+//! the tests. zbus 6's default runtime runs a connection built outside `zbus::block_on`, as the
+//! app's are, on a helper thread of its own (zbus 6.2 README, Compatibility with async runtimes),
+//! so the app awaits its replies and signals on GLib's main loop, where the window lives, with no
+//! thread or channel of the app's own (decisions log D45, whose "two threads" the zbus 6 README
+//! no longer says).
 //!
 //! It watches the state (`Watch()`), then reads all of it (`GetState()`), merges each
 //! `StateChanged` in the order they arrive, and does both again whenever the service's name gets
