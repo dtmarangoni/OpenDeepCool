@@ -77,6 +77,92 @@ fn build_names_exactly_the_crates_whose_programs_ship() {
     }
 }
 
+/// The programs the package ships are made of the product's crates alone: every workspace crate
+/// that a crate `build()` builds names in its dependencies or build dependencies, and every crate
+/// those name in turn, is one of these eleven. Test support, the end-to-end and package tests,
+/// the dev manifest and the dev tools are only ever dev-dependencies of them, which Cargo builds
+/// for tests alone (the Cargo Book, Specifying Dependencies, Development dependencies), so none of
+/// their code reaches a user's PC. A new crate in a shipped program fails here until this list and
+/// AGENTS.md's layout say so.
+#[test]
+fn the_programs_that_ship_are_made_of_the_product_s_crates_alone() {
+    let programs: BTreeSet<String> = installed()
+        .into_iter()
+        .filter(|(_, kind, _, _)| kind == "program")
+        .map(|(path, _, _, _)| path.rsplit('/').next().expect("a name").to_owned())
+        .collect();
+    let root = packaging("..").canonicalize().expect("the repository");
+    let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml"))
+        .expect("the workspace's Cargo.toml")
+        .parse()
+        .expect("TOML");
+    let inherited = workspace
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(toml::Value::as_table);
+    let manifests = workspace_manifests();
+    let mut linked = BTreeSet::new();
+    let mut todo: Vec<String> = crates_of(&programs).into_iter().collect();
+    while let Some(name) = todo.pop() {
+        if !linked.insert(name.clone()) {
+            continue;
+        }
+        let (dir, manifest) = manifests
+            .iter()
+            .find(|(_, manifest)| package_name(manifest) == name)
+            .unwrap_or_else(|| panic!("{name} is a workspace member"));
+        // `[dependencies]` and `[build-dependencies]`, also under each `[target.<cfg>]`.
+        let mut tables: Vec<&toml::Table> = Vec::new();
+        let targets = manifest
+            .get("target")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|targets| targets.values().filter_map(toml::Value::as_table));
+        for table in std::iter::once(manifest).chain(targets) {
+            for kind in ["dependencies", "build-dependencies"] {
+                tables.extend(table.get(kind).and_then(toml::Value::as_table));
+            }
+        }
+        for (key, spec) in tables.into_iter().flatten() {
+            // A path of the crate's own, or one the workspace's own dependencies give it.
+            let path = match spec.get("path").and_then(toml::Value::as_str) {
+                Some(path) => Some(dir.join(path)),
+                None if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) => {
+                    inherited
+                        .and_then(|deps| deps.get(key))
+                        .and_then(|dep| dep.get("path"))
+                        .and_then(toml::Value::as_str)
+                        .map(|path| root.join(path))
+                }
+                None => None,
+            };
+            let Some(path) = path else { continue };
+            let path = path.canonicalize().expect("a path dependency's folder");
+            let (_, dependency) = manifests
+                .iter()
+                .find(|(dir, _)| *dir == path)
+                .unwrap_or_else(|| panic!("{name}: {key} is a workspace member"));
+            todo.push(package_name(dependency));
+        }
+    }
+    let product: BTreeSet<String> = [
+        "odc-app",
+        "odc-audio",
+        "odc-boot",
+        "odc-device",
+        "odc-gpu-rank",
+        "odc-ipc",
+        "odc-metrics",
+        "odc-protocol",
+        "odc-render",
+        "odc-sensors",
+        "odc-service",
+    ]
+    .map(str::to_owned)
+    .into();
+    assert_eq!(linked, product);
+}
+
 /// The PKGBUILD's fields: the release's signed tag through git, `v` and the version, a plain
 /// `major.minor.patch` (0.1.z the alpha, 0.9.z the beta, 1.0.0 the first release; owner,
 /// 2026-11-11), with no `pkgver()` (a release candidate is built from a temporary copy), and the

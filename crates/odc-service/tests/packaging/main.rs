@@ -269,6 +269,50 @@ fn package_installs() -> BTreeSet<(String, String, String)> {
     installs
 }
 
+/// Every workspace member's folder and manifest, as the workspace's `members` name them (a
+/// `folder/*` names each folder in it).
+fn workspace_manifests() -> Vec<(PathBuf, toml::Table)> {
+    let root = packaging("..");
+    let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml"))
+        .expect("the workspace's Cargo.toml")
+        .parse()
+        .expect("TOML");
+    let members = workspace
+        .get("workspace")
+        .and_then(|w| w.get("members"))
+        .and_then(toml::Value::as_array)
+        .expect("the workspace's members");
+    let mut dirs = Vec::new();
+    for member in members {
+        let member = member.as_str().expect("a member's path");
+        match member.strip_suffix("/*") {
+            Some(folder) => {
+                for entry in fs::read_dir(root.join(folder)).expect("a member folder") {
+                    dirs.push(entry.expect("an entry").path());
+                }
+            }
+            None => dirs.push(root.join(member)),
+        }
+    }
+    dirs.into_iter()
+        .filter_map(|dir| {
+            let text = fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+            let dir = dir.canonicalize().expect("a member's folder");
+            Some((dir, text.parse().expect("a member's Cargo.toml")))
+        })
+        .collect()
+}
+
+/// The name a manifest gives its package.
+fn package_name(manifest: &toml::Table) -> String {
+    manifest
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        .expect("a package name")
+        .to_owned()
+}
+
 /// The workspace crates whose programs are `names`, by each crate's `[[bin]]` names (or its own
 /// name, for a `src/main.rs` with none).
 fn crates_of(names: &BTreeSet<String>) -> BTreeSet<String> {
