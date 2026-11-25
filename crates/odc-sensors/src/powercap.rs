@@ -105,18 +105,23 @@ impl Source for CpuPower {
                 .previous
                 .map_or(Reading::Unavailable(Unavailable::NotYet), Reading::Value));
         }
-        let mut energy: u128 = 0;
+        let mut energy = Some(0_u128);
         for ((zone, after), before) in self.zones.iter().zip(&counters).zip(&before) {
-            // A counter lower than before has wrapped (powercap.rst, `max_energy_range_uj`). A
-            // sleep can lower it too, but a wake-up restarts the interval first.
-            energy += if after >= before {
-                u128::from(after - before)
+            // A counter lower than before has wrapped at its range (powercap.rst,
+            // `max_energy_range_uj`). A sleep can lower it too, but a wake-up restarts the interval
+            // first. One that was above its range can't have wrapped: an impossible reading,
+            // after which a new interval starts, as on hwmon (Phase 12 security review, SEC-05).
+            let used = if after >= before {
+                Some(u128::from(after - before))
             } else {
-                u128::from(zone.max) - u128::from(*before) + u128::from(*after)
+                zone.max
+                    .checked_sub(*before)
+                    .map(|rest| u128::from(rest) + u128::from(*after))
             };
+            energy = energy.zip(used).map(|(sum, used)| sum + used);
         }
-        let value = i64::try_from(energy)
-            .ok()
+        let value = energy
+            .and_then(|energy| i64::try_from(energy).ok())
             .zip(u64::try_from(micros).ok())
             .and_then(|(energy, micros)| Exact::new(energy, micros));
         self.previous = value;

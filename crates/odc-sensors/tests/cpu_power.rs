@@ -78,6 +78,25 @@ fn a_counter_that_wrapped_gives_the_energy_across_the_wrap() {
     );
 }
 
+// An impossible reading (AGENTS.md rule 5; Phase 12 security review, SEC-05): a counter above its
+// own range can't have wrapped, so a lower one after it starts a new interval, as a counter that
+// goes back on hwmon does. Before, the wrap's arithmetic overflowed, which stops the service:
+// release builds check overflows.
+#[test]
+fn a_counter_above_its_own_range_starts_a_new_interval() {
+    let t = tree("above-range");
+    rapl(&t, &[("intel-rapl:0", "package-0", 12_000_000, 10_000_000)]).expect("rapl");
+    let clock = FakeClock::new();
+    let mut r = registry(&t, &clock);
+    assert_eq!(sample(&t, &mut r, &clock, &[(ZONE0, 12_000_000)]), NOT_YET);
+    assert_eq!(sample(&t, &mut r, &clock, &[(ZONE0, 1_500_000)]), NOT_YET);
+    // The interval after it measures again: 2 J in one second.
+    assert_eq!(
+        sample(&t, &mut r, &clock, &[(ZONE0, 3_500_000)]),
+        watts(2, 1)
+    );
+}
+
 #[test]
 fn two_packages_add_up_and_sub_zones_and_mmio_twins_dont_count() {
     let t = tree("two");
