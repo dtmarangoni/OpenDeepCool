@@ -7,7 +7,12 @@
 targets = ["x86_64-unknown-linux-gnu"]
 
 [advisories]
-# Every vulnerability, unsound and notice advisory is an error; ignore one only with a reason.
+# Every advisory is an error, in every crate of the graph; ignore one only with a reason. A
+# vulnerability or a notice is an error anywhere by default. Unmaintained and unsound ones are
+# limited by default to the workspace's direct dependencies, since cargo-deny 0.22 and 0.19 (its
+# changelog), so both are set to every crate here (Phase 12 security review, SEC-01).
+unmaintained = "all"
+unsound = "all"
 ignore = [
     # zvariant, zvariant_derive and zbus_names are unmaintained since zbus 6 took them in: only
     # zbus 5, under atspi in the dev-only AT-SPI driver odc-ui-e2e, still uses them, so nothing of
