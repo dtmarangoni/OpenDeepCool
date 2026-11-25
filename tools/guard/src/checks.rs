@@ -158,11 +158,11 @@ pub fn check_file(path: &str, content: &[u8], binary: bool, sensitive: &Sensitiv
     problems
 }
 
-/// The paths whose change runs the Rust checks: code, packaging, the frames, the contract and the
-/// design the tests read, the guard and CI (owner, 2026-10-27; solution review P5-08; the design
-/// from Phase 10 Task 0).
+/// The paths whose change runs the Rust checks: code, packaging, the frames, the design, the
+/// guard and CI, and every other file the tests read (owner, 2026-10-27; solution review P5-08,
+/// whose rule is that what the tests read triggers them; the design from Phase 10 Task 0).
 pub fn runs_rust_checks(path: &str) -> bool {
-    const PREFIXES: [&str; 8] = [
+    const FOLDERS: [&str; 7] = [
         "crates/",
         "tools/",
         "packaging/",
@@ -170,9 +170,20 @@ pub fn runs_rust_checks(path: &str) -> bool {
         "docs/design/",
         ".githooks/",
         ".github/",
-        "docs/spec/dbus.md",
     ];
-    path == "Cargo.toml" || path == "Cargo.lock" || PREFIXES.iter().any(|p| path.starts_with(p))
+    // The contract (odc-ipc's tests, and the service's and its fake's introspection), the
+    // Dancer's pictures (the oracle reads them), the parity checklist, whose rows name tests
+    // (odc-testkit's check), and the README, whose "Installed on your system" and install
+    // commands the packaging tests compare.
+    const FILES: [&str; 6] = [
+        "Cargo.toml",
+        "Cargo.lock",
+        "docs/spec/dbus.md",
+        "docs/spec/music.md",
+        "docs/spec/parity-checklist.md",
+        "README.md",
+    ];
+    FILES.contains(&path) || FOLDERS.iter().any(|f| path.starts_with(f))
 }
 
 #[cfg(test)]
@@ -249,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn code_frames_contract_guard_and_ci_run_the_rust_checks_and_docs_dont() {
+    fn code_and_what_the_tests_read_run_the_rust_checks_and_other_docs_dont() {
         for path in [
             "Cargo.toml",
             "Cargo.lock",
@@ -258,6 +269,9 @@ mod tests {
             "packaging/udev/70-opendeepcool.rules",
             "docs/spec/frames/mode-001.txt",
             "docs/spec/dbus.md",
+            "docs/spec/music.md",
+            "docs/spec/parity-checklist.md",
+            "README.md",
             "docs/design/mockups/display.html",
             "docs/design/mockups-src/app.js",
             ".githooks/pre-commit",
@@ -269,7 +283,8 @@ mod tests {
             "AGENTS.md",
             "docs/prp/plans/x.plan.md",
             "docs/spec/display.md",
-            "README.md",
+            "docs/spec/music.md.orig",
+            "crates",
         ] {
             assert!(!runs_rust_checks(path), "{path}");
         }

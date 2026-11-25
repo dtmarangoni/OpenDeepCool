@@ -189,7 +189,7 @@ Install the toolchain once per clone with [mise](https://github.com/jdx/mise). I
 mise install
 ```
 
-Enable the commit guard once per clone. It's a Rust program (`tools/guard/`) that git starts at every commit and push. It rejects vendor files, DeepCreative code, binary files and another identity than the GitHub no-reply address, and it runs the checks below whenever a commit touches code:
+Enable the commit guard once per clone. It's a Rust program (`tools/guard/`) that git starts at every commit and push. It rejects vendor files, DeepCreative code, binary files and another identity than the GitHub no-reply address, and it runs the checks below whenever a commit touches code or a document the tests read, such as the spec's frames, its D-Bus contract or this README:
 
 ```sh
 git config core.hooksPath .githooks

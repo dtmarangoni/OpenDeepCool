@@ -137,7 +137,7 @@ The PRP tools keep their files under `~/.prp/`, through a symlink to `docs/prp/`
 - **Expected frames**: `cargo run -p odc-oracle -- docs/spec/frames` rebuilds the files from the spec's rules, and `cargo test -p odc-oracle` fails when a committed file differs from what the oracle draws. A rule change updates the oracle and the files in the same commit.
 - **Design mockups**: `cargo run -p odc-mockups -- docs/design/mockups` writes the 24 mockups from the states in `tools/mockups/src/lib.rs` and the style sheet and script in `docs/design/mockups-src/`, and `cargo test -p odc-mockups` fails when a committed mockup differs from what it writes, or when a palette misses the design's contrast table. A state's change updates the design, the tool and the mockups in the same commit.
 - **GPU helper's kernel structures**: `cargo run -p odc-bindings` writes `crates/odc-gpu-rank/src/bindings.rs` from the installed kernel headers, and `cargo run -p odc-bindings -- --check` fails when the committed file differs from what they give. Only these need clang; never edit the file by hand.
-- **Build, test, lint, format**, before every commit; the guard runs them, with the udev rules check, for any commit that touches code, packaging, the frames, the D-Bus contract, the design, the guard or CI:
+- **Build, test, lint, format**, before every commit; the guard runs them, with the udev rules check, for any commit that touches code, packaging, the design, the guard, CI or a document the tests read (the frames, the D-Bus contract, `music.md`, the parity checklist, the README):
   - `cargo build --workspace`
   - `cargo test --workspace`
   - `cargo clippy --workspace --all-targets -- -D warnings`

@@ -19,7 +19,9 @@ use git::{binary_paths, git, git_text, nul_fields};
 const USAGE: &str = "usage: odc-guard <hook>
 
   pre-commit                 the staged files, the identity git will record, and the
-                             Rust checks when code, frames, the contract, the guard or CI change
+                             Rust checks when code, packaging, the design, the guard, CI or
+                             a document the tests read (the frames, the contract, music.md,
+                             the parity checklist, the README) change
   commit-msg <file>          the commit message
   pre-push <remote> <url>    every commit and tag the push adds (refs on standard input)
   history                    CI: every commit's identity, and no binary file in the tree
@@ -113,8 +115,8 @@ fn pre_commit() -> Result<Vec<String>, String> {
         problems.extend(rust_checks(&repo));
     } else {
         println!(
-            "odc-guard: no Rust checks: the commit touches no code, packaging, frames, contract, \
-             guard or CI"
+            "odc-guard: no Rust checks: the commit touches no code, packaging, design, guard, CI \
+             or document the tests read"
         );
     }
     Ok(problems)
