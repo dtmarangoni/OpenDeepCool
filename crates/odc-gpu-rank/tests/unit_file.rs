@@ -39,6 +39,19 @@ fn values(section: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The display service's unit's lines of `key`, whatever their section.
+fn service_values(key: &str) -> Vec<String> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/systemd/opendeepcool.service");
+    fs::read_to_string(&path)
+        .expect("the service's unit file")
+        .lines()
+        .filter_map(|line| line.trim().split_once('='))
+        .filter(|(k, _)| *k == key)
+        .map(|(_, v)| v.to_owned())
+        .collect()
+}
+
 #[test]
 fn a_one_shot_as_the_services_account_with_a_time_limit_and_its_state_directory() {
     assert_eq!(values("Service", "Type"), ["oneshot"]);
@@ -49,6 +62,19 @@ fn a_one_shot_as_the_services_account_with_a_time_limit_and_its_state_directory(
     );
     assert_eq!(values("Service", "TimeoutStartSec"), ["30"]);
     assert_eq!(values("Service", "StateDirectory"), ["opendeepcool"]);
+}
+
+// The folder both units share stays the service's alone (`packaging/FILES.md`: 0700). systemd sets
+// a state directory's mode at each start, to 0755 when the unit names none (systemd.exec(5),
+// StateDirectoryMode=), so without this line every run of the helper opened it to every account
+// until the display service started (Phase 12 security review, SEC-04).
+#[test]
+fn the_state_directory_keeps_the_display_service_s_mode() {
+    assert_eq!(values("Service", "StateDirectoryMode"), ["0700"]);
+    assert_eq!(
+        service_values("StateDirectoryMode"),
+        values("Service", "StateDirectoryMode")
+    );
 }
 
 #[test]

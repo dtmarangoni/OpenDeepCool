@@ -17,8 +17,11 @@ User=opendeepcool
 ExecStart=/usr/lib/opendeepcool/odc-gpu-rank
 # A one-shot has no start time limit by default (systemd.service).
 TimeoutStartSec=30
-# Made for the service's account on a fresh install, before the display service ever ran.
+# Made for the service's account on a fresh install, before the display service ever ran. systemd
+# sets the folder's mode at each start, to 0755 unless the unit names one (systemd.exec(5)), so it
+# names the display service's own.
 StateDirectory=opendeepcool
+StateDirectoryMode=0700
 UMask=0077
 ProtectSystem=strict
 ProtectHome=yes
