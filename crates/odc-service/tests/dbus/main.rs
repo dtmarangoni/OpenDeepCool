@@ -721,6 +721,7 @@ mod dev_interface;
 mod frames;
 mod gpu_and_timing;
 mod polkit;
+mod refusals;
 mod service;
 mod setters;
 mod settings;

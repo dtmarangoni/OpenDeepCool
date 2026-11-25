@@ -812,15 +812,17 @@ impl Main {
 
     /// The write end of a new pipe the service reads the session's sound from, only while a Music
     /// mode is shown; polkit's `feed-audio`. It isn't a change: a test session doesn't refuse it.
+    /// polkit comes first, as for every call, so a caller it refuses isn't told whether a Music
+    /// mode is shown, nor which mode is (`docs/spec/dbus.md`, Who may call).
     #[zbus(out_args("pipe"))]
     async fn attach_audio(&self, #[zbus(header)] header: Header<'_>) -> Result<OwnedFd, Error> {
         let call = "AttachAudio";
         let sender = sender(&header)?;
+        self.shared.check(&sender, Action::FeedAudio, call).await?;
         let wanted = self
             .shared
             .wants_sound(&lock(&self.shared.settings).clone());
         self.shared.logged(call, &sender, wanted)?;
-        self.shared.check(&sender, Action::FeedAudio, call).await?;
         let identity = self
             .shared
             .credentials

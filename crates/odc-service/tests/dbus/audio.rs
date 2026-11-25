@@ -51,7 +51,8 @@ fn a_refused_or_unwanted_attach_gets_no_pipe() {
         ));
         assert_eq!(h.audio.holder(), None);
     });
-    // Outside the Music modes it's refused before polkit is asked (owner, 2026-10-26).
+    // Outside the Music modes it's refused (owner, 2026-10-26), once polkit has answered, as every
+    // call is: a caller polkit refuses isn't told which mode is shown (Phase 12, SEC-03).
     let h = Harness::start(
         "attach-unwanted",
         Settings::default(),
@@ -66,7 +67,10 @@ fn a_refused_or_unwanted_attach_gets_no_pipe() {
             helper.main.attach_audio().await,
             Err(Error::AudioNotWanted(_))
         ));
-        assert_eq!(h.polkit.asked(&helper.name()), [Action::Use]);
+        assert_eq!(
+            h.polkit.asked(&helper.name()),
+            [Action::Use, Action::FeedAudio]
+        );
         assert_eq!(h.audio.holder(), None);
         assert!(h.journal_has("AttachAudio from"));
     });
