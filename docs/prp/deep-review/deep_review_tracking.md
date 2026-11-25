@@ -9,7 +9,7 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
 | Item | Value |
 |---|---|
 | Overall status | `IN_PROGRESS` |
-| Current sub-phase | 2, software architecture (next to start) |
+| Current sub-phase | 2, software architecture |
 | Branch | `phase-12-deep-review`, from `main` at `a27d4fa`; not pushed (the guideline, section 7) |
 | Baseline commit | `a27d4fa` (Phase 11a complete) |
 | Started | 2026-11-25 |
@@ -19,8 +19,8 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
 
 | # | Sub-phase | Objective | Agent | Status | Started | Completed | Report | Commits | Validation |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | Initial assessment | Understand the project, preserve the owner's changes, establish the baseline, set up the phase and this file | Orchestrator | `COMPLETED` | 2026-11-25 | 2026-11-25 | This file; the plan; the solution review | The planning commit, which also holds this file's first version (its hash is in the log from the next update) | [Baseline](#baseline-sub-phase-1-at-a27d4fa) |
-| 2 | Software architecture | Structure, boundaries, dependencies between crates, data flow, failure handling, coherence of design and documents | Subagent 1, software architecture | `PENDING` | | | [`architecture-review.md`](architecture-review.md) | | |
+| 1 | Initial assessment | Understand the project, preserve the owner's changes, establish the baseline, set up the phase and this file | Orchestrator | `COMPLETED` | 2026-11-25 | 2026-11-25 | This file; the plan; the solution review | `a77635d` (the phase's documents and this file's first version); this update's own commit is listed in the next | [Baseline](#baseline-sub-phase-1-at-a27d4fa) |
+| 2 | Software architecture | Structure, boundaries, dependencies between crates, data flow, failure handling, coherence of design and documents | Subagent 1, software architecture | `IN_PROGRESS` | 2026-11-25 | | [`architecture-review.md`](architecture-review.md) | | |
 | 3 | Software security | Privilege boundaries, D-Bus and polkit, the root helpers, sandboxing, input validation, supply chain, privacy | Subagent 2, software security | `PENDING` | | | [`security-review.md`](security-review.md) | | |
 | 4 | Rust best practices | Idiom, API design, error handling, `unsafe`, lints, tests, workspace configuration, against the official Rust documentation | Subagent 7, Rust | `PENDING` | | | [`rust-review.md`](rust-review.md) | | |
 | 5 | Arch Linux best practices | PKGBUILD, install script and hooks, units, sysusers, udev, polkit, D-Bus policy, file layout, against the Arch Wiki and Arch's package guidelines | Subagent 6, Arch Linux | `PENDING` | | | [`arch-linux-review.md`](arch-linux-review.md) | | |
@@ -53,7 +53,7 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
 | End to end, GPU ranking | `cargo run -p odc-e2e -- --only gpu-rank`, this PC's GPU capability required (`docs/local/`) | Passed, 6 of 6: real where this PC has the device, through fakes otherwise | 1 s |
 | End to end, sensors | `cargo run -p odc-e2e -- --only sensors`, this PC's sensor capabilities required (`docs/local/`) | Passed, 11 of 11; the sensor thread's work 0.070 % of one core | 25 s |
 | End to end, the app | `cargo run -p odc-e2e -- --only app --require weston` | 30 of 31 passed. `app_real` failed: the packaged service runs without `--dev` (solution review P12-01; deferred to Sub-phase 10) | 140 s |
-| End to end, the package | `cargo run -p odc-e2e -- --only package --require container` | Not yet run: it needs a clean tree (P12-03). It runs after the planning commit, before Sub-phase 2, and the next update of this file records it | |
+| End to end, the package | `cargo run -p odc-e2e -- --only package --require container`, on `a77635d` (the same code as `a27d4fa`; it needs a clean tree, P12-03) | Passed, 26 of 26: built the AUR way and the GitHub way with `check()`, the AUR builds alike byte for byte, installed and uninstalled both ways, the upgrade, signed tags, the root as before (`odc-pkg-test --export` adds a 27th check, the export) | 618 s |
 | Real cooler: `--only device`, `display`, `service`, `music`, `app_real`, `baseline`, the full run | with `--dev-interface` | Not executed: each needs the owner's password (plan D1); they run in Sub-phase 10 | |
 
 ## Log
@@ -64,7 +64,9 @@ Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`, `BLOCKED`, `COMPLETED_WITH
 - Three conflicts between the guideline and the rules were put to the owner, who answered them (plan D1–D3): the password checks once at the end, cargo-deny for the owner's account, the guideline committed unchanged. The others follow from the rules (solution review P12-04 to P12-11).
 - Created the branch `phase-12-deep-review`; installed cargo-deny 0.22.1 for the owner's account (plan D2; recorded in `docs/local/`).
 - Ran the baseline above.
-- Wrote this phase's documents, committed with this file's first version ("docs: Phase 12, the deep review, with its plan, solution review and tracking file; Releases becomes Phase 13"): the guideline (unchanged), the PRD (the Phase 12 row and details, Releases renumbered to 13 in the living text, a Decisions Log row, two notes), the plan, the solution review and its row in the reviews' README, `AGENTS.md` (the layout's new folder; Phase 13 for the toolchain), the README (status, the phase list, install) and the two Phase 3 history notes.
+- Wrote this phase's documents, committed with this file's first version in `a77635d` ("docs: Phase 12, the deep review, with its plan, solution review and tracking file; Releases becomes Phase 13"): the guideline (unchanged), the PRD (the Phase 12 row and details, Releases renumbered to 13 in the living text, a Decisions Log row, two notes), the plan, the solution review and its row in the reviews' README, `AGENTS.md` (the layout's new folder; Phase 13 for the toolchain), the README (status, the phase list, install) and the two Phase 3 history notes.
+- Ran the package test on `a77635d` once the tree was clean: 26 of 26 passed (above). Sub-phase 1 closed: every planned item is done, the owner's untracked file is preserved (committed unchanged), and nothing of the code, configuration or tests was changed.
+- Sub-phase 2 started: Subagent 1 (software architecture), a general-purpose agent. Every specialist gets the same brief: the plan's assignment and checks, the project's rules (AGENTS.md, the owner's decisions, privacy, no system change, commits) and the report's twelve sections; it stays local because it names this PC's `--require` lists.
 
 ## Leads for the specialists
 
