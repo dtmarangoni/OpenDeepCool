@@ -1,0 +1,404 @@
+# Phase 12, Sub-phase 3: the software security review
+
+**Specialist:** Subagent 2, application security, secure coding and vulnerability assessment
+**Reviewed:** 2026-11-25, on branch `phase-12-deep-review`, from `cb18d0b` (Sub-phase 2 closed) to `99ab7eb`
+**Prefix of the findings:** SEC
+**Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md), its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), the [architecture review](architecture-review.md) and its commits, `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Technical Approach, System Footprint, Decisions Log), [`project-overview.review.md`](../solution-reviews/project-overview.review.md) (its threat model and "Entry points after the cross-check"), the spec (`docs/spec/`), and the code of every crate, unit, rule, policy and script that a caller or a file can reach.
+
+## 1. Executive summary
+
+OpenDeepCool's security design is strong, and it is built as designed. The display service runs as an unprivileged account in a tight systemd sandbox; `systemd-analyze security` scores both system units 0.4 and the user unit 0.6, all "SAFE", and each setting left open is one the job needs. Every D-Bus call is checked with polkit by the caller's bus name, for the active local session only; nothing is broadcast; arguments are compared with the service's own lists; the one root program takes only `on` or `off`; the only `unsafe` code is small, documented and sound; files are written atomically with a 0077 umask.
+
+I found no Critical or High issue. I found two Medium ones and thirteen Low ones (SEC-01 to SEC-15):
+
+- **Fixed, each code fix proven by a test or a check that failed before it:**
+  - since cargo-deny 0.19 and 0.22, the dependency audit no longer reported unsound and unmaintained crates deeper in the graph, contrary to `deny.toml`'s own rule; that is also why its three ignores "matched nothing" (SEC-01, Medium);
+  - the commit guard skipped every message line starting with `#`, which git keeps for `-m` and `-F` messages, so a private value on such a line was committed and pushed (SEC-02, Medium);
+  - `AttachAudio()` told a caller polkit refuses which mode the display shows (SEC-03);
+  - the GPU-rank helper's unit opened the shared state directory to 0755 each time it ran (SEC-04);
+  - an energy counter above its own range at a wrap made the service abort (SEC-05);
+  - the guard checked neither file names nor pushed branch and tag names (SEC-06);
+  - the Phase 11a report named this PC's GPU driver (SEC-07, the lead).
+- **Leads from Sub-phase 2, judged:** no caller who may not use OpenDeepCool can stall the D-Bus side: zbus runs each call in a task of its own, and a new test proves a caller whose polkit checks never answer holds up nobody else (SEC-14, evidence for Q1); the service's core dumps are readable by root alone, so the sound window they may hold exposes nothing beyond root (SEC-15, evidence for Q2); the entry-points table's "Phase 12 update" is drafted in [Appendix A](#appendix-a-entry-points-phase-12-update-draft-for-q3) (ARC-06, Q3).
+- **Recommendations and questions:** the refusal journal lines can be used to flood the service's journal (SEC-08); two file reads check a path, then open it (SEC-09); failing watchers keep their slots (SEC-10); the dev tools' root steps trust the owner's checkout, as accepted (SEC-11); CI's checkout keeps its token and builds without `--locked` (SEC-12); the PKGBUILD's signature check waits for Phase 13 (SEC-13).
+
+Eight commits, each through the guard, and this report's. Every password-free check passes; the workspace has 760 tests now, against 753 after Sub-phase 2. The real-cooler checks that the AttachAudio change needs are deferred to Sub-phase 10.
+
+## 2. Review scope
+
+- **Threat model and privilege boundaries:** the overview review's model (assets, actors, entry points) against what is built: who may do what through polkit, the service's account, every step that runs as root.
+- **Sandboxes:** each unit in `packaging/systemd/` and `packaging/systemd-user/` against systemd.exec(5) and systemd.resource-control(5), measured with `systemd-analyze security --offline=true`.
+- **D-Bus and polkit:** the bus policy, the polkit actions, each method's caller check and argument check, the dev interface's gate, the signals.
+- **Code that runs as root:** `opendeepcool-boot`, `odc-e2e dev-interface-root`, the install script and the pacman hook, the udev rules' commands; and the GPU helper's `unsafe` FFI.
+- **Input handling:** the settings file, the GPU ranking file, sysfs and procfs readings, the sound pipe, D-Bus arguments, and every panic an input can reach (`panic = "abort"`, overflow checks on).
+- **Files and permissions:** the state directory, file modes, umask, links, atomic writes.
+- **Privacy:** the journal, `opendeepcool --report`, the D-Bus state, sound capture, and rule 10 in the repository.
+- **Supply chain:** `cargo deny`, `deny.toml`, `Cargo.lock`, CI's pinned actions, the PKGBUILD's source check.
+- **The commit guard:** whether it catches what rules 6 and 10 promise.
+
+Out of scope, and left to the specialists after me: idiom and lints (Sub-phase 4), Arch packaging practice beyond its security (5), code structure (6), the app's look (7). The settings app's UI was read only for what it runs and renders from outside data.
+
+## 3. Current implementation assessment
+
+### The threat model against what is built
+
+The overview review's model (2026-10-26) still fits: the assets are root's files, the cooler (only the documented messages), the active user's sound, the shared settings and the owner's privacy; the actors are local users in active, inactive and remote sessions, any process of the active session, a compromised service, the supply chain and an AUR user's PC. Since then the attack surface shrank:
+
+- the sensor-detection one-shot, which ran as root at every boot, left in Phase 11a, with its record and the package's undo of it;
+- sound is taken only in a Music mode, and only from the active session's helper;
+- the package enables and starts nothing, and its scripts reach into no user's session;
+- frames, levels and state go to each authorized watcher alone.
+
+Two entry points were added after the model: the settings app's `--report` and the commit guard as a privacy control. Appendix A lists every entry point as built.
+
+### Privilege boundaries
+
+| Who | May | Checked by |
+|---|---|---|
+| A process of the active local session | read, watch, change, attach sound | polkit `use`, `change-settings`, `feed-audio`: `allow_active` yes, `allow_inactive` and `allow_any` no, each owned by `unix-user:opendeepcool` so the service may ask (polkit(8)) |
+| The same, with an administrator's password | turn OpenDeepCool on or off | pkexec, actions `start-at-boot-on` and `start-at-boot-off`, picked by the program's path and its first argument (pkexec(1)), `auth_admin` |
+| Any other local process | nothing | polkit refuses it, and with this review it learns nothing of the state (SEC-03) |
+| Group `opendeepcool` (the service, and the owner's account on the development PC) | the cooler's hidraw node (rw), the RAPL package counters (r); with `--dev`, the dev interface | udev rule; bus policy, `UnixGroupIDs` and polkit for the dev interface |
+| root | the package's scripts and hook, `opendeepcool-boot`, the development PC's root steps | pacman, pkexec |
+
+The service's account owns its state directory and nothing else; it has no capabilities, no new privileges and a read-only system. The root programs are small and take nothing from their caller but one word (`on`, `off`) or nothing.
+
+### The sandboxes
+
+`systemd-analyze security --offline=true` (systemd 262), each unit file as committed:
+
+| Unit | Exposure | What stays open, and why |
+|---|---|---|
+| `opendeepcool.service` | 0.4 SAFE | `PrivateDevices=` (it needs `/dev/hidraw*`; `DevicePolicy=closed` with `DeviceAllow=char-hidraw rw` and NVIDIA's two groups instead), `RestrictAddressFamilies=AF_UNIX` (D-Bus, `sd_notify`), `ProcSubset=` (it reads `/proc/stat` and `/proc/meminfo`), `DeviceAllow=char-rtc r` (implied by `ProtectClock=yes`, systemd.exec(5)), no `RootDirectory=` |
+| `opendeepcool-gpu-rank.service` | 0.4 SAFE | the same, with the DRM render nodes and NVIDIA's three groups; `ProcSubset=` because NVIDIA's driver keeps files in `/proc/driver/` |
+| `opendeepcool-audio.service` (user) | 0.6 SAFE | `@resources` and realtime (PipeWire's client), `ProtectHome=read-only` (the user's PipeWire configuration), `AF_UNIX` (the buses, PipeWire); a user manager can't filter IP addresses, so `PrivateNetwork=yes` closes the network |
+
+Every setting the scorer marks open has a reason in the unit's own comments, and a test pins each protection (`crates/odc-service/tests/packaging/unit.rs`, `crates/odc-gpu-rank/tests/unit_file.rs`, `crates/odc-audio/tests/unit.rs`). `DeviceAllow=char-hidraw` opens every hidraw node to the device policy, but file permissions still close all but the cooler's: a fixed node path couldn't follow the cooler to a new number after a reconnect. One mode was missing: the GPU-rank unit's state directory (SEC-04, fixed).
+
+### D-Bus and polkit
+
+- **The bus policy** (`packaging/dbus/…OpenDeepCool1.conf`) lets only `opendeepcool` own the name, denies every method call to it unless a rule names the main interface or `Introspectable` at the main path, and lets group `opendeepcool` reach the dev path. Each rule pairs the destination with an interface or a path, as dbus-daemon(1) asks because "the interface field in messages is optional"; zbus itself refuses a call without one ("Missing interface", zbus 6.2's `object_server/mod.rs`), and the dev interface's test proves such a call fails. The system bus here is dbus-broker, which reads the same configuration (dbus-broker-launch(1): "supporting the same configuration syntax").
+- **polkit** is asked with the `system-bus-name` subject, the race-free one, and flags 0, so polkit never waits for an authentication agent (`polkit.rs:118`). Every method asks before anything else: `changer()`, `reader()` and `check()` in `dbus.rs`, and, with this review, `AttachAudio()` too (SEC-03). A refused call writes one journal line (SEC-08).
+- **Arguments** are compared with the service's own lists: a mode from the table, a rotation 0–3, known words, a listed PCI address, strings at most 64 bytes, no path built from a string. A test now calls all 20 methods from a refused caller (`tests/dbus/refusals.rs`).
+- **The dev interface** exists only with `--dev`, at its own path, behind the bus policy, the caller's `UnixGroupIDs` from `GetConnectionCredentials` (a missing list is no) and polkit. Its group is the service's effective group, read from `/proc/self/status`; under `PrivateUsers=yes` the account and group map to themselves.
+- **Signals:** `StateChanged`, `Frame` and `Levels` are addressed to each watcher that passed its check in the last second, so the bus delivers them to that connection alone (D-Bus Specification, message routing). The signals the service receives are taken only from their real senders: `NameOwnerChanged` from the bus driver, `PrepareForSleep` from logind's name owner; both are tested with look-alikes.
+- **Availability** (ARC-03): zbus 6.2 runs each method call in a spawned task (`object_server/mod.rs:499–524`; `spawn` defaults to true, `zbus_macros` `iface.rs:337`), and the replies to the service's own calls are dispatched by serial outside the message queues (`socket_reader.rs`), so one caller's waiting check holds up no other (SEC-14). What remains is a polkit that stops answering everyone, which is Q1.
+
+### Code that runs as root
+
+- **`opendeepcool-boot`** refuses before anything runs unless it is root, `PKEXEC_UID` is digits, and there is exactly one argument, `on` or `off`; it runs `/usr/bin/systemctl` and systemd's two checks by full path, with an emptied environment, no input and `/` as its folder (`crates/odc-boot/src/lib.rs`). pkexec itself sets a minimal environment and `PKEXEC_UID` (pkexec(1)). `systemctl --global` works on `/etc/systemd/user`, so no user's own unit file reaches it. Nothing to fix.
+- **`odc-e2e dev-interface-root`** (development PC only) refuses an argument, a missing `PKEXEC_UID`, a vendor unit whose `ExecStart=` isn't exactly the packaged binary, or an inactive unit; it writes a fixed drop-in into root-owned `/run`, and at the end it unlinks the dev recordings in the service's folder, which can't follow a link (unlink(2) removes the name itself). It runs the checkout's own `odc-e2e` as root (SEC-11).
+- **The install script and the hook** (`packaging/arch/opendeepcool.install`, `hooks/opendeepcool-restart.hook`): every expansion is quoted; every path is fixed; `rm -rf` names exact paths in root-owned `/etc` and `/run` (`_odc_overrides`, line 37), and `/var/lib/opendeepcool` only after the service stopped (line 98), with GNU `rm`, which doesn't follow links inside the tree; the RAPL counters are reset by glob over sysfs, which no user can write (line 87). The hook runs only systemd's own `systemd-hook restart`. namcap and shellcheck run in the package's checks. Nothing to fix.
+- **udev rules:** the hidraw rule gives group `opendeepcool` the cooler's node only (`3633:000c`), and the powercap rule gives it read of the package zones' `energy_uj` only, never a sub-zone or an MMIO zone, as documented; `RUN+=` names `/usr/bin/chgrp` and `/usr/bin/chmod` by full path with the kernel's own `%p` (udev(7)). The reconnect rule is dev-only.
+- **The GPU helper's `unsafe`** (`crates/odc-gpu-rank/src/ffi.rs`): each ioctl's request number is built from the generated structure it carries, so a call can't pass another type; every address handed to the kernel is a live local exposed with `expose_provenance`, the documented way for APIs that carry pointers as integers (std::ptr, Exposed Provenance); answer buffers are capped at 64 KiB and sized from the kernel's own first answer; a negative i915 item length is the kernel's error; CUDA's prototypes follow its documentation and its library is loaded only for a GPU on NVIDIA's driver. I found no unsoundness (the Rustonomicon's FFI rules). The helper runs as the service's account, not root.
+
+### Input handling
+
+- **The settings file** is refused when it's a link, not a plain file, over 64 KiB, not UTF-8, unparsable, out of form or another version; it is moved aside (three kept) and the defaults written, with a temporary file created `O_EXCL`, synced, renamed and the folder synced. The TOML parser limits nesting to 80 (`toml` 1.1.8, `de/parser/mod.rs`), so no stack overflow within 64 KiB. The check and the read are two steps (SEC-09).
+- **The GPU ranking** is read strictly (version 1, known keys and kinds, no address twice; JSON nesting at most 16) and deleted when broken; a link is removed, never followed.
+- **Readings:** every number from a reading to a digit is computed in `i128` from `i64`/`u64` units, so it can't overflow; counters that go back start a new interval. One wrap computation could overflow (SEC-05, fixed).
+- **The sound pipe:** the service makes the pipe and hands the caller only its write end; samples that aren't finite count as 0, others are clipped to ±1; the reader takes at most 64 KiB at a time and checks every 20 ms whether to stop.
+- **Panics an outsider can reach:** I traced the D-Bus arguments, both state files, the sound and the readings to their arithmetic and indexing. Only SEC-05 could abort the service, through an impossible reading; a lost bus is ARC-05.
+
+### Files and permissions
+
+The service's state directory is `opendeepcool`'s, 0700; both units use `UMask=0077`, so the files are 0600. The settings, the ranking and the dev recording are written atomically (a new file, synced, renamed). The GPU helper's run used to set the directory to systemd's default 0755 (SEC-04, fixed).
+
+### Privacy
+
+- **The journal** names a refused call by the caller's bus name, and an attach by the caller's Unix user ID and PID, never a user name, and never any sound (`dbus.md`, Sound). The sensor bindings name sysfs paths, which describe the hardware, not the person.
+- **`opendeepcool --report`** runs only fixed programs with fixed arguments, reads `/etc/os-release` and the kernel's release, asks `journalctl` with `--no-hostname`, and scrubs the home folder, the machine ID, the boot ID, the host name and the login name from everything it prints (`crates/odc-app/src/report.rs:146`); it lists core dumps and asks the user not to attach one. A panic message names a dependency's source path under the builder's home, which the scrub replaces when the builder is the same user.
+- **The D-Bus state** names the GPUs (PCI address, driver, IDs) and the readings, to the active session only.
+- **Sound** is captured only while a Music mode is shown: `AttachAudio()` refuses outside one, under the settings lock, and leaving the Music modes closes the pipe at once.
+- **Rule 10 in the repository:** no tracked path, ref or commit message holds a value of the local list (checked locally against `docs/local/`); one report named this PC's GPU driver (SEC-07, fixed).
+
+### Supply chain
+
+- `cargo deny check` (cargo-deny 0.22.1, the version Arch ships, and the one installed for this phase) passes; its unmaintained and unsound checks had stopped covering transitive crates (SEC-01, fixed).
+- `Cargo.lock` is committed; the PKGBUILD fetches with `--locked` and builds with `--frozen`, as Arch's Rust package guidelines ask; CI doesn't use `--locked` (SEC-12).
+- CI's two actions are pinned to full commit hashes that match their tags and are their latest releases (GitHub's API, read 2026-11-25: `actions/checkout` v7.0.1 is `3d3c42e…`, `jdx/mise-action` v5.3.0 is `924e7c5…`); the token is read-only.
+- The PKGBUILD builds the release tag through git with `?signed`, and waits for Phase 13 to name the key and the checksum (SEC-13).
+
+### The commit guard
+
+It checks the identity git will record, each staged file's location, type, size, binary-ness, DeepCreative markers and text, each message, and at push every commit and tag again; CI checks every identity and the tree for binaries. Two gaps let rule 10's values through: message lines starting with `#` (SEC-02) and names (SEC-06), both fixed. What it can't know stays out of reach: a value not on the list (rule 10 is wider than the list), a capture saved as plain text outside `research/`, or a value spelled differently.
+
+## 4. Identified issues and weaknesses
+
+1. The dependency audit no longer covered unsound and unmaintained transitive crates (SEC-01).
+2. The guard skipped `#` lines of messages, which git keeps (SEC-02).
+3. A refused caller learned the mode from `AttachAudio()` (SEC-03).
+4. The GPU helper's runs opened the state directory to 0755 (SEC-04).
+5. An impossible energy reading aborted the service (SEC-05).
+6. The guard didn't check file names or pushed ref names (SEC-06).
+7. A report named this PC's GPU driver (SEC-07).
+8. Smaller points: refusal lines can flood the service's journal (SEC-08); check-then-open file reads (SEC-09); failing watchers keep their slots (SEC-10); the development PC's root steps trust the checkout (SEC-11); CI's token and lock file (SEC-12); the release key waits for Phase 13 (SEC-13).
+9. The leads ARC-03 and ARC-05, judged (SEC-14, SEC-15), and ARC-06's table update (Appendix A).
+
+## 5. Findings by severity
+
+### Critical
+
+None.
+
+### High
+
+None.
+
+### Medium
+
+#### SEC-01: The dependency audit had stopped reporting unsound and unmaintained crates deeper in the graph
+
+- **Evidence:** `deny.toml:10` said "Every vulnerability, unsound and notice advisory is an error", but set neither scope. cargo-deny's changelog: 0.19.0 (2026-01-08) added `advisories.unsound`, "Defaults to `workspace` crates, ignoring `unsound` advisories for transitive dependencies"; 0.22.0 (2026-11-19) changed `advisories.unmaintained` "to default to `workspace` scope instead of `all`". The cargo-deny book: `workspace` (default) means an advisory fails "only … if they apply to a crate which is a direct dependency of one or more workspace crates". Arch ships 0.22.1 (built 2026-11-24), which CI installs. The three ignored advisories (RUSTSEC-2026-0370, -0371, -0372: `zvariant`, `zbus_names`, `zvariant_derive` unmaintained, under atspi's zbus 5) are transitive, so cargo-deny no longer looked at them: hence the baseline's three `advisory-not-detected` warnings. Without the three ignores, the old configuration passed (`advisories ok`).
+- **Effect:** an unsound crate (memory-safety advisory) anywhere below a direct dependency, zbus's or gtk-rs's trees for example, would have passed the audit silently since cargo-deny 0.19, and an unmaintained one since 0.22; the one supply-chain gate the project relies on (PRD Decisions Log, CI supply chain) was weaker than its configuration said. None exists today: with every crate in scope, the audit passes with the three ignores.
+- **Recommendation:** state both scopes explicitly, as the policy says. Not removing the ignores, which the lead suggested: they still apply, and removing them would hide the three crates rather than record why they're accepted.
+- **Done:** fixed in `ddabef9` (`unmaintained = "all"`, `unsound = "all"`). `cargo deny check` passes with no warning; without the ignores it now fails on the three crates, as it did before 0.22. CWE-1395, CWE-1104.
+
+#### SEC-02: The commit guard skipped message lines that start with `#`, which git keeps
+
+- **Evidence:** `check_message` dropped every line starting with `#` (`tools/guard/src/checks.rs:116–119` at `cb18d0b`), and the push check used it for recorded commit and tag messages too. git-commit(1), `--cleanup`: the default is `strip` only "if the message is to be edited. Otherwise whitespace", and `whitespace` is "Same as strip except #commentary is not removed". So `git commit -m "fix" -m "# <value>"` and `git commit -F` keep the line. In a throwaway repository, the old guard let such a commit through at commit and at push, and the remote got the line; the new guard refuses the push.
+- **Effect:** a value of the local privacy list (a name, a path, a serial) on a `#` line of a message would reach the public repository, where the owner decided pushed history stays (2026-10-27). Agents commit with `-m` and `-F -` all the time, so the pattern is plausible. Rule 10 names commit messages explicitly.
+- **Recommendation:** check recorded messages whole, and in the `commit-msg` hook every line up to git's scissors line, below which an edited message keeps nothing (its verbose diff included).
+- **Done:** fixed in `adb9ce4`: `check_message` (the hook) reads up to the scissors line, whatever the comment character, and `check_recorded` (commits and tags at push) reads all of it. A hook test commits and pushes such a line and is refused both times; it failed on the old guard. CWE-693.
+
+### Low
+
+#### SEC-03: `AttachAudio()` told a caller polkit refuses which mode the display shows
+
+- **Evidence:** `attach_audio` checked "a Music mode is shown" before asking polkit (`crates/odc-service/src/dbus.rs:816–823` at `cb18d0b`), so outside the Music modes a refused caller got `AudioNotWanted("mode 1 is shown; sound is taken only in the Music modes …")`. `docs/spec/dbus.md`, Who may call: "Every call is checked with polkit … No remote or inactive session reads or changes anything" (owner, 2026-10-26). The new test failed on it: "refused-load: AttachAudio: Err(AudioNotWanted("mode 1 is shown; …"))".
+- **Effect:** any local account, a remote session included, could read the display's current mode and whether it is a Music mode, which says whether the active user's sound is being captured. Small, but against the owner's rule, and a check "missed" once is the one an attacker needs (OWASP, Authorization: "Validate the Permissions on Every Request").
+- **Recommendation:** polkit first, as every other method does.
+- **Done:** fixed in `6b49644`. A refusal test calls all 20 methods of the contract from a refused caller, in a Music mode and outside one, and requires `NotAuthorized` from each, one polkit question each, nothing stored and nothing registered (`crates/odc-service/tests/dbus/refusals.rs`). `dbus.md` now says polkit is asked before anything else. The Phase 9 test comment attributed "refused before polkit is asked" to the owner's 2026-10-26 decision, which was "sound only in Music modes" (OV-05); the order came from the Phase 9 plan's steps, so I changed it, and ask the owner to confirm (Q4). An allowed helper that attaches outside the Music modes now costs one polkit question more; the helper attaches only when the service says it wants sound. CWE-209, CWE-203.
+
+#### SEC-04: The GPU-rank helper's runs opened the shared state directory to 0755
+
+- **Evidence:** `packaging/systemd/opendeepcool-gpu-rank.service` declared `StateDirectory=opendeepcool` with no mode; the display service's unit has `StateDirectoryMode=0700`. systemd.exec(5): the directories' "access mode [is] adjusted to the what is specified in … StateDirectoryMode=", which "Defaults to 0755". On this PC, `systemctl show opendeepcool-gpu-rank.service` gives `StateDirectoryMode=0755` and the service 0700. FILES.md and the README document the folder as 0700.
+- **Effect:** each run of the helper, on a first start and after the GPUs changed, set `/var/lib/opendeepcool` to 0755 until the service started again, and kept it so if the service then failed: every account could list it. The files stay 0600, so no content leaked.
+- **Done:** fixed in `a5b4e3f`: the unit names 0700, and a test requires both units to agree; it failed on the old unit. CWE-276.
+
+#### SEC-05: An energy counter above its own range at a wrap made the service abort
+
+- **Evidence:** CPU Power counted a lower counter as a wrap, `u128::from(zone.max) - u128::from(*before) + u128::from(*after)` (`crates/odc-sensors/src/powercap.rs:115` at `cb18d0b`); with `before > max` that subtraction overflows, and the release profile has `overflow-checks = true` and `panic = "abort"` (`Cargo.toml`). The new test panicked with "attempt to subtract with overflow". The kernel documents `max_energy_range_uj` as the "Range of the above energy counter", so such a value is impossible; the entry-points table says impossible readings become dashes.
+- **Effect:** an out-of-range counter, from a buggy driver or firmware, would have stopped the display service at that reading, and again after each restart while it lasted: a denial of service through an input that must only give dashes.
+- **Done:** fixed in `6c72ab2`: such a counter starts a new interval, with dashes for that second, as hwmon's counters do when they go back; the sensors spec says so. `--only sensors` passed. CWE-191.
+
+#### SEC-06: The guard checked neither file names nor pushed branch and tag names
+
+- **Evidence:** `check_file` looked for the listed values only in a file's text (`checks.rs:155` at `cb18d0b`), and the pre-push check read the remote ref's name into `_remote_ref` and ignored it (`main.rs:191`). A file or a branch named with a listed value passed both hooks; the new test shows it.
+- **Effect:** a name holding a private value would be published by the repository or by GitHub's branch list.
+- **Done:** fixed in `48ece20`: a file's name is checked first, at commit and at push, and so is the name each pushed ref gets on the remote (a deletion publishes nothing new). No tracked path, ref or message holds a listed value today, so nothing old is blocked. CWE-693.
+
+#### SEC-07: The Phase 11a report named this PC's GPU driver
+
+- **Evidence:** the lead: `docs/prp/reports/phase-11a-settings-app-ui-review.report.md`, Task 4's row (line 16, a list of the capabilities that ran real) and the parity run (line 183, the whole `--require` list); the same paragraph also listed the GPU drivers that ran through fakes, which names the remaining one. AGENTS.md rule 10, "Drivers tied to the owner's PC". I searched every committed document for the same kind of slip (capability lists, "real" or "this PC" next to a driver, lists of fake drivers); these three passages were the only ones.
+- **Done:** fixed in `99ab7eb`: they say "this PC's whole `--require` list, see `docs/local/`" and name devices by role. The pushed history keeps the old text, as the owner decided on 2026-10-27.
+
+#### SEC-08: Each refused call writes a journal line, which a refused account can use to flood the service's journal
+
+- **Evidence:** `Shared::refused` writes a Notice line for every refusal (`dbus.rs:151–158`), before or after polkit; journald drops a service's messages beyond 10,000 in 30 s (journald.conf(5), `RateLimitBurst=`), per service.
+- **Effect:** any local account can make the service log at that rate: the service's own lines in the same 30 s are then dropped, and over hours the system journal rotates older entries out sooner (its size limit). The bus itself logs policy denials, so this isn't the only way to flood a journal; the lines carry no attacker-chosen text (the call's name and a number, the bus name), so there is no log injection. OWASP's Logging Cheat Sheet: "Ensure logging cannot be used to deplete system resources … leading to denial of service".
+- **Recommendation:** log the first refusal of each caller, then at most one line a minute per caller with a count. It changes what the journal records, so it is a question (Q5).
+
+#### SEC-09: The settings and ranking files are checked by path, then opened by path
+
+- **Evidence:** `settings.rs:444–457` and `gpu.rs:402–414` call `symlink_metadata`, then `read_to_string`, which follows a link swapped in between and reads past the size checked.
+- **Effect:** only the service's own account (the service, or the GPU helper) can write the 0700 folder, so no privilege boundary is crossed; at most the same account could make its own start hang on a FIFO. CWE-367, CWE-59.
+- **Recommendation:** open with `O_NOFOLLOW | O_NONBLOCK`, check the opened file's metadata and read at most the limit plus one. A hardening with no behaviour change, for the Rust review (Sub-phase 4) if it wants it; not done here, because the defect it prevents can't be reached from outside the account.
+
+#### SEC-10: A watcher that fails its check keeps its slot
+
+- **Evidence:** a watcher that stops passing polkit stays in the list, skipped, until it leaves the bus (`watchers.rs:115`); the caps are 8 per user and 32 in all (`watchers.rs:7`, `:10`).
+- **Effect:** an account that was once the active session can keep 8 slots for as long as it stays connected; four such accounts would leave none for the next user's settings app (`TooManyWatchers`). On a PC with one user at a time (owner, 2026-10-26) this is unlikely.
+- **Recommendation:** keep it, or let a new caller take the slot of the longest-failing watcher of another user when a cap is reached. The owner's design (Q6).
+
+#### SEC-11: The development PC's root steps trust the owner's checkout
+
+- **Evidence:** `odc-dev`'s root step reads each file from the checkout with `fs::read`, which follows links, and installs it as root (`tools/dev/src/install.rs:29`); `odc-e2e --dev-interface` runs its own binary from `target/` as root through pkexec (`crates/odc-e2e/src/dev_interface.rs:473`).
+- **Effect:** a process of the owner's account that wins a race with the owner's password could install another file or binary as root; but such a process can already change the checkout's udev rule or units, which the root step installs anyway. This is the design the owner accepted for the development PC (P5-03, OV-17: build as the user, only the root step through pkexec). Nothing ships.
+- **Recommendation:** none beyond the accepted design; a note.
+
+#### SEC-12: CI's checkout keeps its token, and CI builds without `--locked`
+
+- **Evidence:** `.github/workflows/ci.yml:23`, `:46`, `:58` use `actions/checkout` with `persist-credentials` at its default, which stores the token for later steps (its README: "now stores credentials in a separate file under $RUNNER_TEMP"); `ci.yml:30`, `:32` run clippy and the tests without `--locked`.
+- **Effect:** every dependency's build script that CI runs could read the job's token; it is read-only (`permissions: contents: read`) and expires with the job, so the gain is small. Without `--locked`, CI would quietly test a resolved graph if `Cargo.lock` ever fell behind `Cargo.toml`; the package's `--frozen` build would still catch it.
+- **Recommendation:** `persist-credentials: false` on the three checkouts, and `--locked` on CI's cargo commands, applied at the sign-off, when CI runs and can prove them (Q7). Not changed here: no CI run can validate a workflow change during the phase.
+
+#### SEC-13: The PKGBUILD's source check waits for the release key
+
+- **Evidence:** `packaging/arch/PKGBUILD:41–44`: `?signed`, `validpgpkeys=()`, `sha256sums=('SKIP')`, with the comment that Phase 13 sets the key's fingerprint and the checksum. makepkg, with an empty `validpgpkeys`, fails a signature whose key the builder's keyring doesn't trust ("the public key %s is not trusted", the installed `/usr/share/makepkg/integrity/verify_signature.sh:90`), so a build from a published tag fails closed until then.
+- **Recommendation:** none now; Phase 13's first release must fill both before the tag is announced (PRD, Release source).
+
+#### SEC-14: ARC-03, the availability side: no refused caller can stall the D-Bus side
+
+- **Evidence:** zbus 6.2 spawns a task for each method call (`object_server/mod.rs:499–524`, `spawn` true unless an interface sets it false, `zbus_macros` 6.2 `iface.rs:337`); replies to the service's own calls go to their waiting call by serial (`connection/socket_reader.rs`, `dispatch_pending_reply`), not through the queues that must be polled; the service never waits on a caller, and signals are queued by the bus for each receiver. The new test sends 50 calls whose polkit checks never answer, and the user's `GetState`, `SetMode`, its `StateChanged` and a `Frame` still come in time; with `spawn = false` planted, it fails at once (`crates/odc-service/tests/dbus/refusals.rs`). polkit is asked with flags 0, so it never waits for an authentication agent.
+- **Effect:** a caller who may not use OpenDeepCool can't stall it by calls that wait on polkit. Not reading its replies doesn't hold the service either: the service writes them to the bus, which queues them for their receiver (by design; not tested here). What remains is ARC-03 itself: if polkit stops answering everyone, every call waits forever, and the D-Bus side's one-second loop awaits each watcher's check in turn (`dbus.rs:569–592`, `:1332`), so one check that never comes back also stops `StateChanged`, the readings and the sound's re-check for every watcher. Any account can send polkit checks of its own and slow it for every service on the PC; a time limit bounds what that does to OpenDeepCool. Whether dbus-broker ever ends a call that gets no reply is **unverified** (its Deviations page says it relies on its resource accounting rather than timeouts for pending messages).
+- **Done:** the test, `7792d12`; the rest is evidence for Q1. No vulnerability proven, so nothing else changed.
+
+#### SEC-15: ARC-05, the privacy side: the service's core dumps are readable by root alone
+
+- **Evidence:** systemd's coredump handler writes each core file 0640 root:root and adds a read ACL for the crashed process's user only when that user isn't a system, dynamic or greeter account (`src/coredump/coredump-submit.c`, `fchmod(fd, 0640)` and `fix_acl`, systemd main, read 2026-11-25). On this PC, `getfacl` on `/var/lib/systemd/coredump/` shows a user ACL on the owner's dumps and none on a system account's. The journal entry carries the backtrace and the process's metadata, not its memory, with the default `Storage=external` (coredump.conf(5)).
+- **Effect:** a dump of the service, which in a Music mode holds the last 2048 samples and up to 64 KiB of the pipe, about 0.2 s of sound, is readable by root and members of group root only; root can capture sound anyway. No privacy exposure beyond root. An administrator who sets `Storage=journal` would put dumps in the journal, readable by its readers (wheel, adm, systemd-journal on Arch), as for every program.
+- **Done:** evidence for Q2. Turning dumps off (`LimitCORE=0`) would also remove the developer's crash evidence that the PRD's Crash information decision relies on; I don't recommend it.
+
+## 6. Evidence
+
+- **Each fix's test failed before its fix** (the fix's file saved, the committed one restored, the test run, the fix put back; `git status` showed only the intended files afterwards):
+  - SEC-03: `every_method_refuses_a_caller_polkit_refuses_and_tells_it_nothing` panicked with "refused-load: AttachAudio: Err(AudioNotWanted("mode 1 is shown; sound is taken only in the Music modes, 13 to 16 and 18 to 26"))".
+  - SEC-14: `checks_that_never_answer_keep_only_their_own_calls_waiting` failed with `spawn = false` planted on the main interface (only the first held call reached polkit).
+  - SEC-05: `a_counter_above_its_own_range_starts_a_new_interval` panicked at `powercap.rs:115` with "attempt to subtract with overflow".
+  - SEC-04: `the_state_directory_keeps_the_display_service_s_mode` failed on the old unit.
+  - SEC-02: `a_listed_value_on_a_hash_line_of_the_message_is_refused_at_commit_and_at_push` failed on the old guard ("accepted"); in a throwaway repository with the old guard's binary as its pre-push hook, a `--no-verify` commit with a `#` line holding a made-up listed value was pushed, and the bare remote's `main` showed the line; the new binary refused the same push.
+  - SEC-06: `a_listed_value_in_a_file_name_or_a_pushed_ref_name_is_refused` failed on the previous guard ("accepted").
+  - SEC-01: `cargo deny check advisories` without the three ignores: the old configuration "advisories ok"; the new one "advisories FAILED" with `error[unmaintained]` for `zvariant`, `zbus_names` and `zvariant_derive`.
+- **Read-only checks on this PC:** `systemd-analyze security --offline=true` for the three units (section 3); `systemctl show` of both units' `StateDirectoryMode`; `stat` of the state directory (0700 at the time); `getfacl` of existing core dumps; the system bus is dbus-broker (`dbus.service` → `dbus-broker.service`); `/usr/share/dbus-1/system.conf`'s default policy.
+- **Privacy sweep:** every tracked path, every ref and every commit message of the repository compared, letter case ignored, with the local list (24 values): no hit. Committed documents searched for capability lists and driver names next to "real", "this PC" or lists of fakes: only SEC-07's three passages.
+- **CI pins:** GitHub's REST API, `git/ref/tags/v7.0.1` of `actions/checkout` and `v5.3.0` of `jdx/mise-action`: the pinned hashes, and both are the latest releases (2026-07-20 and 2026-11-21).
+
+## 7. Proposed improvements and their justification
+
+| Improvement | Why | Status |
+|---|---|---|
+| Both advisory scopes set to `all` | `deny.toml`'s own policy; cargo-deny's new defaults; CWE-1395 | Done, `ddabef9` |
+| The guard checks `#` lines | git keeps them (git-commit(1)); rule 10 | Done, `adb9ce4` |
+| polkit first in `AttachAudio()` | `dbus.md`, Who may call; OWASP Authorization | Done, `6b49644` |
+| A refusal test over every method | AGENTS.md rule 5: what each entry point must refuse | Done, `6b49644` |
+| The GPU-rank unit names 0700 | systemd.exec(5); FILES.md | Done, `a5b4e3f` |
+| An out-of-range counter starts a new interval | impossible readings draw dashes; overflow checks abort | Done, `6c72ab2` |
+| The guard checks names | rule 10 covers everything published | Done, `48ece20` |
+| The report's slip removed | rule 10, drivers tied to the owner's PC | Done, `99ab7eb` |
+| A test that a held check holds up no one | ARC-03's availability side; guards zbus's per-call tasks | Done, `7792d12` |
+| A time limit on the service's own calls, the D-Bus side in the watchdog | ARC-03 | Q1 (the architecture review's) |
+| An exit instead of a panic when the bus goes | ARC-05 | Q2 (the architecture review's) |
+| The entry-points table's Phase 12 update | ARC-06; rule 5's reference | Q3, drafted in Appendix A |
+| Rate-limited refusal lines | OWASP Logging; journald's per-service limit | Q5 |
+| `O_NOFOLLOW` reads of the state files | CWE-367; no boundary crossed | For Sub-phase 4, optional |
+| CI: `persist-credentials: false`, `--locked` | least privilege; the lock file | Q7, at the sign-off |
+
+## 8. Changes actually implemented
+
+1. **`AttachAudio()` asks polkit first** (`6b49644`): `crates/odc-service/src/dbus.rs`; the new `crates/odc-service/tests/dbus/refusals.rs` and its module line in `main.rs`; the attach test's expected polkit questions (`tests/dbus/audio.rs`); `docs/spec/dbus.md`, Who may call.
+2. **A held polkit check holds up no other caller** (`7792d12`): the fake polkit of `tests/dbus/main.rs` can hold a caller's questions; the test in `refusals.rs`.
+3. **An out-of-range power counter starts a new interval** (`6c72ab2`): `crates/odc-sensors/src/powercap.rs`, the test in `crates/odc-sensors/tests/cpu_power.rs`, `docs/spec/sensors.md` (CPU Power's rule).
+4. **The GPU-rank unit keeps 0700** (`a5b4e3f`): `packaging/systemd/opendeepcool-gpu-rank.service`, `crates/odc-gpu-rank/tests/unit_file.rs`.
+5. **Both advisory scopes in every crate** (`ddabef9`): `deny.toml`.
+6. **The guard checks every kept message line** (`adb9ce4`): `tools/guard/src/checks.rs` (`check_message` up to the scissors line, `check_recorded`), `main.rs`, `tests/hooks.rs`.
+7. **The guard checks names** (`48ece20`): `checks.rs` (`check_ref`, a file's name in `check_file`), `main.rs` (each pushed ref), `tests/hooks.rs`.
+8. **The report's slip** (`99ab7eb`): `docs/prp/reports/phase-11a-settings-app-ui-review.report.md`, three passages.
+
+What changed in behaviour, each for a defect the report proves: a refused caller gets `NotAuthorized` from `AttachAudio()` outside the Music modes, where it got `AudioNotWanted` (the D-Bus contract's names, methods and errors are unchanged); an out-of-range energy counter gives dashes for a second instead of a crash; the state directory stays 0700; the audit and the guard refuse more. No frame, setting key, polkit action id or installed path changed; the GPU-rank unit gained one line.
+
+## 9. Tests and validation results
+
+All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite and the udev rules check for each commit that touched code, packaging, the guard or the contract; `deny.toml` and the report's commits ran none, as intended.
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace`, final tree (`99ab7eb`) | Passed: 760 passed, 0 failed, 6 ignored, 116 suites (753 after Sub-phase 2: seven new tests) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Passed, no warning (by hand before each commit, and by the guard) |
+| `cargo fmt --all --check` | Passed (the guard refused the GPU-rank commit's first attempt for formatting; it was formatted and committed; nothing was skipped) |
+| `cargo build --workspace` | Passed |
+| `udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules` | Passed, 2 of 2, through the guard at each code commit |
+| `cargo deny check` | Passed: advisories, bans, licenses and sources ok, **no warning** (the baseline's three `advisory-not-detected` warnings are gone) |
+| `cargo run --locked -p odc-guard -- history` | Passed: 413 commits checked, 0 binary files in the tree |
+| `cargo run -p odc-e2e -- --only sensors` with this PC's sensor capabilities (`docs/local/`) | Passed, 11 of 11: every sensor this PC has real, the other GPU drivers through fakes; the sensor thread's work 0.100 % of one core |
+| `cargo run -p odc-e2e -- --only gpu-rank` with this PC's GPU capability | Passed, 6 of 6: real where this PC has the device, through fakes otherwise |
+| `cargo run -p odc-e2e -- --only package --require container`, on `99ab7eb` with a clean tree | Passed, 26 of 26, container real: built the AUR way and the GitHub way with `check()`, which runs every new test; the AUR builds alike byte for byte; all 18 paths of FILES.md with their modes; installed, upgraded and uninstalled both ways, the root as before; the signed-tag checks; the host's power counters as they were |
+| `systemd-analyze security --offline=true`, the three units after the changes | 0.4, 0.4 and 0.6, all SAFE, as before |
+| The new tests against their faults | Each failed as it should (section 6) |
+
+**Not run, and why:** layer 2 (no change to `odc-protocol`'s encoding or to what `odc-render` draws); `odc-bindings --check` (no change to its inputs); the app's weston tests and `--only app` (no change to `odc-app` or `odc-ui-e2e`).
+
+**Deferred to Sub-phase 10** (plan D1; each needs the owner's password while the package is installed):
+
+- `--only service`: the packaged service's `AttachAudio()` refusals against the real polkit (SEC-03);
+- `--only music`: the session's helper attaching in a Music mode on the real bus, with polkit asked first (SEC-03);
+- after `pkexec pacman -U` of the final package: `systemctl show opendeepcool-gpu-rank.service -p StateDirectoryMode` gives 0700, and the folder stays 0700 after a run of the helper (SEC-04);
+- `--only device`, `--only display`, `app_real` and the full run, as for every specialist; none of my changes touches the cooler's path or the app.
+
+## 10. Remaining concerns and recommendations
+
+- SEC-08 to SEC-13 are recommendations or notes (section 5); SEC-09's hardening is the Rust specialist's to take if wanted.
+- ARC-03's and ARC-05's questions (Q1, Q2) now carry this review's evidence: neither is a vulnerability an outsider can trigger.
+- Rule 10 is wider than the guard's list: the guard can only refuse the values it is given, so a driver name tied to this PC (SEC-07's kind) still depends on the writer.
+- For the code reviewer (Sub-phase 8): the refusal test's method table must grow with the contract; it fails when they differ, on purpose.
+
+### Questions for the owner
+
+1. **Q1, ARC-03 (the architecture review's), with this review's evidence:** no caller who may not use OpenDeepCool can stall its D-Bus side (SEC-14, with a test); a polkit that stops answering everyone still would, for every client, because neither the service's calls nor its one-second loop have a time limit. **Recommendation:** as the architecture review's: a method timeout on the service's own connection (zbus's `method_timeout`), so a silent polkit becomes a refusal with a journal line, and the D-Bus side counted in the watchdog.
+2. **Q2, ARC-05 (the architecture review's), with this review's evidence:** the service's core dumps are readable by root alone, so the sound window they may hold exposes nothing beyond root (SEC-15). **Recommendation:** as the architecture review's (exit with an error when the bus goes, instead of a panic), for clarity in the journal, not for privacy; keep core dumps on.
+3. **Q3, ARC-06:** may the entry-points table get the dated "Phase 12 update" drafted in Appendix A? **Recommendation:** yes, as written, with the owner's changes.
+4. **Q4, SEC-03:** the Phase 9 test said `AttachAudio()` refuses outside the Music modes "before polkit is asked (owner, 2026-10-26)". I read that decision as "sound only in the Music modes", which stands, and the order as the plan's step, so I put polkit first. Was the order meant too? **Recommendation:** keep polkit first: it is the contract's rule for every call.
+5. **Q5, SEC-08:** should the service limit its journal lines for refused calls, to the first of each caller and then one a minute with a count? **Recommendation:** yes; journald's per-service limit is the only bound today.
+6. **Q6, SEC-10:** should a watcher that has failed its check give its slot to a new caller when a cap is reached? **Recommendation:** no change for a one-seat PC; revisit if several accounts share one.
+7. **Q7, SEC-12:** apply `persist-credentials: false` and `--locked` in CI at this phase's sign-off, where the CI run validates them? **Recommendation:** yes.
+
+### Scope overlap
+
+- `odc-sensors`' arithmetic (SEC-05): an impossible reading that aborted the service is the brief's "panics an outsider can trigger"; the fix is three lines and its test.
+- `tools/guard/` (SEC-02, SEC-06): the guard as a privacy control is in this review's brief.
+- The Phase 11a report (SEC-07): a completed phase's record, edited only to remove a privacy slip, as the rules allow.
+- `docs/spec/dbus.md` and `docs/spec/sensors.md`: one sentence each, describing the fixed behaviour, as rule 11 of the brief asks.
+- Nothing of the app's look, the Rust idiom or the Arch packaging practice was changed.
+
+## 11. Git commit information
+
+| Commit | Subject |
+|---|---|
+| `6b49644` | fix: Phase 12 security, AttachAudio asks polkit before it says whether a Music mode is shown |
+| `7792d12` | test: Phase 12 security, a caller whose polkit checks never answer holds up no other caller |
+| `6c72ab2` | fix: Phase 12 security, a power counter above its own range starts a new interval instead of stopping the service |
+| `a5b4e3f` | fix: Phase 12 security, the GPU-rank helper keeps the shared state directory at 0700 |
+| `ddabef9` | build: Phase 12 security, cargo deny reports unmaintained and unsound crates anywhere in the graph again |
+| `adb9ce4` | fix: Phase 12 security, the commit guard checks the lines of a message that start with # |
+| `48ece20` | fix: Phase 12 security, the commit guard checks file names and pushed branch and tag names |
+| `99ab7eb` | docs: Phase 12 security, the Phase 11a report names this PC's devices by role, not by driver |
+| This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 security review, the report of Sub-phase 3 |
+
+## 12. Official documentation and technical references
+
+All read on 2026-11-25. The local manual pages are those of the installed packages (systemd 262, git 2.56, polkit, dbus-broker).
+
+- systemd.exec(5), <https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html>: `StateDirectory=` ("The innermost specified directories will have their access mode adjusted to the what is specified in … StateDirectoryMode="), `StateDirectoryMode=` ("Defaults to 0755"), `ProtectClock=` ("DeviceAllow=char-rtc r is implied"), the sandboxing options of section 3.
+- systemd-analyze(1), `security --offline=`, <https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html>.
+- systemd.resource-control(5), `DeviceAllow=` and `char-<group>`, <https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html>.
+- systemd-coredump(8) and coredump.conf(5), <https://www.freedesktop.org/software/systemd/man/latest/systemd-coredump.html>, <https://www.freedesktop.org/software/systemd/man/latest/coredump.conf.html>: storage, `Storage=external` by default; and systemd's source, `src/coredump/coredump-submit.c` on `main`, <https://github.com/systemd/systemd/blob/main/src/coredump/coredump-submit.c>: `fchmod(fd, 0640)`, `fix_acl` skips system, dynamic and greeter users and nobody.
+- journald.conf(5), `RateLimitIntervalSec=`, `RateLimitBurst=` ("Defaults to 10000 messages in 30s", "applied per-service"), <https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html>.
+- dbus-daemon(1), policies (`send_interface` with `send_destination`), <https://dbus.freedesktop.org/doc/dbus-daemon.1.html>; the D-Bus Specification, message routing and `GetConnectionCredentials`, <https://dbus.freedesktop.org/doc/dbus-specification.html>; `/usr/share/dbus-1/system.conf`, the system bus's default policy.
+- dbus-broker-launch(1) (local: "fully compatible to … dbus-daemon(1), supporting the same configuration syntax"), and dbus-broker's Deviations, <https://github.com/bus1/dbus-broker/wiki/Deviations>.
+- polkit(8), `org.freedesktop.policykit.owner` ("If this annotation is not specified, then only root can query whether a client running as a different user is authorized"), <https://polkit.pages.freedesktop.org/polkit/polkit.8.html>; pkexec(1), the minimal environment, `PKEXEC_UID`, `org.freedesktop.policykit.exec.path` and `.argv1`, <https://polkit.pages.freedesktop.org/polkit/pkexec.1.html> (both read as the local manual pages).
+- udev(7), `RUN{type}`, <https://www.freedesktop.org/software/systemd/man/latest/udev.html>.
+- The Linux kernel, powercap, `max_energy_range_uj (ro)`: "Range of the above energy counter in micro-joules", <https://docs.kernel.org/power/powercap/powercap.html>.
+- git-commit(1), `--cleanup` (`strip`, `whitespace`: "Same as strip except #commentary is not removed", `scissors`, `default`), <https://git-scm.com/docs/git-commit>; githooks(5), `commit-msg` and `pre-push`, <https://git-scm.com/docs/githooks>.
+- The cargo-deny book, advisories configuration (`unmaintained`, `unsound`: `workspace` "will only fail if they apply to a crate which is a direct dependency of one or more workspace crates"), <https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html> (through Context7, `/websites/embarkstudios_github_io_cargo-deny`); cargo-deny's changelog, 0.19.0 and 0.22.0, <https://github.com/EmbarkStudios/cargo-deny/blob/main/CHANGELOG.md>.
+- RustSec advisories RUSTSEC-2026-0370, -0371, -0372 (`informational = "unmaintained"`, `patched = []`), <https://rustsec.org/advisories/RUSTSEC-2026-0370.html> and the two after it, read from the advisory database cargo-deny fetched.
+- Arch Linux, the `cargo-deny` package, 0.22.1-1, built 2026-11-24, <https://archlinux.org/packages/extra/x86_64/cargo-deny/>.
+- zbus 6.2.0, as Cargo fetched it from crates.io: `src/object_server/mod.rs` (a task per call, "Missing interface"), `src/connection/mod.rs` ("When the queue is full, no more messages can be received until room is created for more"), `src/connection/socket_reader.rs` (replies by serial); `zbus_macros` 6.2.0, `src/iface.rs` (`spawn` defaults to true).
+- The Rustonomicon, FFI, <https://doc.rust-lang.org/nomicon/ffi.html>; the standard library, `std::ptr`, Exposed Provenance, <https://doc.rust-lang.org/std/ptr/index.html>.
+- OWASP Cheat Sheet Series: Authorization ("Validate the Permissions on Every Request … an attacker only needs to find one way in"), <https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html>; Logging ("Ensure logging cannot be used to deplete system resources"), <https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html>; Error Handling ("Using error messages that do not provide implementation details is important to avoid information leakage"), <https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html>; Input Validation ("Define what the application accepts and reject values outside those rules"), <https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html>.
+- MITRE CWE: CWE-59 Improper Link Resolution Before File Access, CWE-191 Integer Underflow, CWE-203 Observable Discrepancy, CWE-209 Generation of Error Message Containing Sensitive Information, CWE-276 Incorrect Default Permissions, CWE-367 Time-of-check Time-of-use, CWE-693 Protection Mechanism Failure, CWE-779 Logging of Excessive Data, CWE-1104 Use of Unmaintained Third Party Components, CWE-1395 Dependency on Vulnerable Third-Party Component; <https://cwe.mitre.org/data/definitions/209.html> and the same path for each number.
+- `actions/checkout`, README (`persist-credentials`), <https://github.com/actions/checkout>; GitHub's REST API, git references, for the two pins.
+- makepkg's signature check, the installed `/usr/share/makepkg/integrity/verify_signature.sh` (pacman's): with no `validpgpkeys`, an untrusted key fails.
+- **Unverified:** whether dbus-broker ever ends a method call that gets no reply; whether polkit can accept a check and never answer (as in the architecture review); that a caller not reading its replies never holds the service (reasoned from the bus's design, not tested).
+
+## Appendix A: Entry points, Phase 12 update (draft, for Q3)
+
+Ready to add under "Entry points after the cross-check (2026-10-27)" in `project-overview.review.md`, after its "Phase 11a update", once the owner agrees. Like that update, it reports and leaves the table's rows as decided.
+
+> ## Phase 12 update (2026-11-25)
+>
+> What each entry point refuses as built at the end of Phase 12's security review (Sub-phase 3), for AGENTS.md rule 5. Where a row of the table above says otherwise, this update holds.
+>
+> - **The service's D-Bus methods** (20 on the main interface): polkit is asked before anything else, `AttachAudio()` included (security review SEC-03), so a caller it refuses gets `NotAuthorized` from every method and learns nothing of the state. Then: an argument outside the service's own lists or over 64 bytes → `InvalidArgument`, and no path built from it; a mode whose metrics can't be read → `ModeUnavailable`; a ninth watcher of one user or a 33rd in all → `TooManyWatchers`; another caller's change during a dev test session → `Busy`; `AttachAudio()` outside a Music mode → `AudioNotWanted`, after polkit; a settings file that can't be written → `Failed`. The fan and pump setters and their 1024-byte device paths left with Phase 11a Task 4. Calls whose polkit checks never answer keep only themselves waiting (SEC-14). Tested in `crates/odc-service/tests/dbus/refusals.rs` (every method, from a refused caller, in a Music mode and outside one; held checks) and the other topic files there.
+> - **The signals the service receives:** `NameOwnerChanged` only from the bus driver, `PrepareForSleep` only from logind's name owner; a look-alike from any other connection changes nothing. Tested in `tests/dbus/watchers.rs`.
+> - **The dev interface** (with `--dev` only): unchanged. `OverrideReadings()` also refuses a metric given twice or missing, a name over 64 bytes, a denominator of 0 and an unknown reason; the overrides need the test session.
+> - **`AttachAudio()` and the pipe:** polkit `feed-audio` first, then a Music mode; the pipe is the service's own, the caller gets its write end only; samples that aren't finite count as 0, others are clipped to ±1; 200 ms without samples is silence; the reader takes at most 64 KiB at a time.
+> - **The service's files:** the settings file is refused when it is a link, not a plain file, over 64 KiB, not UTF-8, unparsable (nesting over 80 included), out of form (a mode outside the table, a rotation over 3, a GPU address not in canonical form, an unknown word) or another `version`: moved aside, the last three kept, and the defaults written; retired keys are dropped and unknown fields kept. The ranking file is refused when it is a link, not a plain file, over 64 KiB or not strictly version 1: logged and deleted, a link removed and never followed. The folder is 0700 whichever unit starts first (SEC-04). The check and the read are two steps (SEC-09).
+> - **Readings:** impossible readings give dashes, never a wrong number or a stop: a negative value, a counter that goes back, and an energy counter above its own range (SEC-05). Every number from a reading to a digit is computed in 128-bit integers.
+> - **`opendeepcool-boot`:** unchanged; since Phase 11a its two polkit actions, `start-at-boot-on` and `start-at-boot-off`, are picked by its path and its first argument.
+> - **`odc-e2e dev-interface-root`** (development PC): unchanged; it runs the checkout's own binary as root, as the development setup does (SEC-11).
+> - **The package's scripts and hook** (root): replaces the row above. `post_install` only prints how to turn OpenDeepCool on. `pre_remove` stops the service where systemd runs the root, removes the administrator's files under OpenDeepCool's names in `/etc` and, outside a chroot, `/run` (fixed paths only), and disables every link (`systemctl disable`, `--global`, and `--runtime` outside a chroot). `post_remove` gives the package zones' `energy_uj` back to root (never in a chroot), removes the state directory once the service has stopped, then the account and the group. The upgrade hook runs only systemd's `systemd-hook restart opendeepcool.service`. No script reads the dev manifest, and none reaches into users' sessions (owner, 2026-11-10). Tested by the package test (Phase 11 Task 5) and `crates/odc-service/tests/packaging/scriptlets.rs`.
+> - **The settings app:** flags `--report` (alone, a user's own) and the tests' five; any other argument is refused. `--report` runs only `pacman -Q opendeepcool`, `systemctl show` with fixed properties, `journalctl` for the three units and `coredumpctl list`, reads `/etc/os-release` and the kernel's release, scrubs the home folder, machine ID, boot ID, host name and login name from what it prints, and sends nothing. Banners escape their text before it is shown as markup. The Start at boot rules stand.
+> - **The audio helper:** unchanged; its only flag is `--target <node>`, for the tests; it ends when its program file is replaced or removed.
+> - **The dev tool, `odc-dev`** (development PC): replaces "Dev scripts". `setup` refuses root, and refuses while the package is installed; only `install-root`, `test-access-root` and `remove-root` run as root, through pkexec, and each needs `PKEXEC_UID`; a manifest with an empty line, `/`, a `..` component, a relative path or a path outside the dev locations is refused. The root steps install the checkout's files as they are (SEC-11; P5-03, OV-17).
+> - **The GPU-rank helper** (as `opendeepcool`): sysfs and the GPUs' DRM render nodes; a driver without a kind signal is never opened; an answer over 64 KiB, or an item length the kernel marks as an error, is refused; a failed query leaves the GPU unknown, with its error; its three flags are for the tests, and its unit passes none. Tested in `crates/odc-gpu-rank/tests/`.
+> - **The commit guard** (development): a listed value in a file's text or name, in any line of a commit or tag message (comment lines included), in an identity or in a pushed ref's name; a local-only folder; a vendor file type; a file over 2 MiB; a binary file; DeepCreative's code markers outside Markdown; another identity than the no-reply address (SEC-02, SEC-06). Tested in `tools/guard/tests/hooks.rs`.
