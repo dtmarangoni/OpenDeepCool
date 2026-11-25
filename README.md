@@ -226,7 +226,7 @@ busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepC
 journalctl -u opendeepcool
 ```
 
-From Phase 9, `odc-dev setup` also installs the sound helper `opendeepcool-audio` as a user unit enabled for every user, so it starts at each login. While the display shows a Music mode (13–23), it hands the service the sound of the session's default output through PipeWire's `pw-record`; in every other mode it captures nothing and only waits. Check it, show the full-screen spectrum and turn its peak dots off:
+From Phase 9, `odc-dev setup` also installs the sound helper `opendeepcool-audio` as a user unit enabled for every user, so it starts at each login. While the display shows a Music mode (13–16 or 18–26), it hands the service the sound of the session's default output through PipeWire's `pw-record`; in every other mode it captures nothing and only waits. Check it, show the full-screen spectrum and turn its peak dots off:
 
 ```sh
 systemctl --user status opendeepcool-audio
