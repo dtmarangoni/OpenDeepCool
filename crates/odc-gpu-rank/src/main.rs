@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use odc_gpu_rank::{DriverKinds, rank, write_ranking};
+use odc_gpu_rank::{DriverKinds, log_panics, rank, write_ranking};
 use odc_sensors::RankedKind;
 
 const USAGE: &str = "usage: odc-gpu-rank [--state-dir <dir>] [--sys <dir>] [--dev <dir>]
@@ -53,6 +53,7 @@ fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
 /// Lines with `<N>` in front reach the journal at that level (sd-daemon(3)): 3 an error, 4 a
 /// warning, 6 information.
 fn main() -> ExitCode {
+    log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = match parse_args(&args) {
         Ok(Some(options)) => options,

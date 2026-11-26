@@ -125,3 +125,16 @@ pub fn write_ranking(state_dir: &Path, ranking: &Ranking) -> io::Result<PathBuf>
     File::open(state_dir)?.sync_all()?;
     Ok(path)
 }
+
+/// Sends a panic to the journal at priority 2, critical, each of its lines prefixed: the standard
+/// library writes a panic as its place and its message, on two lines, and journald logs a line
+/// without a prefix at info (sd-daemon(3)), where the bug report's warnings and errors don't look
+/// (`docs/spec/report.md`, section 7). The release build's `panic = "abort"` then ends the helper,
+/// as the display service's own hook does.
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        for line in info.to_string().lines() {
+            eprintln!("<2>{line}");
+        }
+    }));
+}

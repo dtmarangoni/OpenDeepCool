@@ -116,6 +116,8 @@ impl Config {
 /// How important a journal line is (sd-daemon(3)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
+    /// A panic's lines ([`log_panics`]).
+    Critical = 2,
     Error = 3,
     Warning = 4,
     Notice = 5,
@@ -136,6 +138,17 @@ impl Log for Stderr {
             eprintln!("<{}>{part}", priority as u8);
         }
     }
+}
+
+/// Sends a panic to the journal at priority 2, critical, each of its lines prefixed: the standard
+/// library writes a panic as its place and its message, on two lines, and journald logs a line
+/// without a prefix at info (sd-daemon(3)), where the bug report's warnings and errors don't look
+/// (`docs/spec/report.md`, section 7). The release build's `panic = "abort"` then ends the
+/// helper, and its unit starts it again, as the display service's own hook does.
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        Stderr.write(Priority::Critical, &info.to_string());
+    }));
 }
 
 /// What the helper is doing; a line is logged only when it changes.

@@ -16,6 +16,12 @@ odc-testkit = { path = "../odc-testkit" }
 # The lints' test reads both manifests.
 toml.workspace = true
 
+# It runs itself again with `--panic-child`, which the test harness doesn't take, as the display
+# service's panic test does.
+[[test]]
+name = "panic"
+harness = false
+
 # The one crate with `unsafe` code: `deny` instead of the workspace's `forbid`, so that
 # `src/bindings.rs` and `src/ffi.rs` alone can allow it (Phase 6 plan, Task 9). Cargo refuses
 # `lints.workspace = true` beside a lint of the crate's own, so the workspace's other lints are

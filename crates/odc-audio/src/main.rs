@@ -6,9 +6,10 @@
 
 use std::process::ExitCode;
 
-use odc_audio::{Config, Ending, Log, Priority, Stderr, helper, parse_flags};
+use odc_audio::{Config, Ending, Log, Priority, Stderr, helper, log_panics, parse_flags};
 
 fn main() -> ExitCode {
+    log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let target = match parse_flags(&args) {
         Ok(target) => target,

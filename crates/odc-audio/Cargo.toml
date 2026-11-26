@@ -32,5 +32,11 @@ path = "src/main.rs"
 name = "helper"
 harness = false
 
+# It runs itself again with `--panic-child`, which the test harness doesn't take, as the display
+# service's panic test does.
+[[test]]
+name = "panic"
+harness = false
+
 [lints]
 workspace = true
