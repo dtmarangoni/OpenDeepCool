@@ -63,8 +63,8 @@ pre_remove() {
 	# Before the links, since systemctl disable skips a masked unit.
 	_odc_overrides
 	# Every link to the units, from turning OpenDeepCool on or made by hand. They work on the
-	# files alone, without a running systemd. -q drops systemctl's hint that the GPU-rank unit has
-	# no [Install] section.
+	# files alone, without a running systemd. -q keeps systemctl's line for each link it removes
+	# out of pacman's output; errors still show (systemctl(1)).
 	systemctl -q --global disable opendeepcool-audio.service
 	systemctl -q disable opendeepcool.service opendeepcool-gpu-rank.service
 	# And the links made for this boot only, in /run.
