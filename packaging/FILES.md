@@ -2,7 +2,7 @@
 
 The exact list behind the PRD's System Footprint and the README's "Installed on your system" (Phase 11 plan, Task 1). The package follows Arch's package guidelines: the settings app in `/usr/bin`, every program users don't run themselves in `/usr/lib/opendeepcool/`, nothing in `/usr/local`, and nothing in `/etc` from the package itself.
 
-A test (`crates/odc-service/tests/packaging.rs`) checks this file against the repository: every source below exists, every file under `packaging/` is listed, and every unit's `ExecStart=` names an installed program. It also checks that the PKGBUILD's `package()` installs exactly the first table, and that its `build()` builds exactly the crates whose programs that table lists.
+The tests in `crates/odc-service/tests/packaging/` check this file against the repository: every source below exists, every file under `packaging/` is listed, and every unit's `ExecStart=` names an installed program; the PKGBUILD's `package()` installs exactly the first table, its `build()` builds exactly the crates whose programs that table lists, and those programs link only the product's crates; and the README's "Installed on your system" lists exactly the paths of these tables. The package test (`odc-pkg-test`, run by `odc-e2e --only package`) installs the package in a throwaway root and finds each path of the first table there, with its owner and mode.
 
 ## Installed by the package
 
