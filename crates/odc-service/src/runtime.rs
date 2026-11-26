@@ -5,8 +5,10 @@
 //! slow driver delays only its own thread, and nothing queues up.
 
 use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::linux::net::SocketAddrExt;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -579,21 +581,58 @@ pub fn run_sensors<S: Sensors>(
     }
 }
 
-/// Sends `message` to systemd over the `sd_notify` protocol: one datagram to the socket named by
-/// `$NOTIFY_SOCKET`, which systemd sets for a `Type=notify` service; nothing without it. A name
-/// starting with `@` is in the abstract namespace (sd_notify(3)).
-pub fn sd_notify(message: &str) -> io::Result<()> {
-    let Some(socket) = std::env::var_os("NOTIFY_SOCKET") else {
-        return Ok(());
-    };
-    let socket = socket.to_string_lossy().into_owned();
-    let address = match socket.strip_prefix('@') {
-        Some(name) => SocketAddr::from_abstract_name(name.as_bytes())?,
-        None => SocketAddr::from_pathname(&socket)?,
+/// The socket systemd reads `sd_notify` messages from: `$NOTIFY_SOCKET`, which systemd sets for a
+/// `Type=notify` service; `None` outside systemd (sd_notify(3)).
+pub fn notify_socket() -> Option<OsString> {
+    std::env::var_os("NOTIFY_SOCKET")
+}
+
+/// Sends `message` to systemd over the `sd_notify` protocol: one datagram to `socket`, a path, or
+/// a name in the abstract namespace when it starts with `@` (sd_notify(3)). Its bytes are taken as
+/// they are, so a path that isn't UTF-8 is reached too.
+///
+/// # Errors
+///
+/// When the address isn't one, or the datagram can't be sent: no one reads that socket.
+pub fn sd_notify_to(socket: &OsStr, message: &str) -> io::Result<()> {
+    let address = match socket.as_bytes().strip_prefix(b"@") {
+        Some(name) => SocketAddr::from_abstract_name(name)?,
+        None => SocketAddr::from_pathname(socket)?,
     };
     let sender = UnixDatagram::unbound()?;
     sender.send_to_addr(message.as_bytes(), &address)?;
     Ok(())
+}
+
+/// [`sd_notify_to`] the socket systemd named; nothing outside systemd.
+///
+/// # Errors
+///
+/// When systemd named a socket and the message can't reach it.
+pub fn sd_notify(message: &str) -> io::Result<()> {
+    match notify_socket() {
+        Some(socket) => sd_notify_to(&socket, message),
+        None => Ok(()),
+    }
+}
+
+/// Tells systemd the service has started (`READY=1`). Outside systemd, `socket` is `None` and
+/// there's no one to tell. Under it, a message that doesn't arrive leaves the start waiting until
+/// `TimeoutStartSec=` counts it failed and stops the service (systemd.service(5)), so the journal
+/// says why (architecture review ARC-11).
+pub fn notify_ready(socket: Option<&OsStr>, journal: &dyn Journal) {
+    let Some(socket) = socket else {
+        return;
+    };
+    if let Err(e) = sd_notify_to(socket, "READY=1") {
+        journal.write(
+            Priority::Error,
+            &format!(
+                "systemd can't be told the service is ready ({}): {e}",
+                socket.to_string_lossy()
+            ),
+        );
+    }
 }
 
 /// Makes any panic end the whole service, so systemd restarts it, instead of leaving a live

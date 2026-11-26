@@ -14,7 +14,9 @@ use odc_sensors::{Registry, Roots, SystemClock};
 use odc_service::dbus::{Bus, Checks};
 use odc_service::engine::Choices;
 use odc_service::log::{Journal, Priority, Stderr};
-use odc_service::runtime::{RegistrySensors, Sensors, abort_on_panic, sd_notify};
+use odc_service::runtime::{
+    RegistrySensors, Sensors, abort_on_panic, notify_ready, notify_socket, sd_notify,
+};
 use odc_service::service::{Config, Running};
 use odc_service::settings::{Found, Settings, SettingsStore};
 use odc_service::status::gpus_at_start;
@@ -108,8 +110,7 @@ fn run(dev: bool, journal: &Arc<dyn Journal>) -> Result<(), String> {
         (start(parts, Lp360::new(connector), None), None)
     };
     let running = running.map_err(|e| format!("the service can't start: {e}"))?;
-    // Outside systemd there's no one to tell.
-    let _ = sd_notify("READY=1");
+    notify_ready(notify_socket().as_deref(), journal.as_ref());
     journal.write(
         Priority::Info,
         if dev {
