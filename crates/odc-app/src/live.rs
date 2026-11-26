@@ -23,8 +23,8 @@ use odc_ipc::FallStop;
 use odc_metrics::{Exact, Metric};
 use odc_protocol::Frame;
 use odc_render::{
-    COLUMNS, Content, Dancer, EmojiLoop, Kind, Marquee, Mode, MusicSettings, Picture, Pose,
-    Spectrum, Stop, Unit, Values, compose, is_sound, mode_info, picture, value_picture,
+    COLUMNS, Content, Dancer, EmojiLoop, Marquee, Mode, MusicSettings, Picture, Pose, Spectrum,
+    Stop, Unit, Values, compose, is_sound, mode_info, picture,
 };
 
 /// The cooler's tick, in microseconds on the frame clock: 100 ms.
@@ -159,12 +159,10 @@ pub struct Live {
     sound: Option<(Spectrum, Dancer)>,
 }
 
-/// The strip a mode shows for `values`: a value in modes 1–12 and 18–22.
+/// The strip a mode shows for `values`: a value in modes 1–12 and 18–22, the renderer's own
+/// picture of it, as the cooler's engine draws it.
 fn strip(mode: Mode, values: &Values, unit: Unit) -> Picture {
-    match mode_info(mode).kind {
-        Kind::Music => value_picture(mode, values, unit).expect("modes 18–22 show a value"),
-        _ => picture(mode, values, unit).expect("every mode is drawn"),
-    }
+    picture(mode, values, unit).expect("modes 1–12 and 18–22 show a value")
 }
 
 fn motion_of(mode: Mode, values: &Values, unit: Unit) -> Motion {

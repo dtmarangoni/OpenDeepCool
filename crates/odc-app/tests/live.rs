@@ -11,8 +11,8 @@ use odc_ipc::FallStop;
 use odc_metrics::{Exact, Metric};
 use odc_protocol::Frame;
 use odc_render::{
-    COLUMNS, Dancer, EmojiLoop, Kind, Marquee, Mode, MusicSettings, Pose, Spectrum, Stop, Unit,
-    Values, analyse, is_sound, mode_info, picture, spectrum_height, value_picture, with_spectrum,
+    COLUMNS, Dancer, EmojiLoop, Marquee, Mode, MusicSettings, Pose, Spectrum, Stop, Unit, Values,
+    analyse, is_sound, mode_info, picture, spectrum_height, with_spectrum,
 };
 use odc_testkit::spectrum::signals;
 
@@ -86,10 +86,7 @@ fn still(h: u8, peaks: bool) -> odc_render::Columns {
 
 /// A strip's picture, as the cooler draws it, in the modes that show a value.
 fn strip(mode: Mode, values: &Values, unit: Unit) -> odc_render::Picture {
-    match mode_info(mode).kind {
-        Kind::Music => value_picture(mode, values, unit).expect("a value"),
-        _ => picture(mode, values, unit).expect("drawn"),
-    }
+    picture(mode, values, unit).expect("a value")
 }
 
 /// `top` over the still sample spectrum, in the modes that have one.

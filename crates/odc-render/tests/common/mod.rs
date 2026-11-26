@@ -9,7 +9,7 @@ use odc_metrics::{Exact, Metric};
 use odc_protocol::{Frame, Rotation};
 use odc_render::{
     COLUMNS, Dancer, EmojiLoop, Kind, Marquee, Mode, MusicSettings, Spectrum, Stop, Unit, Values,
-    WINDOW, analyse, is_sound, mode_info, picture, spectrum_height, value_picture, with_spectrum,
+    WINDOW, analyse, is_sound, mode_info, picture, spectrum_height, with_spectrum,
 };
 use odc_testkit::diff;
 use odc_testkit::expected::{
@@ -96,10 +96,7 @@ impl Top {
 
 /// The value's picture: the whole grid in modes 1–12, the value area in 18–22.
 fn strip(mode: Mode, values: &Values, unit: Unit) -> odc_render::Picture {
-    match mode_info(mode).kind {
-        Kind::Music => value_picture(mode, values, unit).expect("a value"),
-        _ => picture(mode, values, unit).expect("a drawn mode"),
-    }
+    picture(mode, values, unit).expect("a value")
 }
 
 /// Every signal of `spectrum/signals.txt` by its name, as each tick's levels, analysed once for
