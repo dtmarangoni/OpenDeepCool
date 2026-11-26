@@ -5,7 +5,7 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -26,6 +26,7 @@ use crate::runtime::{
 };
 use crate::settings::{Settings, SettingsStore};
 use crate::status::{Status, first_readings};
+use crate::sync::write;
 
 /// What the service starts with.
 pub struct Config<C: Connector, S: Sensors> {
@@ -48,11 +49,6 @@ pub struct Running {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     dbus: Option<dbus::Side>,
-}
-
-fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    lock.write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn errno(errno: Option<i32>) -> String {

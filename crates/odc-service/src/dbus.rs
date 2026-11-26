@@ -11,7 +11,7 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::Poll;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -43,6 +43,7 @@ use crate::settings::{
 };
 use crate::sleep::{SleepWatch, next};
 use crate::status::Status;
+use crate::sync::{lock, read};
 use crate::watchers::{Checked, Watch, Watchers};
 
 /// Each watcher is checked again this often, on the D-Bus side's own timer.
@@ -57,16 +58,6 @@ const STRING_LIMIT: usize = 64;
 
 /// What `Busy` says.
 const BUSY: &str = "a test is running on this dev copy";
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    lock.read().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// The dev copy's part (`docs/spec/dbus.md`, Dev interface).
 struct DevSide {

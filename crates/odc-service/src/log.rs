@@ -43,9 +43,7 @@ pub struct Recorded {
 
 impl Recorded {
     fn lock(&self) -> MutexGuard<'_, Vec<(Priority, String)>> {
-        self.lines
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        crate::sync::lock(&self.lines)
     }
 
     pub fn lines(&self) -> Vec<(Priority, String)> {

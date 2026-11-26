@@ -9,12 +9,14 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use odc_render::WINDOW;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+use crate::sync::lock;
 
 /// Sound that stops coming counts as silence once its newest sample is older than this, two
 /// ticks (owner, 2026-11-05).
@@ -30,12 +32,6 @@ const FRAME: usize = 8;
 /// The most a reader takes from its pipe at once: a whole pipe's default capacity, 65 536 bytes
 /// (solution review P9-09).
 const CHUNK: usize = 64 * 1024;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// Where the engine takes its window from.
 pub trait AudioSource: Send + Sync {

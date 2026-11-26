@@ -13,6 +13,7 @@ pub mod service;
 pub mod settings;
 pub mod sleep;
 pub mod status;
+mod sync;
 pub mod watchers;
 
 /// The service's state directory, systemd's `StateDirectory=opendeepcool`, which the GPU rank

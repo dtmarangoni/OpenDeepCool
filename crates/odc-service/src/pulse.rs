@@ -20,9 +20,7 @@ struct Inner {
 
 impl Pulse {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        crate::sync::lock(&self.inner)
     }
 
     /// Sends a pulse: every task waiting wakes up.

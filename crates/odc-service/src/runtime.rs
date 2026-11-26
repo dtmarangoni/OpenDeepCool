@@ -13,7 +13,7 @@ use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use odc_device::{Connector, DisplayPort, Link, Lp360, RecordingHandle};
@@ -24,6 +24,7 @@ use odc_sensors::{Binding, Clock, Gpu, Metric, PciAddr, Readings, Registry, Snap
 use crate::engine::{Apply, Choices, Engine, Published, Requests};
 use crate::log::{Journal, Priority, Stderr};
 use crate::pulse::Pulse;
+use crate::sync::lock;
 
 /// One frame per 100 ms tick (`docs/spec/protocol.md`, Timing).
 pub const TICK: Duration = Duration::from_millis(100);
@@ -34,12 +35,6 @@ const SNAPSHOT_EVERY: Duration = Duration::from_secs(1);
 /// The watchdog is fed only while the device and sensor threads both progressed this recently
 /// (Recommendation, Supervision); the unit's `WatchdogSec=15` then restarts a stuck service.
 const PROGRESS_WINDOW: Duration = Duration::from_secs(10);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// The dev copy's durations (Phase 7 plan, Task 9; owner, 2026-11-04): each frame write's and
 /// each snapshot's, in µs, the newest [`Durations::KEPT`] of each. A test session's start clears
