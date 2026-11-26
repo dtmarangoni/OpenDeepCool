@@ -19,7 +19,8 @@ jobs:
     steps:
       # gtk4: the settings app (Phase 10) links it, so the workspace build needs it. shellcheck and
       # namcap: the Arch package's checks (Phase 11 plan, Task 4); makepkg is in base-devel.
-      - run: pacman -Syu --noconfirm git cargo-deny gtk4 shellcheck namcap
+      # desktop-file-utils: the launcher entry's check (Phase 12), named though gtk4 brings it.
+      - run: pacman -Syu --noconfirm git cargo-deny gtk4 shellcheck namcap desktop-file-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       - name: Dependency audit

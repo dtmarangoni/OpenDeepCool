@@ -1,7 +1,8 @@
 //! The Arch package's files through Arch's own tools (Phase 11 plan, Task 4): `.SRCINFO` is what
 //! `makepkg --printsrcinfo` writes, shellcheck finds nothing in the scriptlets nor in the
 //! PKGBUILD with makepkg's variables declared, namcap finds no error in the PKGBUILD, and the
-//! workspace builds with Arch's `rust` package. Here, not in `odc-service`'s packaging tests,
+//! workspace builds with Arch's `rust` package. And the launcher entry and the icon through their
+//! specifications' checkers (Phase 12 Arch review). Here, not in `odc-service`'s packaging tests,
 //! because the PKGBUILD's own `check()` leaves this crate out: these tools aren't the package's
 //! build dependencies. A missing tool fails with the package that brings it.
 
@@ -123,6 +124,40 @@ fn namcap_finds_no_error_in_the_pkgbuild() {
         !said.lines().any(|line| line.contains(" E: ")),
         "namcap: {said}"
     );
+}
+
+/// The launcher entry passes `desktop-file-validate`, the Desktop Entry Specification's checker,
+/// with no error and no hint; the icon is well-formed XML whose root is `<svg>`, the format of
+/// the hicolor theme's `scalable/apps` folder it goes in (Icon Theme Specification).
+#[test]
+fn the_launcher_entry_and_the_icon_pass_their_checks() {
+    let packaging = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging");
+    let entry = packaging.join("applications/io.github.dtmarangoni.OpenDeepCool.desktop");
+    let out = run(
+        "desktop-file-validate",
+        "desktop-file-utils",
+        &[&entry.to_string_lossy()],
+        &packaging,
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(
+        out.status.success() && said.trim().is_empty(),
+        "desktop-file-validate: {said}"
+    );
+    let icon = packaging.join("icons/io.github.dtmarangoni.OpenDeepCool.svg");
+    let out = run(
+        "xmllint",
+        "libxml2",
+        &[
+            "--nonet",
+            "--xpath",
+            "local-name(/*)",
+            &icon.to_string_lossy(),
+        ],
+        &packaging,
+    );
+    assert!(out.status.success(), "xmllint: {}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "svg", "the icon's root element");
 }
 
 /// `major.minor` of a version such as `1.99`, `1.99.1` or pacman's `1:1.99.1-1`.
