@@ -127,6 +127,7 @@ impl Picture {
 
     /// The picture in silence: every spectrum pixel off. The files draw the floor line itself
     /// with `#`, so silence leaves exactly that (Phase 9 plan, Task 5).
+    #[must_use]
     pub fn in_silence(&self) -> Picture {
         Picture {
             rows: self.rows.map(|row| {

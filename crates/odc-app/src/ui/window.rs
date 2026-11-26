@@ -528,7 +528,7 @@ impl Window {
     fn connect(&self, close: &gio::SimpleAction) {
         let weak = Rc::downgrade(&self.0);
         let with = move |f: fn(&Window)| {
-            let weak: Weak<Inner> = weak.clone();
+            let weak = Weak::clone(&weak);
             move || {
                 if let Some(inner) = weak.upgrade() {
                     f(&Window(inner));

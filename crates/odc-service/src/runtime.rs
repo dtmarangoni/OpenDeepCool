@@ -236,7 +236,11 @@ pub trait Outputs {
 /// after it; deadlines missed by more than one tick are skipped, never bunched up (S22). Once a
 /// second it feeds the watchdog while both other threads progress. It returns when `stop` is
 /// set, or after `limit` ticks.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop's seams, each one a test's: the clock, the two mailboxes, the progress, the \
+              outputs, the stop and the limit"
+)]
 pub fn run_engine(
     mut engine: Engine,
     ticker: &dyn Ticker,

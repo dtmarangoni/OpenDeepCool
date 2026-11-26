@@ -50,6 +50,7 @@ impl Values {
     }
 
     /// The same values, with `metric` at `value`.
+    #[must_use]
     pub fn with(mut self, metric: Metric, value: Exact) -> Values {
         self.set(metric, Some(value));
         self

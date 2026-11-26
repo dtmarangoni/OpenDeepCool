@@ -71,6 +71,7 @@ impl Frame {
     }
 
     /// The whole frame turned `rotation` × 90° clockwise (`docs/spec/display.md`, Rotation).
+    #[must_use]
     pub fn rotated(&self, rotation: Rotation) -> Self {
         let mut frame = *self;
         for _ in 0..rotation.setting() {
@@ -136,6 +137,7 @@ impl Rotation {
 
     /// One press of Rotate Screen: a quarter turn more, 3 wrapping to 0 (`docs/spec/settings.md`,
     /// Settings; parity checklist T3).
+    #[must_use]
     pub fn next(self) -> Self {
         Rotation((self.0 + 1) % 4)
     }

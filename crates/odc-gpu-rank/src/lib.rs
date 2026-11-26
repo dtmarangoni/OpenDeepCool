@@ -6,6 +6,12 @@
 //! device nodes. All of that code is in two modules: `bindings`, generated from the kernel's
 //! headers by `odc-bindings`, and `ffi`, the requests and NVIDIA's library (Phase 6 plan, Task 9).
 
+#[allow(
+    clippy::allow_attributes_without_reason,
+    clippy::undocumented_unsafe_blocks,
+    reason = "bindgen writes the module (`odc-bindings`) and it isn't edited by hand: its \
+              attributes have no reasons and its `Default` impls' `unsafe` no `SAFETY:` comments"
+)]
 mod bindings;
 mod drivers;
 pub mod fake;

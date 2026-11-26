@@ -1,6 +1,6 @@
 //! What the tests of each kind of mode share: the modes drawn so far, a case's readings as
 //! `Values`, and the replay of the scenarios. Each test file uses part of it.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program uses only part of it")]
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

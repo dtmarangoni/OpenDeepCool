@@ -12,8 +12,30 @@ rust-version = "1.99"
 license = "MIT"
 publish = false
 
+# The lints every member inherits with `[lints] workspace = true`, each chosen on its own, never a
+# whole group of Clippy's pedantic or restriction lints (Phase 12 Rust review, RST-04). odc-gpu-rank
+# can't inherit them, since it relaxes `unsafe_code`, so it repeats them, and a test of it keeps
+# the two lists alike.
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# The 2018 idioms the code follows, such as `Formatter<'_>` for a lifetime left out.
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+# Every `unsafe` block says why it's sound, in a `// SAFETY:` comment (the Rustonomicon).
+undocumented_unsafe_blocks = "warn"
+# Every `#[allow]` or `#[expect]` says why, with `reason = "..."`.
+allow_attributes_without_reason = "warn"
+# No debugging leftovers: under `panic = "abort"`, a `todo!()` stops the program.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# A method that returns a new value and leaves its own alone, such as `Frame::rotated`, is
+# `#[must_use]`, so a call that drops the result is a warning.
+return_self_not_must_use = "warn"
+# A shared pointer is cloned as `Rc::clone(&x)`, `Arc::clone(&x)` or `Weak::clone(&x)`, so a cheap
+# clone reads apart from a deep one (the Rust Book, chapter 15.4).
+clone_on_ref_ptr = "warn"
 
 # The crates from crates.io that more than one member uses, each named once, so every member
 # takes the same version (the Cargo Book, Workspaces: the dependencies table); a member adds the

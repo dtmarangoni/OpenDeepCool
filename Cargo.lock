@@ -1139,6 +1139,7 @@ dependencies = [
  "libloading",
  "odc-sensors",
  "odc-testkit",
+ "toml",
 ]
 
 [[package]]

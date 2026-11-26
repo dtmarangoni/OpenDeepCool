@@ -5,7 +5,7 @@
 //! configuration of its own. And the helpers the checks share: the main loop, a window shown
 //! against a fake client, a made-up state, and the dots a drawing shows.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program uses only some of the helpers")]
 
 use std::cell::RefCell;
 use std::collections::HashMap;

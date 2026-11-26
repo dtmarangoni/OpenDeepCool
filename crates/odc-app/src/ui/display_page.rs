@@ -127,7 +127,7 @@ impl Motion {
         motion.push_all();
         let weak = Rc::downgrade(&motion);
         motion.root.connect_map({
-            let weak = weak.clone();
+            let weak = Weak::clone(&weak);
             move |_| Motion::set(&weak, |m| m.mapped.set(true))
         });
         motion

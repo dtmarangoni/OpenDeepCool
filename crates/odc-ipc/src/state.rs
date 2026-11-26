@@ -436,6 +436,7 @@ impl State {
 
     /// The keys whose value differs from `older`'s, as the service sends them in `StateChanged`;
     /// merging the result into `older` gives `self` back.
+    #[must_use]
     pub fn changed_since(&self, older: &State) -> State {
         let mut changes = State::default();
         macro_rules! keep {

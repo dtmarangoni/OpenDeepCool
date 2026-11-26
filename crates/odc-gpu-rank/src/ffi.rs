@@ -8,7 +8,10 @@
 //!   2026-10-29). Their header comes with NVIDIA's developer toolkit, not with the driver
 //!   (unverified), so a normal PC has nothing to generate them from.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the DRM requests and CUDA's functions are C interfaces; each block says why it's sound"
+)]
 
 use std::ffi::{CStr, c_char, c_int, c_uint};
 use std::fs::File;

@@ -42,6 +42,7 @@ pub struct Apply {
 
 impl Apply {
     /// `newer` posted after `self`, before the engine took `self`.
+    #[must_use]
     pub fn then(self, newer: Apply) -> Apply {
         Apply {
             settings: newer.settings.or(self.settings),

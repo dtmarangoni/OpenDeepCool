@@ -65,7 +65,7 @@ fn watch_toplevel(weak: &Weak<Inner>, window: &gtk::ApplicationWindow) {
         return;
     };
     let show = {
-        let weak = weak.clone();
+        let weak = Weak::clone(weak);
         move |toplevel: &gdk::Toplevel| {
             if let Some(inner) = weak.upgrade() {
                 inner.display.set_away(away(toplevel.state()));
@@ -123,7 +123,7 @@ impl Window {
     pub(super) fn follow_toplevel(&self) {
         let weak = Rc::downgrade(&self.0);
         self.0.window.connect_realize({
-            let weak = weak.clone();
+            let weak = Weak::clone(&weak);
             move |window| watch_toplevel(&weak, window)
         });
         // A window already realised has had its realisation.

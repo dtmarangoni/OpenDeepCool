@@ -171,6 +171,7 @@ impl Tokens {
 
     /// The own theme with the service's window opacity and corners (Phase 11a Task 51): sharp
     /// gives every box, control and the window radius 0, rounded the design's 4, 10 and 12 px.
+    #[must_use]
     pub fn with_window(self, opacity: WindowOpacity, corners: WindowCorners) -> Tokens {
         let (radius, radius_box) = match corners {
             WindowCorners::Rounded => (4, 10),

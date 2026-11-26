@@ -13,8 +13,22 @@ odc-sensors = { path = "../odc-sensors" }
 
 [dev-dependencies]
 odc-testkit = { path = "../odc-testkit" }
+# The lints' test reads both manifests.
+toml.workspace = true
 
 # The one crate with `unsafe` code: `deny` instead of the workspace's `forbid`, so that
-# `src/bindings.rs` and `src/ffi.rs` alone can allow it (Phase 6 plan, Task 9).
+# `src/bindings.rs` and `src/ffi.rs` alone can allow it (Phase 6 plan, Task 9). Cargo refuses
+# `lints.workspace = true` beside a lint of the crate's own, so the workspace's other lints are
+# repeated here, and `tests/lints.rs` keeps them alike.
 [lints.rust]
 unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+return_self_not_must_use = "warn"
+clone_on_ref_ptr = "warn"
