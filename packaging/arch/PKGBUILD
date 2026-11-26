@@ -32,6 +32,10 @@ depends=(
   'systemd'
 )
 makedepends=('cargo' 'git')
+# What check()'s tests run beyond depends and base-devel, the only group a clean chroot holds:
+# xmllint, which checks the D-Bus and polkit files, and setpriv, which starts the test kit's
+# accessibility bus.
+checkdepends=('libxml2' 'util-linux')
 optdepends=('nvidia-utils: GPU readings and GPU kind on NVIDIA cards')
 # makepkg's default `debug` option would also build opendeepcool-debug, which `makepkg -si`
 # installs and `pacman -R opendeepcool` leaves behind. One package, so one command removes

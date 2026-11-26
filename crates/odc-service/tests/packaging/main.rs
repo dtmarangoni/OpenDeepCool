@@ -5,8 +5,9 @@
 //! exactly `FILES.md`, `build()` builds exactly the crates whose programs ship, the scriptlets
 //! enable and start nothing, their removal undoes every change under OpenDeepCool's names, and
 //! the restart hook runs after systemd's and D-Bus's.
-//! pacman brings `systemd-analyze` (systemd) and `xmllint` (libarchive's libxml2), so every Arch
-//! system has both, CI's container included.
+//! `systemd-analyze` comes with systemd, one of the package's dependencies, and `xmllint` with
+//! libxml2, one of its check dependencies (the PKGBUILD's `checkdepends`); every Arch system has
+//! both, CI's container included.
 
 use std::collections::BTreeSet;
 

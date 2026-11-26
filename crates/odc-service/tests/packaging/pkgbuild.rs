@@ -175,6 +175,10 @@ fn the_pkgbuild_builds_the_signed_tag() {
     assert_eq!(variable(&text, "license"), "('MIT')");
     assert_eq!(variable(&text, "install"), "opendeepcool.install");
     assert_eq!(variable(&text, "makedepends"), "('cargo' 'git')");
+    // The programs check()'s tests run that neither `depends` nor base-devel's own dependencies
+    // bring, since a clean chroot holds only base-devel (makechrootpkg(1)): `xmllint` (here, the
+    // D-Bus and polkit files) and `setpriv` (the test kit's accessibility bus).
+    assert_eq!(variable(&text, "checkdepends"), "('libxml2' 'util-linux')");
     // One package, so `pacman -R opendeepcool` removes everything: no split debug package
     // (owner, 2026-11-16), and no other option that changes what makepkg builds or strips.
     assert_eq!(variable(&text, "options"), "('!debug')");

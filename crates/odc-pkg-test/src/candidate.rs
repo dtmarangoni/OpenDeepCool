@@ -134,8 +134,9 @@ pub fn aur_files(repo: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// `.SRCINFO`'s `depends` and `makedepends`, which the root gets before its first snapshot, so
-/// the comparison sees only OpenDeepCool's own changes (solution review P11-10).
+/// `.SRCINFO`'s `depends`, `makedepends` and `checkdepends`, which the root gets before its first
+/// snapshot, so the comparison sees only OpenDeepCool's own changes (solution review P11-10):
+/// `makepkg -si` would install a missing one with the package.
 pub fn dependencies(repo: &Path) -> Result<Vec<String>, String> {
     let path = repo.join("packaging/arch/.SRCINFO");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -143,7 +144,7 @@ pub fn dependencies(repo: &Path) -> Result<Vec<String>, String> {
         .lines()
         .filter_map(|line| {
             let (key, value) = line.trim().split_once(" = ")?;
-            matches!(key, "depends" | "makedepends").then(|| value.to_owned())
+            matches!(key, "depends" | "makedepends" | "checkdepends").then(|| value.to_owned())
         })
         .collect())
 }
