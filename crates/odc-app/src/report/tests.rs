@@ -341,3 +341,24 @@ fn a_fence_is_longer_than_any_run_of_backticks_in_its_text() {
     let report = build(&mut fake);
     assert!(report.contains("`````\na ```` b\n`````"));
 }
+
+/// The crashes listed are those of every program the package installs, and of no other: the
+/// programs of `packaging/FILES.md`'s first table, which the packaging tests hold to the PKGBUILD.
+/// A program added to the package, or one that leaves it, fails here until the list follows.
+#[test]
+fn the_crashes_listed_are_those_of_every_program_the_package_installs() {
+    let files = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/FILES.md"),
+    )
+    .expect("packaging/FILES.md");
+    let mut installed: Vec<&str> = files
+        .lines()
+        .filter(|line| line.contains("| program |"))
+        .filter_map(|line| line.split('`').nth(1))
+        .filter_map(|path| path.rsplit('/').next())
+        .collect();
+    installed.sort_unstable();
+    let mut listed = PROGRAMS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(listed, installed);
+}
