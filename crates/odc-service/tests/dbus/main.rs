@@ -48,7 +48,9 @@ use odc_protocol::{Frame, Message, decode};
 
 use odc_render::{Mode, WINDOW};
 
-use odc_sensors::{Binding, Exact, Gpu, GpuKind, Metric, PciAddr, Reading, Snapshot, Unavailable};
+use odc_sensors::{
+    Binding, Exact, Gpu, GpuKind, Metric, PciAddr, Reading, Readings, Snapshot, Unavailable,
+};
 
 use odc_service::audio::{AudioSource, PipeAudio};
 
@@ -524,11 +526,14 @@ impl FakeAuthority {
 /// Fixed readings for the whole service, every metric bound.
 struct FixedSensors(Snapshot);
 
-impl Sensors for FixedSensors {
+impl Readings for FixedSensors {
     fn snapshot(&mut self) -> Snapshot {
         self.0.clone()
     }
     fn restart_intervals(&mut self) {}
+}
+
+impl Sensors for FixedSensors {
     fn choose(&mut self, _: &Choices) {}
     fn bindings(&self) -> Vec<(Metric, Binding)> {
         bindings()

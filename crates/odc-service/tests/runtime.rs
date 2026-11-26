@@ -318,12 +318,15 @@ impl Transport for SlowTransport {
 /// Sensors whose every snapshot takes 2 s, like a slow driver.
 struct SlowSensors;
 
-impl Sensors for SlowSensors {
+impl Readings for SlowSensors {
     fn snapshot(&mut self) -> Snapshot {
         thread::sleep(Duration::from_secs(2));
         usage(100)
     }
     fn restart_intervals(&mut self) {}
+}
+
+impl Sensors for SlowSensors {
     fn choose(&mut self, _: &Choices) {}
     fn bindings(&self) -> Vec<(Metric, Binding)> {
         Vec::new()
@@ -524,13 +527,16 @@ fn a_reconnect_starts_with_03_08_and_the_strip_follows_the_ticks() {
 /// Fake sensors over `FakeReadings`, which count the restarts.
 struct FakeSensors(Arc<Mutex<FakeReadings>>);
 
-impl Sensors for FakeSensors {
+impl Readings for FakeSensors {
     fn snapshot(&mut self) -> Snapshot {
         self.0.lock().expect("the readings").snapshot()
     }
     fn restart_intervals(&mut self) {
         self.0.lock().expect("the readings").restart_intervals();
     }
+}
+
+impl Sensors for FakeSensors {
     fn choose(&mut self, _: &Choices) {}
     fn bindings(&self) -> Vec<(Metric, Binding)> {
         Vec::new()

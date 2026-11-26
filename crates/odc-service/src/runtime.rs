@@ -441,10 +441,11 @@ pub fn run_device<C: Connector>(
     }
 }
 
-/// The sensors the sensor thread reads: the registry, or a fake.
-pub trait Sensors: Send {
-    fn snapshot(&mut self) -> Snapshot;
-    fn restart_intervals(&mut self);
+/// The sensors the sensor thread reads, the registry or a fake: the readings port the display
+/// logic depends on (PRD, Sensor architecture), with what the service adds to it, the GPU choice
+/// and the bindings for the journal. A method the readings port gains is one every service fake
+/// must give, or it fails to compile.
+pub trait Sensors: Readings + Send {
     /// The GPU to read from now on.
     fn choose(&mut self, choices: &Choices);
     fn bindings(&self) -> Vec<(Metric, Binding)>;
@@ -456,7 +457,7 @@ pub struct RegistrySensors<C: Clock> {
     pub gpus: Vec<Gpu>,
 }
 
-impl<C: Clock + Send> Sensors for RegistrySensors<C> {
+impl<C: Clock> Readings for RegistrySensors<C> {
     fn snapshot(&mut self) -> Snapshot {
         self.registry.snapshot()
     }
@@ -464,7 +465,9 @@ impl<C: Clock + Send> Sensors for RegistrySensors<C> {
     fn restart_intervals(&mut self) {
         self.registry.restart_intervals();
     }
+}
 
+impl<C: Clock + Send> Sensors for RegistrySensors<C> {
     fn choose(&mut self, choices: &Choices) {
         let saved = choices
             .gpu
