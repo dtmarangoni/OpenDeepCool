@@ -13,7 +13,7 @@ use common::{modes_of, unit, values};
 use odc_protocol::{Frame, Rotation};
 use odc_render::{
     COLUMNS, Column, EmojiLoop, Kind, Marquee, Mode, MusicSettings, Pose, Spectrum, Stop, analyse,
-    spectrum_height, value_picture, with_spectrum,
+    picture, spectrum_height, with_spectrum,
 };
 use odc_testkit::diff;
 use odc_testkit::expected::{self, Case, load_mode};
@@ -46,8 +46,8 @@ fn top_of(mode: Mode, case: &Case) -> Box<dyn FnMut() -> Frame> {
         }
         _ => {
             let shown = case.unit.map_or(odc_render::Unit::Celsius, unit);
-            let picture = value_picture(mode, &values(&case.readings), shown).expect("a value");
-            let mut marquee = Marquee::new(picture);
+            let area = picture(mode, &values(&case.readings), shown).expect("a value");
+            let mut marquee = Marquee::new(area);
             Box::new(move || marquee.tick())
         }
     }

@@ -3,10 +3,12 @@
 //! precisely). The static picture and the scrolling text are the same strip: a static picture is
 //! the strip stopped at home.
 
+use odc_metrics::{Exact, Metric};
 use odc_protocol::Frame;
 
-use crate::glyph::{self, DASH, DIGITS, Glyph};
-use crate::value::Shown;
+use crate::Unit;
+use crate::glyph::{self, CELSIUS, DASH, DIGITS, FAHRENHEIT, Glyph, PERCENT, WATT};
+use crate::value::{Shown, fahrenheit, number};
 
 const SIZE: usize = Frame::SIZE;
 const SCREEN: i32 = SIZE as i32;
@@ -16,6 +18,27 @@ const SCREEN: i32 = SIZE as i32;
 pub struct Band {
     pub shown: Shown,
     pub symbol: &'static Glyph,
+}
+
+impl Band {
+    /// `metric`'s value as drawn in every mode that shows it: its number by the value rules, then
+    /// its unit's symbol, `%` for usage and Memory Load, `W` for power, and for a temperature `°C`,
+    /// or `°F` rounded once from the exact °C reading (`docs/spec/display.md`, Modes and Values;
+    /// `docs/spec/music.md`, Value area). The metric decides, never the mode's number: each metric
+    /// shows itself (AGENTS.md rule 11), so mode 18 in °F shows the CPU Temperature, which
+    /// DeepCreative swaps for the GPU's (`music.md`, the quirk not reproduced). A new metric
+    /// fails to compile here until it has its rule.
+    pub(crate) fn of(metric: Metric, value: Option<Exact>, unit: Unit) -> Band {
+        let (shown, symbol) = match metric {
+            Metric::CpuUsage | Metric::GpuUsage | Metric::MemoryLoad => (number(value), &PERCENT),
+            Metric::CpuPower | Metric::GpuPower => (number(value), &WATT),
+            Metric::CpuTemperature | Metric::GpuTemperature => match unit {
+                Unit::Celsius => (number(value), &CELSIUS),
+                Unit::Fahrenheit => (fahrenheit(value), &FAHRENHEIT),
+            },
+        };
+        Band { shown, symbol }
+    }
 }
 
 /// A picture as the movement procedure sees it: the strip of columns over the full height, where

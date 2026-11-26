@@ -7,14 +7,11 @@
 mod dancer;
 mod emoji;
 mod glyph;
-mod load;
 mod marquee;
 mod mode;
 mod music;
 mod picture;
-mod power;
 mod spectrum;
-mod temperature;
 mod value;
 
 pub use dancer::{Dancer, Pose};
@@ -22,7 +19,7 @@ pub use emoji::{EmojiLoop, REST_AFTER, is_sound};
 pub use glyph::{CELSIUS, DASH, DIGITS, FAHRENHEIT, Glyph, PERCENT, WATT};
 pub use marquee::Marquee;
 pub use mode::{Content, Kind, Mode, ModeInfo, mode_info};
-pub use music::{compose, spectrum_height, value_picture, with_spectrum};
+pub use music::{compose, spectrum_height, with_spectrum};
 pub use picture::{Band, Picture, layout};
 pub use spectrum::{COLUMNS, Column, Columns, MusicSettings, Spectrum, Stop, WINDOW, analyse};
 pub use value::{CAP, Shown, fahrenheit, number};
@@ -77,14 +74,20 @@ impl Values {
 }
 
 /// The picture of `mode` for `values`: its strip, its home and whether it must scroll. The
-/// movement ([`Marquee`]) and the rotation (`Frame::rotated`) come after. Only the modes that show
-/// a temperature read `unit`. `None` for a Music mode that shows no value (13 to 16 and 23 to 26:
-/// the spectrum, the emoji and the Dancer are drawn by their own state machines).
+/// movement ([`Marquee`]) and the rotation (`Frame::rotated`) come after. Each value the mode
+/// shows, top first, is its own metric's, drawn by that metric's rule ([`Band::of`]); only a
+/// temperature reads `unit`. Modes 1–12 lay their one or two values out on the whole grid, and
+/// modes 18–22 their one value in rows 2–6. `None` for a Music mode that shows no value (13 to 16
+/// and 23 to 26: the spectrum, the emoji and the Dancer are drawn by their own state machines).
 pub fn picture(mode: Mode, values: &Values, unit: Unit) -> Option<Picture> {
-    match mode_info(mode).kind {
-        Kind::Load => Some(load::picture(mode, values)),
-        Kind::Temperature => Some(temperature::picture(mode, values, unit)),
-        Kind::Power => Some(power::picture(mode, values)),
-        Kind::Music => music::value_picture(mode, values, unit),
+    let info = mode_info(mode);
+    let bands: Vec<Band> = info
+        .metrics
+        .iter()
+        .map(|&metric| Band::of(metric, values.get(metric), unit))
+        .collect();
+    match info.kind {
+        Kind::Load | Kind::Temperature | Kind::Power => Some(layout(&bands)),
+        Kind::Music => (!bands.is_empty()).then(|| music::value_area(&bands)),
     }
 }

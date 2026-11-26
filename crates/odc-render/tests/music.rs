@@ -8,7 +8,7 @@ mod common;
 use common::{unit, values};
 use odc_metrics::Exact;
 use odc_protocol::Frame;
-use odc_render::{COLUMNS, Column, Marquee, Mode, Unit, mode_info, value_picture, with_spectrum};
+use odc_render::{COLUMNS, Column, Kind, Marquee, Mode, Unit, mode_info, picture, with_spectrum};
 use odc_testkit::diff;
 use odc_testkit::expected::{self, load_mode};
 use proptest::prelude::*;
@@ -24,8 +24,8 @@ fn the_value_area_of_modes_18_to_22_draws_every_case_over_a_silent_spectrum() {
         let name = format!("mode-{number:03}.txt");
         for case in &file.cases {
             let shown = case.unit.map_or(Unit::Celsius, unit);
-            let picture = value_picture(mode, &values(&case.readings), shown).expect("a value");
-            let mut marquee = Marquee::new(picture);
+            let area = picture(mode, &values(&case.readings), shown).expect("a value");
+            let mut marquee = Marquee::new(area);
             let pictures = case.kind.pictures();
             assert!(
                 !matches!(case.kind, expected::Kind::Loop(_)),
@@ -44,8 +44,8 @@ fn the_value_area_of_modes_18_to_22_draws_every_case_over_a_silent_spectrum() {
 
 #[test]
 fn only_modes_18_to_22_have_a_value_area() {
-    for mode in Mode::all() {
-        let area = value_picture(mode, &values(&[]), Unit::Celsius);
+    for mode in Mode::all().filter(|&mode| mode_info(mode).kind == Kind::Music) {
+        let area = picture(mode, &values(&[]), Unit::Celsius);
         assert_eq!(
             area.is_some(),
             (18..=22).contains(&mode.number()),
@@ -89,8 +89,8 @@ proptest! {
         };
         let shown = if fahrenheit { Unit::Fahrenheit } else { Unit::Celsius };
         let named = [(metric.spec_name().to_owned(), value)];
-        let picture = value_picture(mode, &values(&named), shown).expect("a value");
-        let mut marquee = Marquee::new(picture);
+        let area = picture(mode, &values(&named), shown).expect("a value");
+        let mut marquee = Marquee::new(area);
         for _ in 0..ticks {
             marquee.tick();
         }

@@ -4,15 +4,11 @@
 //! rows 9–14; 23 the Dancer's pose ([`crate::Pose`]) on the whole grid, and 24–26 an emoji on the
 //! whole grid with no spectrum.
 
-use odc_metrics::Exact;
 use odc_protocol::Frame;
 
-use crate::glyph::{CELSIUS, FAHRENHEIT, Glyph, PERCENT};
-use crate::mode::{Mode, mode_info};
+use crate::mode::Mode;
 use crate::picture::{Band, Picture, layout_at};
 use crate::spectrum::{Columns, Spectrum};
-use crate::value::{Shown, fahrenheit, number};
-use crate::{Unit, Values};
 
 /// The value's top row in modes 18–22.
 const VALUE_TOP: usize = 2;
@@ -27,25 +23,9 @@ pub fn spectrum_height(mode: Mode) -> Option<u8> {
     }
 }
 
-/// The value area of modes 18–22: the metric the mode names, from its own reading only
-/// (AGENTS.md rule 11; DeepCreative's mode 18 °F quirk not reproduced), with the display's value
-/// rules, in rows 2–6. A temperature follows `unit`; usage and Memory Load are `%`. `None` for a
-/// mode without a value.
-pub fn value_picture(mode: Mode, values: &Values, unit: Unit) -> Option<Picture> {
-    let (rule, symbol): (fn(Option<Exact>) -> Shown, &'static Glyph) = match (mode.number(), unit) {
-        (18 | 19, Unit::Celsius) => (number, &CELSIUS),
-        (18 | 19, Unit::Fahrenheit) => (fahrenheit, &FAHRENHEIT),
-        (20..=22, _) => (number, &PERCENT),
-        _ => return None,
-    };
-    let [metric] = mode_info(mode).metrics else {
-        unreachable!("modes 18–22 show one value each")
-    };
-    let band = Band {
-        shown: rule(values.get(*metric)),
-        symbol,
-    };
-    Some(layout_at(&[band], &[VALUE_TOP]))
+/// The value area of modes 18–22: the one value the mode names ([`Band::of`]), in rows 2–6.
+pub(crate) fn value_area(bands: &[Band]) -> Picture {
+    layout_at(bands, &[VALUE_TOP])
 }
 
 /// `mode`'s frame from what it draws above its spectrum and the spectrum now, before rotation: the

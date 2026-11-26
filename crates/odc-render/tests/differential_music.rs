@@ -23,7 +23,7 @@ use common::{modes_of, step_readings, values};
 use odc_metrics::Exact;
 use odc_protocol::{Frame, Rotation};
 use odc_render::{
-    Kind, Marquee, Mode, Shown, Unit, fahrenheit, mode_info, number, spectrum_height, value_picture,
+    Kind, Marquee, Mode, Shown, Unit, fahrenheit, mode_info, number, picture, spectrum_height,
 };
 use odc_testkit::diff::cycle_match;
 use odc_testkit::sweep::{self, Step};
@@ -200,13 +200,9 @@ fn tops_of(mode: Mode, named: &[(String, Option<Exact>)], step: &Step) -> Vec<Fr
     } else {
         Unit::Celsius
     };
-    let picture = value_picture(mode, &values(named), unit).expect("a value mode");
-    let length = if picture.must_scroll() {
-        picture.cycle()
-    } else {
-        1
-    };
-    let mut marquee = Marquee::new(picture);
+    let area = picture(mode, &values(named), unit).expect("a value mode");
+    let length = if area.must_scroll() { area.cycle() } else { 1 };
+    let mut marquee = Marquee::new(area);
     (0..length).map(|_| above(&marquee.tick(), 6)).collect()
 }
 
