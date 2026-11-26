@@ -46,7 +46,7 @@ fn per_line(kind: Kind) -> u32 {
 
 struct GroupWidgets {
     reasons: gtk::Label,
-    /// The group named "<group> unavailable reasons" around them (decisions log D72).
+    /// The group named "\<group\> unavailable reasons" around them (decisions log D72).
     reasons_group: gtk::Box,
 }
 

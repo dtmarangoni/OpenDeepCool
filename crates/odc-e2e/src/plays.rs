@@ -363,7 +363,7 @@ pub type Switch<'a> = Option<&'a Path>;
 ///
 /// The service's ticks fall on absolute deadlines, and `OverrideReadings` returns just after the
 /// tick that takes it: its return fixes the deadlines on this PC's clock. Each later change is
-/// posted [`INTO_WINDOW`] into the window before the tick it must land on; a reading change's
+/// posted `INTO_WINDOW` into the window before the tick it must land on; a reading change's
 /// returned tick proves it landed there, and the recorded frames prove the rest.
 pub fn play_real(
     session: &Session,

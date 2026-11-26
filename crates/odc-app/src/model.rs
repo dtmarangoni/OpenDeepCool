@@ -41,7 +41,7 @@ pub struct Ui {
     pub page: Page,
     /// What the app knows of the system's theme (the Theme card).
     pub system: theme_choice::Facts,
-    /// Whether `CoolerState` has been `write-failed` for [`SENDING_FAILS_AFTER`] (Banners).
+    /// Whether `CoolerState` has been `write-failed` for `SENDING_FAILS_AFTER` (Banners).
     pub sending_failed_long: bool,
 }
 
@@ -374,7 +374,7 @@ pub struct GpuRow {
     pub entries: Vec<GpuEntry>,
     /// The chosen entry: 0 for Automatic.
     pub chosen: usize,
-    /// "Using <GPU>." while Automatic is chosen and the GPU in use is known.
+    /// "Using \<GPU\>." while Automatic is chosen and the GPU in use is known.
     pub in_use: Option<String>,
     /// When the GPU in use has no reading rule.
     pub hint: Option<&'static str>,

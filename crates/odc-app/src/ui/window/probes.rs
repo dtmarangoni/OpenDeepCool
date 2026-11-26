@@ -1,5 +1,5 @@
 //! The window's parts and state as the tests read them: the view shown last, the widgets and the
-//! things a person would see. A part of [`Window`](super::Window), split from `window.rs`.
+//! things a person would see. A part of [`Window`], split from `window.rs`.
 
 use gtk::prelude::*;
 

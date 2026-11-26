@@ -124,7 +124,7 @@ pub enum Unavailable {
     /// The source is there, but reading it failed.
     ReadFailed { path: PathBuf },
     /// The first sample of a reading averaged over the interval: at start-up, and after
-    /// [`Readings::restart_intervals`].
+    /// `odc-sensors`' `Readings::restart_intervals`.
     NotYet,
     /// An integrated AMD GPU's power reading includes the CPU's (`docs/spec/sensors.md`, Driver
     /// rules).

@@ -35,7 +35,7 @@ pub fn centre(c: usize) -> f64 {
 }
 
 /// An in-place iterative radix-2 FFT of `re` + i·`im`, length a power of two:
-/// X[k] = Σ x[n] e^(−2πikn/N).
+/// X\[k\] = Σ x\[n\] e^(−2πikn/N).
 fn fft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let mut j = 0;

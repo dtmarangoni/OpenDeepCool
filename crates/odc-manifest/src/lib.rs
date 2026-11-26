@@ -98,7 +98,7 @@ pub fn is_state_file(name: &str) -> bool {
 pub enum Entry {
     /// `file <absolute path>`: a file it installed.
     File(PathBuf),
-    /// `dir <absolute path>`: a folder it created, one of [`CREATED_DIRS`].
+    /// `dir <absolute path>`: a folder it created, one of `CREATED_DIRS`.
     Dir(PathBuf),
     /// `group opendeepcool`: the group.
     Group,

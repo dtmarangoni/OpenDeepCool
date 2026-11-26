@@ -1,7 +1,7 @@
 //! What the window follows (Phase 11a Tasks 1, 11 and 14): GTK's reading of the system's dark or
 //! light preference, the two settings for reduced motion, the toplevel's state on the compositor,
 //! and the theme the window shows from them and from the service's two settings. A part of
-//! [`Window`](super::Window), split from `window.rs`.
+//! [`Window`], split from `window.rs`.
 
 use std::rc::{Rc, Weak};
 
@@ -147,7 +147,7 @@ impl Window {
     }
 
     /// The Omarchy theme as found now: `None` when there is none. The window shows it when the
-    /// system's theme is followed (Phase 11a Task 11: [`choice`]).
+    /// system's theme is followed (Phase 11a Task 11: [`crate::theme_choice`]).
     pub fn omarchy_theme(&self, tokens: Option<Tokens>) {
         self.0.omarchy.set(tokens);
         self.0.inputs.borrow_mut().ui.system.omarchy = tokens.map(|t| t.dark);

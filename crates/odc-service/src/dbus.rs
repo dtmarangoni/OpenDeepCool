@@ -531,8 +531,6 @@ impl Shared {
         }
     }
 
-    /// Checks each watcher for `use` again; returns those that pass again after failing, which
-    /// get the whole state.
     /// `Watch()` or `WatchFrames()`: registers the caller for `what`, within the caps.
     async fn add_watch(&self, header: &Header<'_>, call: &str, what: Watch) -> Result<(), Error> {
         let sender = self.reader(header, call).await?;
@@ -566,6 +564,8 @@ impl Shared {
         Ok(())
     }
 
+    /// Checks each watcher for `use` again; returns those that pass again after failing, which
+    /// get the whole state.
     async fn check_watchers(&self) -> Vec<String> {
         let names = lock(&self.watchers).names();
         let mut again = Vec::new();

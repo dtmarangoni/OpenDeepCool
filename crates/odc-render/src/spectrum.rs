@@ -16,7 +16,7 @@ pub const COLUMNS: usize = 14;
 const RATE: f64 = 48_000.0;
 
 /// The 14 column levels of the latest 2048 samples, each 0 to 1 (points 1–3): a Blackman window
-/// with α = 0.16, X[k] = (1/N) Σ x̂[n] e^(−2πikn/N), 20 log₁₀ |X[k]| dB per bin, the highest
+/// with α = 0.16, X\[k\] = (1/N) Σ x̂\[n\] e^(−2πikn/N), 20 log₁₀ |X\[k\]| dB per bin, the highest
 /// bin of each band, and −75 to −25 dB mapped to 0 to 1.
 pub fn analyse(window: &[f32; WINDOW]) -> [f64; COLUMNS] {
     static FFT: OnceLock<Arc<dyn RealToComplex<f64>>> = OnceLock::new();
