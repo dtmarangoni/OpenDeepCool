@@ -39,6 +39,17 @@ pub enum TemperatureUnit {
     Fahrenheit,
 }
 
+impl TemperatureUnit {
+    /// The unit called `name`, as `docs/spec/dbus.md`'s setter takes it.
+    pub fn from_name(name: &str) -> Option<TemperatureUnit> {
+        match name {
+            "celsius" => Some(TemperatureUnit::Celsius),
+            "fahrenheit" => Some(TemperatureUnit::Fahrenheit),
+            _ => None,
+        }
+    }
+}
+
 /// The state's own word for each, which the file's and the wire's agree on; a match, so a new
 /// variant fails to compile here and never at run time.
 impl From<TemperatureUnit> for odc_ipc::TemperatureUnit {

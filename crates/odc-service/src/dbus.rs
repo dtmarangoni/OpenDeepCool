@@ -226,6 +226,26 @@ impl Shared {
         }
     }
 
+    /// A dev call that needs the test session: the checks of [`Shared::dev_caller`], then that the
+    /// caller holds the session, a refusal logged.
+    async fn session(&self, header: &Header<'_>, call: &str) -> Result<(String, &DevSide), Error> {
+        let (sender, dev) = self.dev_caller(header, call).await?;
+        self.logged(call, &sender, Shared::holds(dev, &sender))?;
+        Ok((sender, dev))
+    }
+
+    /// A change: its caller checked as [`Shared::changer`] checks it, then `change` made, its
+    /// refusal logged. Every setter of the main interface is one.
+    async fn change(
+        &self,
+        header: &Header<'_>,
+        call: &str,
+        change: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let sender = self.changer(header, call).await?;
+        self.logged(call, &sender, change())
+    }
+
     /// Saves the settings `change` makes, and tells the engine and the watchers. Choosing what's
     /// already set stores, sends and signals nothing (`docs/spec/display.md`).
     fn save(&self, change: impl FnOnce(&mut Settings)) -> Result<(), Error> {
@@ -304,6 +324,13 @@ impl Shared {
         let settings = lock(&self.settings).clone();
         let connected = self.audio.holder().is_some();
         state_of(&settings, &read(&self.status), connected)
+    }
+
+    /// A temperature unit by its name, as the setter takes it.
+    fn unit(name: &str) -> Result<TemperatureUnit, Error> {
+        within("a unit", name, STRING_LIMIT)?;
+        TemperatureUnit::from_name(name)
+            .ok_or_else(|| invalid(format!("{name:?} isn't celsius or fahrenheit")))
     }
 
     /// A fall stop by its name, as the setters take it.
@@ -733,10 +760,11 @@ pub struct Main {
 )]
 impl Main {
     async fn set_mode(&self, #[zbus(header)] header: Header<'_>, mode: u32) -> Result<(), Error> {
+        let shared = &self.shared;
         let call = format!("SetMode({mode})");
-        let sender = self.shared.changer(&header, &call).await?;
-        self.shared
-            .logged(&call, &sender, self.shared.set_mode(mode))
+        shared
+            .change(&header, &call, || shared.set_mode(mode))
+            .await
     }
 
     async fn rotate_screen(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
@@ -749,14 +777,17 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         rotation: u8,
     ) -> Result<(), Error> {
+        let shared = &self.shared;
         let call = format!("SetRotation({rotation})");
-        let sender = self.shared.changer(&header, &call).await?;
-        let result = if rotation > 3 {
-            Err(invalid(format!("rotation {rotation} isn't 0 to 3")))
-        } else {
-            self.shared.save(|s| s.rotation = rotation)
-        };
-        self.shared.logged(&call, &sender, result)
+        shared
+            .change(&header, &call, || {
+                if rotation > 3 {
+                    Err(invalid(format!("rotation {rotation} isn't 0 to 3")))
+                } else {
+                    shared.save(|s| s.rotation = rotation)
+                }
+            })
+            .await
     }
 
     async fn set_temperature_unit(
@@ -764,24 +795,19 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         unit: &str,
     ) -> Result<(), Error> {
-        let call = "SetTemperatureUnit";
-        let sender = self.shared.changer(&header, call).await?;
-        let result = within("a unit", unit, STRING_LIMIT).and_then(|()| {
-            let unit = match unit {
-                "celsius" => TemperatureUnit::Celsius,
-                "fahrenheit" => TemperatureUnit::Fahrenheit,
-                other => return Err(invalid(format!("{other:?} isn't celsius or fahrenheit"))),
-            };
-            self.shared.save(|s| s.temperature_unit = unit)
-        });
-        self.shared.logged(call, &sender, result)
+        let shared = &self.shared;
+        shared
+            .change(&header, "SetTemperatureUnit", || {
+                Shared::unit(unit).and_then(|unit| shared.save(|s| s.temperature_unit = unit))
+            })
+            .await
     }
 
     async fn choose_gpu(&self, #[zbus(header)] header: Header<'_>, pci: &str) -> Result<(), Error> {
-        let call = "ChooseGpu";
-        let sender = self.shared.changer(&header, call).await?;
-        self.shared
-            .logged(call, &sender, self.shared.choose_gpu(pci))
+        let shared = &self.shared;
+        shared
+            .change(&header, "ChooseGpu", || shared.choose_gpu(pci))
+            .await
     }
 
     /// Fresh readings at once, and the picture from home; nothing is saved.
@@ -827,10 +853,11 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         peaks: bool,
     ) -> Result<(), Error> {
+        let shared = &self.shared;
         let call = format!("SetMusicPeaks({peaks})");
-        let sender = self.shared.changer(&header, &call).await?;
-        self.shared
-            .logged(&call, &sender, self.shared.save(|s| s.music_peaks = peaks))
+        shared
+            .change(&header, &call, || shared.save(|s| s.music_peaks = peaks))
+            .await
     }
 
     async fn set_music_bar_fall(
@@ -838,11 +865,12 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         stop: &str,
     ) -> Result<(), Error> {
-        let call = "SetMusicBarFall";
-        let sender = self.shared.changer(&header, call).await?;
-        let result =
-            Shared::fall(stop).and_then(|fall| self.shared.save(|s| s.music_bar_fall = fall));
-        self.shared.logged(call, &sender, result)
+        let shared = &self.shared;
+        shared
+            .change(&header, "SetMusicBarFall", || {
+                Shared::fall(stop).and_then(|fall| shared.save(|s| s.music_bar_fall = fall))
+            })
+            .await
     }
 
     async fn set_music_peak_fall(
@@ -850,11 +878,12 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         stop: &str,
     ) -> Result<(), Error> {
-        let call = "SetMusicPeakFall";
-        let sender = self.shared.changer(&header, call).await?;
-        let result =
-            Shared::fall(stop).and_then(|fall| self.shared.save(|s| s.music_peak_fall = fall));
-        self.shared.logged(call, &sender, result)
+        let shared = &self.shared;
+        shared
+            .change(&header, "SetMusicPeakFall", || {
+                Shared::fall(stop).and_then(|fall| shared.save(|s| s.music_peak_fall = fall))
+            })
+            .await
     }
 
     async fn set_use_system_theme(
@@ -862,13 +891,13 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         system: bool,
     ) -> Result<(), Error> {
+        let shared = &self.shared;
         let call = format!("SetUseSystemTheme({system})");
-        let sender = self.shared.changer(&header, &call).await?;
-        self.shared.logged(
-            &call,
-            &sender,
-            self.shared.save(|s| s.use_system_theme = system),
-        )
+        shared
+            .change(&header, &call, || {
+                shared.save(|s| s.use_system_theme = system)
+            })
+            .await
     }
 
     async fn set_dark_theme(
@@ -876,10 +905,11 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         dark: bool,
     ) -> Result<(), Error> {
+        let shared = &self.shared;
         let call = format!("SetDarkTheme({dark})");
-        let sender = self.shared.changer(&header, &call).await?;
-        self.shared
-            .logged(&call, &sender, self.shared.save(|s| s.dark_theme = dark))
+        shared
+            .change(&header, &call, || shared.save(|s| s.dark_theme = dark))
+            .await
     }
 
     async fn set_window_opacity(
@@ -887,11 +917,13 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         opacity: &str,
     ) -> Result<(), Error> {
-        let call = "SetWindowOpacity";
-        let sender = self.shared.changer(&header, call).await?;
-        let result = Shared::window_opacity(opacity)
-            .and_then(|opacity| self.shared.save(|s| s.window_opacity = opacity));
-        self.shared.logged(call, &sender, result)
+        let shared = &self.shared;
+        shared
+            .change(&header, "SetWindowOpacity", || {
+                Shared::window_opacity(opacity)
+                    .and_then(|opacity| shared.save(|s| s.window_opacity = opacity))
+            })
+            .await
     }
 
     async fn set_window_corners(
@@ -899,11 +931,13 @@ impl Main {
         #[zbus(header)] header: Header<'_>,
         corners: &str,
     ) -> Result<(), Error> {
-        let call = "SetWindowCorners";
-        let sender = self.shared.changer(&header, call).await?;
-        let result = Shared::window_corners(corners)
-            .and_then(|corners| self.shared.save(|s| s.window_corners = corners));
-        self.shared.logged(call, &sender, result)
+        let shared = &self.shared;
+        shared
+            .change(&header, "SetWindowCorners", || {
+                Shared::window_corners(corners)
+                    .and_then(|corners| shared.save(|s| s.window_corners = corners))
+            })
+            .await
     }
 
     #[zbus(out_args("state"))]
@@ -979,9 +1013,10 @@ impl Dev {
         unavailable: HashMap<String, String>,
     ) -> Result<u64, Error> {
         let call = "OverrideReadings";
-        let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        let readings = Shared::holds(dev, &sender).and_then(|()| overridden(&values, &unavailable));
-        let readings = self.shared.logged(call, &sender, readings)?;
+        let (sender, _) = self.shared.session(&header, call).await?;
+        let readings = self
+            .shared
+            .logged(call, &sender, overridden(&values, &unavailable))?;
         let id = self.shared.post_override(Some(readings));
         Ok(self.shared.adopted(id).await)
     }
@@ -994,9 +1029,7 @@ impl Dev {
         pipe: OwnedFd,
     ) -> Result<(), Error> {
         let call = "OverrideAudio";
-        let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        self.shared
-            .logged(call, &sender, Shared::holds(dev, &sender))?;
+        let (sender, _) = self.shared.session(&header, call).await?;
         let result = self
             .shared
             .audio
@@ -1012,10 +1045,7 @@ impl Dev {
 
     /// Ends both overrides, the readings' and the sound's.
     async fn clear_override(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
-        let call = "ClearOverride";
-        let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        self.shared
-            .logged(call, &sender, Shared::holds(dev, &sender))?;
+        self.shared.session(&header, "ClearOverride").await?;
         self.shared.audio.clear_override();
         let id = self.shared.post_override(None);
         self.shared.adopted(id).await;
@@ -1044,10 +1074,7 @@ impl Dev {
     }
 
     async fn end_test(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
-        let call = "EndTest";
-        let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        self.shared
-            .logged(call, &sender, Shared::holds(dev, &sender))?;
+        let (sender, dev) = self.shared.session(&header, "EndTest").await?;
         self.shared.end_session(dev);
         self.shared.journal.write(
             Priority::Notice,
@@ -1063,20 +1090,14 @@ impl Dev {
         &self,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(Vec<u64>, Vec<u64>), Error> {
-        let call = "Durations";
-        let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        self.shared
-            .logged(call, &sender, Shared::holds(dev, &sender))?;
+        let (_, dev) = self.shared.session(&header, "Durations").await?;
         Ok(dev.durations.lists())
     }
 
     /// Closes the cooler until the session ends (owner, 2026-10-29); returns once the device
     /// thread let it go.
     async fn release_cooler(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
-        let call = "ReleaseCooler";
-        let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        self.shared
-            .logged(call, &sender, Shared::holds(dev, &sender))?;
+        let (_, dev) = self.shared.session(&header, "ReleaseCooler").await?;
         dev.released.store(true, Ordering::Relaxed);
         let _ = self.shared.device.send(DeviceControl::Release);
         let mut seen = self.shared.pulse.count();
@@ -1414,40 +1435,36 @@ async fn tell_level_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBo
     }
 }
 
+/// An emitter of the main interface's signals addressed to the watcher `to` alone: the bus
+/// delivers such a signal to that connection only (D-Bus specification, Message Bus Message
+/// Routing). `None` when `to` isn't a bus name. A watcher that just left misses nothing it could
+/// read, so the signals' own errors are dropped.
+fn emitter_to<'a>(conn: &Connection, to: &'a str) -> Option<SignalEmitter<'a>> {
+    let destination = BusName::try_from(to).ok()?;
+    let emitter = SignalEmitter::new(conn, OBJECT_PATH).ok()?;
+    Some(emitter.set_destination(destination))
+}
+
 /// `Levels`, addressed to one frame watcher.
 async fn signal_levels(conn: &Connection, to: &str, levels: Vec<f64>) {
-    let (Ok(destination), Ok(emitter)) =
-        (BusName::try_from(to), SignalEmitter::new(conn, OBJECT_PATH))
-    else {
-        return;
-    };
-    // A watcher that just left misses nothing it could read.
-    let _ = Main::levels(&emitter.set_destination(destination), levels).await;
+    if let Some(emitter) = emitter_to(conn, to) {
+        let _ = Main::levels(&emitter, levels).await;
+    }
 }
 
 /// `Frame`, addressed to one frame watcher.
 async fn signal_frame(conn: &Connection, to: &str, pixels: Vec<u8>) {
-    let (Ok(destination), Ok(emitter)) =
-        (BusName::try_from(to), SignalEmitter::new(conn, OBJECT_PATH))
-    else {
-        return;
-    };
-    // A watcher that just left misses nothing it could read.
-    let _ = Main::frame(&emitter.set_destination(destination), pixels).await;
+    if let Some(emitter) = emitter_to(conn, to) {
+        let _ = Main::frame(&emitter, pixels).await;
+    }
 }
 
-/// `StateChanged`, addressed to one watcher: the bus delivers it to that connection alone (D-Bus
-/// specification, Message Bus Message Routing). Whether it went out.
+/// `StateChanged`, addressed to one watcher; whether it went out.
 async fn signal(conn: &Connection, to: &str, changes: HashMap<String, OwnedVariant>) -> bool {
-    let (Ok(destination), Ok(emitter)) =
-        (BusName::try_from(to), SignalEmitter::new(conn, OBJECT_PATH))
-    else {
-        return false;
-    };
-    // A watcher that just left misses nothing it could read.
-    Main::state_changed(&emitter.set_destination(destination), changes)
-        .await
-        .is_ok()
+    match emitter_to(conn, to) {
+        Some(emitter) => Main::state_changed(&emitter, changes).await.is_ok(),
+        None => false,
+    }
 }
 
 /// The bus's `NameOwnerChanged`: a watcher, or a test session's holder, whose connection closed.
