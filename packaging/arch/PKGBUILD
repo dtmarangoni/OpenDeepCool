@@ -21,6 +21,7 @@ depends=(
   'dbus'
   'glib2'
   'glibc'
+  'graphene'
   'gtk4'
   'hicolor-icon-theme'
   'hwdata'

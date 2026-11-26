@@ -12,6 +12,7 @@ pkgbase = opendeepcool
 	depends = dbus
 	depends = glib2
 	depends = glibc
+	depends = graphene
 	depends = gtk4
 	depends = hicolor-icon-theme
 	depends = hwdata
