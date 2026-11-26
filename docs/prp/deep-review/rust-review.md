@@ -1,0 +1,370 @@
+# Phase 12, Sub-phase 4: the Rust best practices review
+
+**Specialist:** Subagent 7, Rust programming, its official documentation and its guidelines
+**Reviewed:** 2026-11-25, on branch `phase-12-deep-review`, from `9ee01d2` (Sub-phase 3 closed) to `4589c88`
+**Prefix of the findings:** RST
+**Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md), its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), the [architecture review](architecture-review.md) and the [security review](security-review.md) with their commits, `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Phase 12, Decisions Log), the Phase 11a report's "After the housekeeping", and the code of every crate and tool.
+
+## 1. Executive summary
+
+OpenDeepCool's Rust is careful and idiomatic. The pure crates carry their rules in their types (newtypes for a mode, a rotation, a PCI address and an exact reading; only `odc-protocol` can build a report), every reading is computed in whole numbers, the threads meet through one-slot mailboxes, and the only `unsafe` code, in the GPU helper, is small, documented and sound. Not one `.unwrap()` is left outside the tests, and only four `#[allow]`s were in the code.
+
+I found one Medium issue and eight Low ones that I fixed, and ten Low points that I measured, judged or left as recommendations (RST-01 to RST-19):
+
+- **Fixed, each code fix with a test that failed before it:**
+  - the service's panic hook gave its journal prefix to the first line of a panic only, so the message itself was logged at info, and `journalctl -p crit` and section 7 of `opendeepcool --report` lost it (RST-01, Medium);
+  - a `READY=1` that systemd didn't get left no journal line, `sd_notify` couldn't be tested, and it changed a socket path that isn't UTF-8 (RST-02, the architecture review's ARC-11);
+  - the engine's tick count, converted to `u32`, would have stopped the service after 2³² ticks, 13.6 years without a restart: the one count with such an end in the service's loop (RST-09, the security review's SEC-05 pattern);
+  - the guard and CI never linted the settings app's eight display-test programs, about 4,200 lines (RST-03);
+  - the workspace lints held only `unsafe_code`, and the GPU helper, the crate with `unsafe` code, inherited none of them (RST-04);
+  - fourteen rustdoc warnings and one comment above the wrong function (RST-05);
+  - shared dependencies named in each manifest, and zbus built with default features nothing uses: the shipped programs drop up to five crates, and the lock file three (RST-06, RST-07);
+  - three lookups that only a bug could fail now can't fail (RST-08).
+- **Judged and left, with the evidence:** the optional hardening of SEC-09 (RST-10); the 100 ms tick's allocations, measured at well under a microsecond (RST-12); the inventory of every panic, cast and unsafe block (RST-13, RST-14); the rest are notes (RST-11, RST-15 to RST-19).
+- **For the owner:** one question, whether CI should build the documentation with warnings as errors (RST-19).
+
+Ten commits of changes, each through the guard, and this report's. Every password-free check passes; the workspace has 765 tests, against 760 after Sub-phase 3. The renumbering of plan D6 is `48c8e38`.
+
+## 2. Review scope
+
+- **Idiom and API design:** the Rust API Guidelines' checklist, read for the crates' public types: naming, conversions, `Debug` and `Display`, `#[must_use]`, `#[non_exhaustive]`, builders and newtypes; visibility and module structure; the rustdoc comments, built with `cargo doc`.
+- **Error handling:** the error types and their `Display`, propagation with `?`; every `unwrap`, `expect`, `panic!`, `unreachable!`, assertion and index in code that isn't a test, sorted into those proven impossible and those that can be reached (`panic = "abort"`).
+- **`unsafe`:** `odc-gpu-rank`'s `ffi.rs` and generated `bindings.rs`, against the Rustonomicon and the standard library's rules on provenance.
+- **Numbers and conversions:** every `as` cast, `try_from`, the floats of the spectrum, overflow and division on readings, counters and times (SEC-05's lead).
+- **Concurrency:** channels, `Arc` and `Mutex`, poisoning under `panic = "abort"`, blocking calls on zbus's executor, timers, `Send` and `Sync`.
+- **The hot path:** the 100 ms tick, its allocations and formatting, measured.
+- **Lints and configuration:** `[workspace.lints]`, a survey of about 130 candidate lints (rustc and Clippy), judged one by one; `[workspace.dependencies]`; the dependencies' default features; the profiles; the edition 2024 idioms.
+- **Tests:** organisation, proptest, determinism, helpers, doc tests.
+- **The leads:** ARC-11 (`sd_notify`), SEC-09 (check, then open), SEC-05 (the overflow pattern), and plan D6 (`Cargo.toml`'s comment).
+
+Out of scope, and left to the specialists after me: the PKGBUILD and the units (Sub-phase 5), code structure and duplication (6), the app's look (7). The toolchain stays at the pinned 1.99 (plan D8). The leads that Phase 11a's housekeeping left undone on purpose (the fakes behind features, typed errors where nothing matches on the text, splitting the large files) were read first, and none is proposed again.
+
+## 3. Current implementation assessment
+
+### Idiom and API design
+
+- **Types carry the rules.** `Mode`, `Rotation`, `Pose`, `PciAddr` and `Exact` are newtypes with private fields and checked constructors (C-NEWTYPE); `Report` can't be built from bytes (`compile_fail` doc tests); `Metric::index`, `Unavailable::kind` and the `From` conversions between the settings', the wire's and the renderer's enums are exhaustive matches, so a new variant fails to compile where it must be handled. That is why `#[non_exhaustive]` would be wrong here: on an unpublished crate it would only add wildcard arms that hide a new variant (RST-17).
+- **Conversions** use the standard traits: `From` between the three enum families, `FromStr` and `Display` for `PciAddr`, `TryFrom` for the numbers (C-CONV-TRAITS).
+- **Errors:** `DecodeError`, `StateError`, `Refusal` and `Ended` implement `Display` and, where they are errors, `std::error::Error` (C-GOOD-ERR). Most other errors are `String`s with one readable line; Phase 11a chose to keep them, since nothing matches on the text.
+- **Documentation:** module comments say what each file is for and cite the spec; `# Errors`, `# Panics` and `# Safety` sections are common (C-FAILURE). `cargo doc` gave 14 warnings (RST-05).
+- **Debuggability:** the value types implement `Debug`; about 150 service and app types don't (`missing_debug_implementations`), which C-DEBUG asks of published crates; these aren't (RST-17).
+
+### Error handling and panics
+
+- `?` carries errors everywhere; the binaries turn them into one journal line and an exit code.
+- **No `.unwrap()` outside the tests.** The code uses `expect` with the reason it can't fail. I listed every panicking call in the shipped crates' code outside tests (section 6): 54 sites. Ten are in the fakes the tests use, one is the architecture review's ARC-05 (a lost bus ends the service, Q2), and every other one is impossible by construction: a table, a constant, a private field, or one invariant across the D-Bus side and the engine (`Apply::asked` with Refresh or another GPU), which the D-Bus tests drive. One more was reachable by time alone: the tick count (RST-09, fixed). Three that the types could carry, I made impossible (RST-08).
+- **String slicing** (`&s[a..b]`), which panics off a character boundary: the three sites in shipped code slice after an ASCII character or a whole character, so all are safe.
+
+### `unsafe`
+
+Only `odc-gpu-rank` has any: `ffi.rs` (the three DRM requests and CUDA's five functions) and the generated `bindings.rs` (bindgen's zeroed `Default` impls, sound for structures of integers). I checked each block:
+
+- every request number is built from the structure it carries (`Request<T>`, `libc::_IOW`/`_IOWR` with `size_of::<T>()`), so a call can't pass another type;
+- every address handed to the kernel comes from `expose_provenance` on a local whose Rust borrow has ended, the documented way to hand memory to an interface that takes addresses as integers (std::ptr, Exposed Provenance); the locals are read only after the call;
+- the two-step queries cap the answer at 64 KiB and size the buffer from the kernel's first answer; xe refuses any other size and i915 never writes more than the item's length, and a negative length is the kernel's error;
+- CUDA's prototypes match NVIDIA's Driver API documentation, the library outlives the copied function pointers (`Cuda` keeps it), and it is loaded only for a GPU on NVIDIA's driver.
+
+I found nothing unsound, as the security review did. Every block had its `// SAFETY:` comment; Clippy now requires it (RST-04, RST-14).
+
+### Numbers and conversions
+
+- Readings are fractions of whole numbers, compared and rounded in `i128`; counters that go back start a new interval; the energy counter's wrap is checked since SEC-05. I found no other operation on a reading, a counter or a time that a strange input can make overflow, underflow or divide by zero. The one bound left in the service's loop was the tick count's `u32` (RST-09).
+- About 25 `as` casts in shipped code: widenings, saturating float-to-integer casts after a clamp, and constants. All are safe. `overflow-checks = true` doesn't cover `as`, which never panics, so I weighed Clippy's cast lints; they would need about 170 annotations, mostly in the oracle's and the tests' float math, so I left them (RST-13).
+- The spectrum's floats stay finite: samples are sanitised to ±1 before the FFT, `log10(0)` gives −∞, which the clamp turns into 0, and `NaN` can't reach a level that is drawn.
+
+### Concurrency
+
+The threads meet through one-slot mailboxes (`Slot`, a `Mutex` with a `Condvar` and `wait_timeout_while`), a status `RwLock` with one writer per field, and the pulse, a mutex of wakers that bridges the plain threads and the D-Bus side's executor. Every lock recovers a poisoned mutex with `into_inner`, which under `panic = "abort"` can't happen in the shipped programs. The architecture review checked the lock order; I found no lock held across an `.await` (zbus's interface futures must be `Send`, which a held `std` guard would break). The D-Bus side writes the settings file, `fsync` included, on its executor thread: a slow disk delays other D-Bus calls, never a frame, by design (RST-15).
+
+### The hot path
+
+I measured one engine tick in a release build: 0.23 to 0.40 µs in a value mode, 7.2 µs in mode 13 with its FFT, and 0.15 to 0.84 µs for the status update after it. The tick does allocate (the value's picture, the availability's strings), even when it draws the same picture again, but at ten ticks a second that is under 0.001 % of one core, against the service's measured 0.17 %. No change is justified (RST-12).
+
+### Lints and configuration
+
+- The workspace's edition 2024 idioms are in use: let-chains, `is_none_or`, `is_multiple_of`, `as_chunks`, `Option::insert`.
+- `[workspace.lints]` held only `unsafe_code = "forbid"`, and `odc-gpu-rank`, which relaxes it to `deny`, inherited nothing (RST-04).
+- `[workspace.dependencies]` held only proptest (RST-06), and zbus was built with features nothing uses (RST-07).
+- **Profiles:** `panic = "abort"` and `overflow-checks = true` in release are the owner's (Phase 7 and Phase 11); the two dev-profile optimisations are justified in their comments. LTO and a single codegen unit would buy little for a service at 0.17 % of one core; build flags are the Arch specialist's.
+
+### Tests
+
+Four layers, fakes at every seam, `CARGO_TARGET_TMPDIR` or short temporary folders for scratch files (a socket's path is at most 107 bytes, which the testkit learned in makepkg's build folder), proptest for the frame and value laws, and `compile_fail` doc tests for the report's privacy. A few integration tests wait real time (RST-18).
+
+## 4. Identified issues and weaknesses
+
+1. A panic's message reached the journal at info, not at critical priority (RST-01).
+2. A failed `READY=1` was silent, and `sd_notify` couldn't be tested (RST-02).
+3. The app's display tests were never linted (RST-03).
+4. The workspace lints were minimal, and the crate with `unsafe` code had none (RST-04).
+5. The documentation comments had rustdoc warnings (RST-05).
+6. Shared dependencies were named in every manifest, and zbus carried unused default features (RST-06, RST-07).
+7. Three lookups relied on `expect` where the types could carry the proof (RST-08).
+8. The tick count could end the service after 13.6 years (RST-09).
+9. Judged or measured, and left: SEC-09 (RST-10), the helpers' panic lines (RST-11), the tick's allocations (RST-12), casts (RST-13), `unsafe` (RST-14), concurrency (RST-15), hash order in a dev call (RST-16), API notes (RST-17), tests (RST-18), documentation in CI (RST-19).
+
+## 5. Findings by severity
+
+### Critical
+
+None.
+
+### High
+
+None.
+
+### Medium
+
+#### RST-01: The panic hook gave the critical prefix to a panic's first line only
+
+- **Evidence:** `abort_on_panic` wrote `eprintln!("<2>{info}")` (`crates/odc-service/src/runtime.rs:604` at `9ee01d2`). The standard library's `Display` for `PanicHookInfo` writes `panicked at <file>:<line>:<column>:`, a newline, then the message (`library/std/src/panic.rs:199–208` of the pinned toolchain, 1.99.1). journald reads a `<N>` prefix per line (sd-daemon(3)), and the service's own journal writer prefixes every line for that reason (`log.rs`, "Every line carries its own prefix; a line without one is logged as info"). The bug report's section 7 asks `journalctl -b -p warning` (`docs/spec/report.md:22`). The panic test checked only that the output started with `<2>`.
+- **Effect:** after a crash, `journalctl -p crit` showed where the panic happened but not its message, and so did section 7 of `opendeepcool --report`, the section kept for "the lines that matter" in a long session. The message stayed in section 5 only while it was among the last 100 lines.
+- **Recommendation:** write the panic through the journal writer the service already has.
+- **Done:** fixed in `5ab1ecd`: the hook calls `Stderr.write(Priority::Critical, …)`, the first use of the `Critical` priority the log module defined. The panic test now requires every line of the child's output to start with `<2>`; it failed before the fix on the line `a renderer that panics`.
+
+### Low
+
+#### RST-02: A `READY=1` that systemd didn't get left no journal line (ARC-11)
+
+- **Evidence:** `crates/odc-service/src/main.rs:112` at `9ee01d2` dropped `sd_notify("READY=1")`'s result; `sd_notify` returns `Ok` without `$NOTIFY_SOCKET` (`runtime.rs:584`), so an error means systemd named a socket and the message didn't reach it. systemd.service(5): a `Type=notify` service is started once it sends `READY=1`, and one that doesn't within `TimeoutStartSec=` "will be considered failed and will be shut down again". `sd_notify` read `$NOTIFY_SOCKET` itself, which a test can't set without `unsafe` (Rust 2024's `std::env::set_var`). It also made the address with `to_string_lossy` (`runtime.rs:588`), which changes a path that isn't UTF-8; sd_notify(3) takes the socket's name as it is.
+- **Effect:** a failed notification ended in a timeout, with nothing in the journal about why; and a socket under a non-UTF-8 path could never be reached.
+- **Done:** fixed in `a4204aa`. `notify_socket()` reads the variable, `sd_notify_to(socket, message)` sends to a socket it is given, its bytes taken as they are, and `notify_ready()` writes an error line when `READY=1` can't be sent. The new `tests/notify.rs` sends to a path, to a path that isn't UTF-8, and to a name in the abstract namespace, and checks the journal line for a socket no one reads; the non-UTF-8 case failed on the lossy conversion (`ENOENT`). Whether the service should also exit then is the owner's question Q2; nothing else changed. `WATCHDOG=1` and `STOPPING=1` stay silent on failure, as before: one a second would flood the journal, and the other comes while the service stops anyway.
+
+#### RST-03: The app's display tests were never linted
+
+- **Evidence:** the guard and CI ran `cargo clippy --workspace --all-targets -- -D warnings` (`tools/guard/src/main.rs:133–144`, `.github/workflows/ci.yml:30` at `9ee01d2`). `--all-targets` leaves out the targets whose `required-features` aren't on: the app's eight test programs that need `weston-tests` (`crates/odc-app/Cargo.toml`), 4,174 lines, 4,554 with their shared module.
+- **Effect:** they lint clean today, but nothing kept them so; a warning there would reach `main` unnoticed.
+- **Done:** fixed in `ed87eec`: the guard, CI, AGENTS.md and the README run clippy with `--all-features`. The targets only compile, so no display is needed; the feature only adds test targets. CI's run of the change waits for the sign-off push.
+
+#### RST-04: The workspace lints held only `unsafe_code`, and the GPU helper inherited none
+
+- **Evidence:** `Cargo.toml:15–16` at `9ee01d2`; `crates/odc-gpu-rank/Cargo.toml:18–20` had its own `[lints.rust] unsafe_code = "deny"` and no `workspace = true`, because Cargo refuses `lints.workspace = true` beside a lint of the crate's own ("cannot override `workspace.lints` in `lints`", tried with cargo 1.99.1). I surveyed about 130 lints over the whole workspace with every target and feature (section 6) and judged each on its own; Clippy warns against enabling the restriction group as a whole (`blanket_clippy_restriction_lints`).
+- **Recommendation and done:** fixed in `c914acd`. The workspace now asks for:
+  - `clippy::undocumented_unsafe_blocks`: a `// SAFETY:` comment on every `unsafe` block; the helper had one everywhere, and a planted missing comment now fails;
+  - `clippy::allow_attributes_without_reason`: a reason on every `#[allow]` or `#[expect]` (the Rust Reference, lint reasons); the four allows got reasons, and two became `#[expect]`, which warns once the lint no longer fires;
+  - `clippy::dbg_macro`, `todo`, `unimplemented`: none in the code; under `panic = "abort"` the last two would stop a program;
+  - `clippy::return_self_not_must_use`: seven methods that return a new value and leave their own alone, such as `Frame::rotated`, `Rotation::next`, `Values::with` and `Apply::then`, are `#[must_use]`;
+  - `clippy::clone_on_ref_ptr`: `Rc::clone(&x)`, `Arc::clone(&x)` and `Weak::clone(&x)` written out, the Rust Book's convention, which the code followed but in four places;
+  - `rust_2018_idioms`: already followed.
+
+  `odc-gpu-rank` repeats the list, and the new `tests/lints.rs` requires it to equal the workspace's but for `unsafe_code`; a planted difference made it fail. The generated `bindings.rs` is exempt from the comment and reason lints, with a reason on its `mod` line, since bindgen writes it.
+
+  Not adopted, each with its reason: the cast lints (RST-13); `unwrap_used` (no `.unwrap()` is left outside tests, and the tests may use it); `unreachable_pub` (832 hits on binaries' internal items); `missing_debug_implementations` (RST-17); `missing_errors_doc` and `missing_panics_doc` (172 and 58, mostly in dev-only crates); `indexing_slicing` and `arithmetic_side_effects` (over 1,000 each, and overflow checks already stop an overflow); `suboptimal_flops` (a `mul_add` would change the spectrum's floats, and so its frames).
+
+#### RST-05: Fourteen rustdoc warnings, and one comment above the wrong function
+
+- **Evidence:** `cargo doc --workspace --no-deps --document-private-items` at `9ee01d2`: a link to `Readings::restart_intervals`, which `odc-metrics` can't see since the crate split (`crates/odc-metrics/src/lib.rs:127`); a link to `choice`, `theme_choice` since Phase 11a (`ui/window/follow.rs:150`); three public comments linking to private constants (`odc-app/src/model.rs:44`, `odc-manifest/src/lib.rs:101`, `odc-e2e/src/plays.rs:366`); `<GPU>` and `<group>` read as HTML tags (`model.rs:377`, `ui/display_page.rs:49`); the spectrum formulas' `X[k]` and `x[n]` read as links (`odc-render/src/spectrum.rs:19`, `tools/oracle/src/spectrum.rs:38`); two redundant link targets. In `crates/odc-service/src/dbus.rs:534`, `check_watchers`' comment stood above `add_watch`, after a move.
+- **Done:** fixed in `f8d284c`: comments only. `cargo doc` now builds with no warning, public or private. Nothing builds the documentation in CI (RST-19).
+
+#### RST-06: Each shared dependency was named in every manifest
+
+- **Evidence:** zbus in six manifests, rustix in five, toml and futures-core in four each, every one with the same version; `[workspace.dependencies]` named proptest only (`Cargo.toml` at `9ee01d2`).
+- **Done:** fixed in `303a09c`: the workspace names them, and each member inherits them with the features it adds (the Cargo Book, Workspaces). `Cargo.lock` didn't change, and `cargo tree -e features` resolves the same features for the workspace and for each of the five shipped programs, compared before and after.
+
+#### RST-07: zbus was built with default features nothing uses
+
+- **Evidence:** zbus 6.2's defaults are `default-rt`, `proxy`, `service`, `object-manager` and `tracing` (its `Cargo.toml`). No member installs a tracing subscriber, and without the feature zbus's logging compiles to nothing ("Nothing is evaluated at runtime", its `src/log.rs`); no member registers an `ObjectManager`, which the `object-manager` feature only provides (`src/fdo/object_manager.rs`).
+- **Done:** fixed in `69f7463`. The workspace asks for `default-rt` and `proxy`, and the three members that serve an interface add `service`. Each shipped program's packages, counted with `cargo tree -e normal` as the architecture review counted them: the service 69 → 65, the app 88 → 83, the sound helper 35 → 30, the GPU helper and the boot switch unchanged at 23 and 1. They lose `tracing`, `tracing-core`, `tracing-attributes` and `once_cell`, and the app and the sound helper no longer build `syn` 2 at all. `Cargo.lock` lost `tokio`, `mio` and `wasi` (216 → 213 packages); the package's `cargo fetch --locked --target host-tuple` fetches "all of the … registry dependencies" the lock lists for the host (the Cargo Book), so `tokio` and `mio` are no longer downloaded. `deny.toml`'s reason for `syn` 2 now says that only zbus 5, under the dev-only AT-SPI driver, still builds `tracing-attributes`.
+
+#### RST-08: Three lookups relied on `expect` where the types could carry the proof
+
+- **Evidence:** `odc-render`'s `index()` searched `Metric::ALL` with `expect("Metric::ALL holds every metric")` (`crates/odc-render/src/lib.rs:78–83`), a copy of `Metric::index` that `odc-metrics` gained in Phase 11a, run for every value of every tick; `Lp360::try_show` took its connection with `expect("a connection")` after making sure it had one (`crates/odc-device/src/lp360.rs:91`); the app's Display page turned each tile's `Mode` into its number and back with `expect("a mode")` (`crates/odc-app/src/ui/display_page.rs:346`).
+- **Done:** fixed in `d2951ad`: `Metric::index`, `Option::insert`, and the `Mode` kept. Behaviour unchanged; the render crate's local differential tests pass.
+
+#### RST-09: The engine's tick count would have stopped the service after 2³² ticks
+
+- **Evidence:** `let deadline = start + TICK * u32::try_from(next).expect("ticks within u32")` (`crates/odc-service/src/runtime.rs:250` at `9ee01d2`): after 4,294,967,296 ticks of 100 ms, 13.6 years, the `expect` ends the service, which `panic = "abort"` makes a core dump and a restart. It was the only count in the service's loop with such an end; I looked for SEC-05's pattern in every other operation on readings, counters and times (section 3).
+- **Effect:** none in practice (the package's upgrade hook restarts the service at each upgrade), but the bound was arbitrary and cost nothing to remove.
+- **Done:** fixed in `4589c88`: `due_at()` counts the deadline in nanoseconds as a `u128`, through `Duration::from_nanos_u128` (stable since Rust 1.93), which a `u64` of ticks can't overflow, and gives the same deadline for every tick before. A new test of tick 2³² panicked on the old arithmetic.
+
+#### RST-10: SEC-09, the state files checked by path, then opened by path: judged, left
+
+- **Evidence:** `crates/odc-service/src/settings.rs:444–459` and `crates/odc-sensors/src/gpu.rs:402–416` call `symlink_metadata`, then `read_to_string`. The security review offered `O_NOFOLLOW | O_NONBLOCK`, the opened file's metadata, and a read of at most the limit plus one. open(2): with `O_NOFOLLOW` a link as the last component fails with `ELOOP`; `O_NONBLOCK` has no effect on a regular file; fifo(7): a non-blocking open for reading succeeds with no writer. The GPU helper already checks its render node on the opened file (`drivers.rs:74–89`).
+- **Judgement:** the hardening is sound and keeps every refusal the entry-points table names, if `ELOOP` maps to "not a plain file". But only the service's own account can write the 0700 folder, so the race is with itself, and `odc-sensors` would need a new direct dependency (`libc` or `rustix`) for the flags. Not worth it while no other account can write the folder; worth doing if one ever can.
+- **Done:** not changed; a note.
+
+#### RST-11: The helpers' panic messages also go to the journal at info
+
+- **Evidence:** `opendeepcool-audio`, `odc-gpu-rank` and `opendeepcool-boot` set no panic hook; under `panic = "abort"` the default hook prints `thread 'main' panicked at …:`, the message and a backtrace note, none with a `<N>` prefix.
+- **Effect:** as in RST-01, a helper's panic is missing from the report's warnings section (it lists the sound helper's warnings too).
+- **Recommendation:** a hook like the service's in each, which belongs with ARC-13's question of the three programs' own journal writers (Sub-phase 6). Not changed: it is new behaviour in three more crates, and the clean-code review may give them one writer first.
+
+#### RST-12: The tick allocates even when it draws the same picture again: measured, left
+
+- **Evidence:** `Engine::tick` builds the value's picture every tick (`engine.rs:306`), used only on a reset or a change, and `Status::from_engine` rebuilds the availability, a string for each unavailable mode, every tick (`status.rs:98`). Measured with a temporary release-build test, deleted afterwards: 0.23–0.40 µs a tick in modes 1 and 4, 7.2 µs in mode 13 (the FFT), and 0.15–0.84 µs for the status.
+- **Done:** not changed: at ten ticks a second it is under 0.001 % of one core, and the service's whole cost was 0.17 % at Phase 11a's baseline.
+
+#### RST-13: Every panic and every cast in shipped code: inventory
+
+- **Evidence:** section 6 lists the 54 panicking calls left in the shipped crates' code outside tests, and the casts.
+- **Done:** a note. Every panicking call is impossible by construction or by the one cross-module invariant named in section 3, except ARC-05's on purpose (Q2) and the fakes'. Every cast is safe. Clippy's cast lints were not adopted: about 170 annotations, mostly in float math where `as` is the saturating conversion meant; I reviewed the casts by hand instead, and a cast on a reading's path should get `try_from`.
+
+#### RST-14: The `unsafe` code is sound and fully documented
+
+- **Done:** a note (section 3); the lint of RST-04 now keeps every block documented.
+
+#### RST-15: The D-Bus side writes the settings on its executor thread
+
+- **Evidence:** `Shared::save` stores the file (a write, `fsync`, a rename and the folder's `fsync`) inside the async methods that zbus runs on the `dbus` thread (`dbus.rs:242`).
+- **Effect:** a slow disk delays the next D-Bus calls by the write's time; frames never wait, since the engine runs apart. The settings lock is held across the write on purpose, so no attach slips in between.
+- **Done:** a note; by design.
+
+#### RST-16: A dev call reports its first bad argument in hash order
+
+- **Evidence:** `overridden()` checks the `values` and `unavailable` maps in their `HashMap` order (`dbus.rs:711`, `:716`; Clippy's `iter_over_hash_type`).
+- **Effect:** with two bad names, which one `OverrideReadings` names can differ between runs; the call is the dev interface's, and its tests pass one bad name at a time.
+- **Done:** a note.
+
+#### RST-17: API notes for unpublished crates
+
+- `#[non_exhaustive]` is deliberately absent: the exhaustive matches are the project's compile-time checklists (`Unavailable::kind`, the `From` conversions, `STATE_KEYS`).
+- About 150 public types lack `Debug` (C-DEBUG); adding it would mean `Debug` for zbus proxies and GTK widgets too. Not worth it for crates that aren't published.
+- `Running` and `Side` join their threads in `Drop`, and offer `stop(self)` too (C-DTOR-BLOCK).
+- The fakes compiled into the product crates (`pub mod fake`) stay, as Phase 11a decided.
+
+#### RST-18: Tests
+
+- A few integration tests wait real time to show that something does not happen: the sound helper's, up to 2.5 s (`crates/odc-audio/tests/helper.rs:559`), the service's audio and the app's harness. They pass here at every guard run; on a much slower runner, a wait could be too short. Left, with the owner's wide-ceilings rule in mind.
+- proptest runs with random seeds; its properties hold for every input, so a failure would be a real bug, and the app's regressions file is committed, as proptest advises.
+- Doc tests: the two `compile_fail` ones that prove a report can't be forged.
+
+#### RST-19: Nothing builds the documentation in CI
+
+- **Evidence:** CI and the guard build, test, lint and format, but don't run `cargo doc` (`.github/workflows/ci.yml`); RST-05's warnings had built up unseen. rustdoc's lints (`broken_intra_doc_links` and the others) warn by default, and only `cargo doc` runs them.
+- **Recommendation:** a question for the owner (below), since it adds a check: `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` in CI's test job, at the sign-off, with Q7's CI changes. It takes about 2 s on a warm build.
+
+## 6. Evidence
+
+- **Each fix's test failed before its fix:**
+  - RST-01: `tests/panic.rs` with the new check, on the old hook: "every line of the panic at critical priority, not "a renderer that panics"".
+  - RST-02: `tests/notify.rs` with `sd_notify_to` built the old way, through `to_string_lossy`: the non-UTF-8 path failed with `NotFound`.
+  - RST-09: `ticks_stay_on_the_grid_past_two_to_the_32` with the old arithmetic panicked at "ticks within u32".
+  - RST-04: `tests/lints.rs` failed with `todo` removed from the helper's list; a planted missing `SAFETY:` comment in `ffi.rs` failed clippy. Both plants were undone from saved copies, and `git status` showed only the intended files.
+- **The lint survey:** `cargo clippy --workspace --all-targets --all-features --message-format=json` with about 130 candidate lints at `-W`, counted by lint; the hits quoted in RST-04 are its counts.
+- **Features before and after RST-06:** `cargo tree --workspace -e features,normal,build,dev --no-dedupe`, and per shipped program, on an export of the commit before and on the change, the workspace's path normalised: identical.
+- **Packages after RST-07:** `cargo tree -p <program> -e normal`, before and after (RST-07's counts); `Cargo.lock` 216 → 213 packages.
+- **The tick's cost (RST-12):** a temporary test, run once with `cargo test --release` and deleted before any commit: 200,000 ticks for each case.
+- **The panic inventory (RST-13):** the shipped crates' sources up to their `#[cfg(test)]` modules: 54 calls of `expect`, `panic!`, `unreachable!` or an assertion (none of `unwrap`), in `odc-protocol` 4, `odc-device` 8 (6 in `fake.rs`), `odc-sensors` 3 (all `fake.rs`), `odc-render` 13, `odc-ipc` 1, `odc-service` 12, `odc-gpu-rank` 1 (`fake.rs`), `odc-app` 12; `odc-boot`, `odc-audio` and `odc-metrics` have none.
+- **Casts in shipped code:** `odc-render`'s spectrum (float to `usize` and `u8` after a clamp or a `round`), the two `SIZE as i32` constants, `odc-gpu-rank`'s `usize`/`u32` widenings and `size_of` values, `Metric as usize`, `Priority as u8`, and the app's pixel math (`round().clamp()` before `as`); none can truncate a value that matters.
+- **The PanicHookInfo format:** the pinned toolchain's `library/std/src/panic.rs`, lines 199–208.
+- **Cargo's refusal:** a two-crate workspace in my scratch folder, `cargo metadata`: "cannot override `workspace.lints` in `lints`, either remove the overrides or `lints.workspace = true` and manually specify the lints".
+
+## 7. Proposed improvements and their justification
+
+| Improvement | Why | Status |
+|---|---|---|
+| Every line of a panic at critical priority | journald reads a prefix per line; the report's warnings section | Done, `5ab1ecd` |
+| A journal line for a failed `READY=1`; `sd_notify_to` | systemd.service(5)'s start timeout; ARC-11; testable without `unsafe` | Done, `a4204aa` |
+| A `u128` deadline | SEC-05's pattern; no arbitrary end | Done, `4589c88` |
+| clippy with `--all-features` | 4,174 lines unlinted | Done, `ed87eec` |
+| Chosen workspace lints, the helper's copy and its test | the Rust Reference's lint reasons; Clippy's lint list; the Rust Book's `Rc::clone` | Done, `c914acd` |
+| rustdoc without warnings | rustdoc's lints | Done, `f8d284c` |
+| `[workspace.dependencies]` | the Cargo Book's workspace inheritance | Done, `303a09c` |
+| zbus without unused defaults | the brief; fewer crates, a smaller lock | Done, `69f7463` |
+| Lookups the types prove | an `expect` is an abort | Done, `d2951ad` |
+| `O_NOFOLLOW` reads of the state files | SEC-09 | Judged, left (RST-10) |
+| A panic hook in each helper | as RST-01 | For Sub-phase 6, with ARC-13 (RST-11) |
+| `cargo doc -D warnings` in CI | RST-05's warnings built up unseen | Question for the owner (RST-19) |
+
+## 8. Changes actually implemented
+
+1. **Plan D6** (`48c8e38`): `Cargo.toml`'s comment names the alpha as Phase 13.
+2. **The panic hook** (`5ab1ecd`): `crates/odc-service/src/runtime.rs`, `tests/panic.rs`.
+3. **`READY=1`** (`a4204aa`): `runtime.rs` (`notify_socket`, `sd_notify_to`, `notify_ready`), `main.rs`, the new `tests/notify.rs`.
+4. **rustdoc** (`f8d284c`): ten files' comments, in `odc-app`, `odc-e2e`, `odc-manifest`, `odc-metrics`, `odc-render`, `odc-service` and the oracle.
+5. **Lookups** (`d2951ad`): `odc-render/src/lib.rs`, `odc-device/src/lp360.rs`, `odc-app/src/ui/display_page.rs`.
+6. **Workspace dependencies** (`303a09c`): `Cargo.toml` and eight members' manifests.
+7. **zbus's features** (`69f7463`): `Cargo.toml`, `Cargo.lock`, `deny.toml`'s comment, three manifests.
+8. **Lints** (`c914acd`): `Cargo.toml`, `crates/odc-gpu-rank/Cargo.toml` and the new `tests/lints.rs`, the bindings' `mod` line, `ffi.rs`, `runtime.rs`, seven `#[must_use]` (protocol, render, ipc, service, app, testkit), four `Weak::clone` (app), the two shared test modules' reasons.
+9. **Lint coverage** (`ed87eec`): `tools/guard/src/main.rs`, `.github/workflows/ci.yml`, AGENTS.md (Commands), the README (Development).
+10. **The tick's deadline** (`4589c88`): `runtime.rs` (`due_at`), `tests/runtime.rs`.
+
+**What changed in behaviour:** a panic's message line reaches the journal at critical priority; a failed `READY=1` writes an error line, and a non-UTF-8 notification socket is reached; the service no longer ends at its 2³²nd tick; the guard and CI lint more. The shipped programs no longer link zbus's tracing. No frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel changed.
+
+## 9. Tests and validation results
+
+All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite and the udev rules check at each of the ten commits; from `ed87eec` on, its clippy has `--all-features`.
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace`, final tree (`4589c88`, through the guard) | Passed: 765 passed, 0 failed, 6 ignored, 118 suites (760 and 116 after Sub-phase 3: three notify tests, the lints test, the tick test; the panic test is its own harness and counts apart) |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed, no warning, with the new lints |
+| `cargo fmt --all --check` | Passed |
+| `cargo doc --workspace --no-deps`, with and without `--document-private-items` | No warning (14 before) |
+| `cargo deny check` | Passed after each dependency change: advisories, bans, licenses and sources ok, no warning |
+| `cargo run --locked -p odc-guard -- history` | Passed: 425 commits checked, 0 binary files in the tree |
+| `cargo run -p odc-bindings -- --check` | Passed: the bindings are what the installed headers give |
+| `udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules` | Passed, 2 of 2 |
+| Layer 2, protocol (`differential_captures`) | Passed, 1 of 1 |
+| Layer 2, drawing (the four render differential tests) | Passed, 5 of 5 |
+| `cargo run -p odc-e2e -- --only gpu-rank` with this PC's GPU capability (`docs/local/`) | Passed, 6 of 6: the GPU real, the other drivers through fakes |
+| `cargo test -p odc-app --features weston-tests` | Passed: 181 passed, 1 ignored, 21 suites, as at the baseline |
+| `cargo run -p odc-e2e -- --only app --require weston` | 30 of 31, weston real; `app_real` failed as at the baseline (the packaged service runs without `--dev`; deferred). Tile cost 6.50 % steady, 12.80 % busy, 0.00 % still (ceilings 100, 100, 1 %) |
+| `cargo run -p odc-e2e -- --only package --require container`, on `4589c88` with a clean tree | Passed, 26 of 26, container real, about 10 minutes: built the AUR way and the GitHub way with `check()`, from the lock file without `tokio`, `mio` and `wasi`; the AUR builds alike byte for byte; all 18 paths of FILES.md with their modes; installed, upgraded and uninstalled both ways, the root as before; the signed-tag checks; the host's power counters as they were |
+| The new tests against their faults | Each failed as it should (section 6) |
+
+**Not run, and why:** `--only sensors` (no change to `odc-sensors` but a comment in `odc-metrics`).
+
+**Deferred to Sub-phase 10** (plan D1; each needs the owner's password while the package is installed):
+
+- `--only service`: the packaged service's start under systemd (`READY=1`, the start check), and its threads with the new deadline (RST-02, RST-09; `odc-service`, `odc-ipc`);
+- `--only device`: the cooler's adapter after `Option::insert` (RST-08);
+- `--only display`: the drawing after `Metric::index` (RST-08);
+- `--only music`: the sound helper and the service's sound path built with zbus's new features (RST-07);
+- `app_real`, `--only baseline` and the full run, as for every specialist: every program is built with the new zbus features.
+
+## 10. Remaining concerns and recommendations
+
+- RST-10 (SEC-09): revisit if another account ever gets write access to the state folder.
+- RST-11: a panic hook in each helper, with ARC-13's journal writers, for Sub-phase 6.
+- RST-13: a cast on a reading's path should be a `try_from`; the cast lints stay off.
+- RST-16: sort the dev call's names, if a test ever passes two bad ones.
+- For the code reviewer (Sub-phase 8): the lints' test reads both manifests' `[lints]` tables and fails on any difference but `unsafe_code`, on purpose; the exemption on `mod bindings` covers only the comment and reason lints.
+
+### Questions for the owner
+
+1. **RST-19:** should CI, and perhaps the guard, build the documentation with warnings as errors (`cargo doc --workspace --no-deps`, `RUSTDOCFLAGS="-D warnings"`)? It is a new check, a few seconds on a warm build. **Recommendation:** yes in CI, at the sign-off with Q7's changes; the guard can stay as it is.
+
+RST-02 adds to Q2's evidence: the failed `READY=1` is now logged, and whether the service also exits waits for the owner's answer.
+
+### Scope overlap
+
+- `tools/guard/`, CI's YAML, AGENTS.md's Commands and the README's Development section (RST-03): the lint command, which is this review's; no other rule changed.
+- `deny.toml` (RST-07): one comment, kept true after the dependency change.
+- The settings app (RST-05, RST-08, RST-04): comments, a `Mode` kept instead of a number, `#[must_use]` and `Weak::clone`; nothing of its look or behaviour.
+- `odc-metrics` and `odc-sensors`: none but RST-05's comment.
+
+## 11. Git commit information
+
+| Commit | Subject |
+|---|---|
+| `48c8e38` | docs: Phase 12 Rust, the workspace manifest names the alpha as Phase 13 |
+| `5ab1ecd` | fix: Phase 12 Rust, every line of a panic reaches the journal at critical priority |
+| `a4204aa` | fix: Phase 12 Rust, a READY=1 that systemd doesn't get leaves a journal line |
+| `f8d284c` | docs: Phase 12 Rust, the documentation comments build without a rustdoc warning |
+| `d2951ad` | refactor: Phase 12 Rust, three lookups that only a bug could fail can't fail at all |
+| `303a09c` | build: Phase 12 Rust, the workspace names each crate its members share once |
+| `69f7463` | build: Phase 12 Rust, zbus is built without the default features nothing uses |
+| `c914acd` | build: Phase 12 Rust, the workspace lints say why code is unsafe or allowed, and more |
+| `ed87eec` | ci: Phase 12 Rust, clippy also lints the settings app's display tests |
+| `4589c88` | fix: Phase 12 Rust, the engine's tick count no longer stops the service after 2^32 ticks |
+| This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 Rust review, the report of Sub-phase 4 |
+
+One note on `69f7463`'s message: it says the package's `cargo fetch` downloaded `tokio`, `mio` and `wasi`; `wasi` is a dependency for another target only, so for this platform it was `tokio` and `mio` (RST-07).
+
+## 12. Official documentation and technical references
+
+All read on 2026-11-25.
+
+- The Rust Reference, Diagnostic attributes: lint check attributes, `#[expect]` ("If the expectation is unfulfilled … the `unfulfilled_lint_expectations` lint will be emitted"), lint reasons ("to give context why a certain attribute was added"), <https://doc.rust-lang.org/reference/attributes/diagnostics.html>.
+- The Rust Programming Language, chapter 15.4, `Rc<T>`: "Rust's convention is to use `Rc::clone` … we can visually distinguish between the deep-copy kinds of clones and the kinds of clones that increase the reference count", <https://doc.rust-lang.org/book/ch15-04-rc.html>.
+- The Rust API Guidelines, checklist: C-CONV-TRAITS, C-GOOD-ERR, C-FAILURE, C-NEWTYPE, C-DEBUG, C-DTOR-BLOCK, C-STRUCT-PRIVATE, <https://rust-lang.github.io/api-guidelines/checklist.html>. Written for published crates; these are `publish = false`, so applied loosely.
+- Clippy's lint list (stable), <https://rust-lang.github.io/rust-clippy/stable/index.html>, through Context7 (`/websites/rust-lang_github_io_rust-clippy`): `undocumented_unsafe_blocks`, `allow_attributes_without_reason`, `dbg_macro`, `return_self_not_must_use`, `clone_on_ref_ptr`, `cast_possible_truncation`, and `blanket_clippy_restriction_lints` ("These lints should only be enabled on a lint-by-lint basis and with careful consideration").
+- rustdoc's lints: `broken_intra_doc_links`, `private_intra_doc_links`, `invalid_html_tags`, `redundant_explicit_links`, all warn by default, <https://doc.rust-lang.org/rustdoc/lints.html>.
+- The Cargo Book: the `[lints]` section, <https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section>; Workspaces, the lints and dependencies tables (features "additive with the `features` from `[dependencies]`"), <https://doc.rust-lang.org/cargo/reference/workspaces.html>; `cargo fetch` ("all of the git dependencies and/or registry dependencies are downloaded"), <https://doc.rust-lang.org/cargo/commands/cargo-fetch.html>. Cargo's refusal to combine `lints.workspace = true` with a crate's own lints was not in the pages, so I checked it with cargo 1.99.1.
+- The Rustonomicon, FFI, <https://doc.rust-lang.org/nomicon/ffi.html>; the standard library, `std::ptr`, Exposed Provenance, <https://doc.rust-lang.org/std/ptr/index.html>.
+- The standard library: `PanicHookInfo`, <https://doc.rust-lang.org/std/panic/struct.PanicHookInfo.html>, and its `Display` in the pinned toolchain's source (`library/std/src/panic.rs`); `Duration::from_nanos_u128`, stable since 1.93, <https://doc.rust-lang.org/std/time/struct.Duration.html#method.from_nanos_u128>.
+- sd_notify(3): `$NOTIFY_SOCKET` as a path, an abstract name (`@`) or a `vsock:` address; 0 returned when it isn't set, <https://www.freedesktop.org/software/systemd/man/latest/sd_notify.html>. systemd.service(5), `Type=notify` and `TimeoutStartSec=` ("the service will be considered failed and will be shut down again"), <https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html>. sd-daemon(3), the `<N>` prefixes, as the service's log module cites it.
+- open(2), `O_NOFOLLOW` and `O_NONBLOCK`, <https://man7.org/linux/man-pages/man2/open.2.html>; fifo(7), <https://man7.org/linux/man-pages/man7/fifo.7.html>.
+- zbus 6.2.0, as Cargo fetched it from crates.io: its `Cargo.toml` (the default features), `src/log.rs` (the no-op logging without `tracing`), `src/fdo/object_manager.rs`.
+- **Unverified:** a `vsock:` notification socket, which sd_notify(3) allows and the service doesn't support, as before; systemd sets a path for a system service on the host. Whether a slower CI runner would ever outwait the tests' real-time waits (RST-18).
