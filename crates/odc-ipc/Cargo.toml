@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 odc-protocol = { path = "../odc-protocol" }
-zbus = "6"
+zbus.workspace = true
 
 [lints]
 workspace = true

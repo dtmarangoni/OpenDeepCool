@@ -11,7 +11,7 @@ publish.workspace = true
 # the fake service through its files.
 [dependencies]
 atspi = { version = "0.30", default-features = false, features = ["proxies", "zbus"] }
-toml = "1"
+toml.workspace = true
 
 [lints]
 workspace = true

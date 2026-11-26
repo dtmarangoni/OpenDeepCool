@@ -16,7 +16,7 @@ path = "src/main.rs"
 weston-tests = []
 
 [dependencies]
-futures-core = "0.3"
+futures-core.workspace = true
 # 4.20: the CSS provider's colour scheme (design, Unverified points answered); 4.14:
 # accessible announcements.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
@@ -29,9 +29,9 @@ odc-render = { path = "../odc-render" }
 odc-metrics = { path = "../odc-metrics" }
 # The frame log's clock, CLOCK_MONOTONIC, as the dev recording's (decisions log D84); already in
 # the tree through odc-device.
-rustix = { version = "1", features = ["time"] }
-toml = "1"
-zbus = "6"
+rustix = { workspace = true, features = ["time"] }
+toml.workspace = true
+zbus.workspace = true
 
 # Layer 3: the window in a headless weston, on GTK's main thread, so with a harness of its own.
 [[test]]

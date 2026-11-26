@@ -7,18 +7,18 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-futures-core = "0.3"
+futures-core.workspace = true
 odc-device = { path = "../odc-device" }
 odc-ipc = { path = "../odc-ipc" }
 odc-protocol = { path = "../odc-protocol" }
 odc-render = { path = "../odc-render" }
 odc-sensors = { path = "../odc-sensors" }
 # The sound's pipe and its reader's poll (Phase 9 plan, Task 3); already in the tree through zbus.
-rustix = { version = "1", features = ["event", "pipe"] }
+rustix = { workspace = true, features = ["event", "pipe"] }
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.4"
-toml = "1"
-zbus = "6"
+toml.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 # The state files' names, checked against the dev teardown's list (Phase 7 plan, Task 8).
@@ -27,9 +27,9 @@ odc-manifest = { path = "../odc-manifest" }
 odc-testkit = { path = "../odc-testkit" }
 # The panic test's child turns its core dump off (owner, 2026-11-04); already in the tree through
 # zbus.
-rustix = { version = "1", features = ["process"] }
+rustix = { workspace = true, features = ["process"] }
 # The fake polkit runs on a peer-to-peer connection (Phase 7 plan, Task 7); no new crate.
-zbus = { version = "6", features = ["p2p"] }
+zbus = { workspace = true, features = ["p2p"] }
 
 
 [[bin]]

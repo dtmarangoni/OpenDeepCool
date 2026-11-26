@@ -8,12 +8,12 @@ publish.workspace = true
 
 # zbus, driven with block_on as the service is, and the D-Bus contract (Phase 9 plan, Task 4).
 [dependencies]
-futures-core = "0.3"
+futures-core.workspace = true
 odc-ipc = { path = "../odc-ipc" }
 # inotify on the helper's own program file (Phase 11 plan, Task 4); already in the tree through
 # zbus and the app, with no unsafe code of this crate's.
-rustix = { version = "1", features = ["fs"] }
-zbus = "6"
+rustix = { workspace = true, features = ["fs"] }
+zbus.workspace = true
 
 [dev-dependencies]
 # The fake service's pipe reader is the service's own.

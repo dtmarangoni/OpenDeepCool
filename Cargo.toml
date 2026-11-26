@@ -15,8 +15,15 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# The crates from crates.io that more than one member uses, each named once, so every member
+# takes the same version (the Cargo Book, Workspaces: the dependencies table); a member adds the
+# features it needs to these.
 [workspace.dependencies]
+futures-core = "0.3"
 proptest = "1.12"
+rustix = "1"
+toml = "1"
+zbus = "6"
 
 # A panic in any thread ends the whole service, so systemd restarts it (Phase 7 plan, Task 8;
 # solution review OV-03). An arithmetic overflow stops the program too, instead of wrapping
