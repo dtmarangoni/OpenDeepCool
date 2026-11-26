@@ -71,8 +71,9 @@ impl<C: Connector> Lp360<C> {
     }
 
     fn try_show(&mut self, frame: &Frame) -> Link {
-        if self.transport.is_none() {
-            match self.connector.connect() {
+        let transport = match self.transport.as_mut() {
+            Some(transport) => transport,
+            None => match self.connector.connect() {
                 Ok(None) => return Link::Disconnected(Reason::NotFound),
                 Err(e) => {
                     return Link::Disconnected(Reason::NoAccess {
@@ -84,11 +85,10 @@ impl<C: Connector> Lp360<C> {
                     if let Err(e) = transport.write_report(&startup_report()) {
                         return write_failed(&e);
                     }
-                    self.transport = Some(transport);
+                    self.transport.insert(transport)
                 }
-            }
-        }
-        let transport = self.transport.as_mut().expect("a connection");
+            },
+        };
         match transport.write_report(&encode_frame(frame)) {
             Ok(()) => Link::Connected,
             Err(e) => {

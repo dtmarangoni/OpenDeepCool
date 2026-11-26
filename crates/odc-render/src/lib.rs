@@ -56,11 +56,11 @@ impl Values {
     }
 
     pub fn set(&mut self, metric: Metric, value: Option<Exact>) {
-        self.readings[index(metric)] = value;
+        self.readings[metric.index()] = value;
     }
 
     pub fn get(&self, metric: Metric) -> Option<Exact> {
-        self.readings[index(metric)]
+        self.readings[metric.index()]
     }
 
     /// A snapshot's values: each reading's value, `None` where it has a reason instead.
@@ -73,13 +73,6 @@ impl Values {
         }
         values
     }
-}
-
-fn index(metric: Metric) -> usize {
-    Metric::ALL
-        .iter()
-        .position(|&m| m == metric)
-        .expect("Metric::ALL holds every metric")
 }
 
 /// The picture of `mode` for `values`: its strip, its home and whether it must scroll. The

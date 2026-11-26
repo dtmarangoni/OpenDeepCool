@@ -341,19 +341,19 @@ impl DisplayPage {
                 .valign(gtk::Align::Start)
                 .build();
             names.name(&flowbox, &format!("{name} options"));
-            let modes: Vec<u16> = group_modes(kind).into_iter().map(Mode::number).collect();
+            let modes = group_modes(kind);
             for &mode in &modes {
-                let tile = TileWidget::new(names, Mode::new(mode).expect("a mode"), tokens);
+                let tile = TileWidget::new(names, mode, tokens);
                 flowbox.append(&tile.child);
                 tiles.push(tile);
             }
             let send = Rc::clone(&send);
             flowbox.connect_child_activated(move |_, child| {
-                if let Some(&mode) = usize::try_from(child.index())
+                if let Some(mode) = usize::try_from(child.index())
                     .ok()
                     .and_then(|i| modes.get(i))
                 {
-                    send(tile_request(mode));
+                    send(tile_request(mode.number()));
                 }
             });
             column.append(&flowbox);
