@@ -13,6 +13,7 @@
 //! runs inside it.
 
 mod candidate;
+mod namcap;
 mod root;
 mod run;
 mod snapshot;
