@@ -20,6 +20,7 @@ use odc_render::COLUMNS;
 use odc_sensors::{Binding, Clock, Gpu, Metric, PciAddr, Readings, Registry, Snapshot};
 
 use crate::engine::{Apply, Choices, Engine, Published, Requests};
+use crate::log::{Journal, Priority, Stderr};
 use crate::pulse::Pulse;
 
 /// One frame per 100 ms tick (`docs/spec/protocol.md`, Timing).
@@ -598,10 +599,11 @@ pub fn sd_notify(message: &str) -> io::Result<()> {
 /// Makes any panic end the whole service, so systemd restarts it, instead of leaving a live
 /// process with a dead tick (owner, 2026-10-26; solution review OV-03): the message goes to the
 /// journal at priority 2 (critical, `sd-daemon(3)`), then the process aborts. The release profile
-/// sets `panic = "abort"` too.
+/// sets `panic = "abort"` too. The standard library writes a panic as two lines, its place and
+/// its message, so each line gets the prefix, as every journal line does ([`Stderr`]).
 pub fn abort_on_panic() {
     std::panic::set_hook(Box::new(|info| {
-        eprintln!("<2>{info}");
+        Stderr.write(Priority::Critical, &info.to_string());
         std::process::abort();
     }));
 }

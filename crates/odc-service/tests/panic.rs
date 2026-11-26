@@ -77,5 +77,14 @@ fn main() {
         "a critical journal line: {stderr}"
     );
     assert!(stderr.contains("a renderer that panics"), "{stderr}");
+    // The standard library writes a panic as two lines, "panicked at <file>:<line>:<column>:"
+    // and the message, so each line needs its own prefix: journald logs a line without one at
+    // the unit's default level, info, and `journalctl -p crit` would show the location alone.
+    for line in stderr.lines() {
+        assert!(
+            line.starts_with("<2>"),
+            "every line of the panic at critical priority, not {line:?}, in: {stderr}"
+        );
+    }
     println!("test a_panic_in_the_engine_thread_aborts_the_service ... ok");
 }
