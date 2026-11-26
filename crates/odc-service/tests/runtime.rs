@@ -18,7 +18,7 @@ use odc_sensors::{Binding, Clock, Exact, Metric, Reading, Readings, Snapshot, Un
 use odc_service::engine::{Apply, Choices, Engine, Published, Requests};
 use odc_service::runtime::{
     Device, DeviceControl, DeviceEvent, FrameTap, Outputs, Progress, SensorLoop, SensorRequest,
-    Sensors, Slot, SystemTicker, TICK, Ticker, run_device, run_engine, run_sensors,
+    Sensors, Slot, SystemTicker, TICK, Ticker, due_at, run_device, run_engine, run_sensors,
 };
 use odc_service::settings::Settings;
 
@@ -220,6 +220,30 @@ fn a_late_tick_skips_the_missed_deadlines_and_keeps_the_grid() {
         .expect("tick 12")
         .2;
     assert_eq!(after_gap, &drawn[10]);
+}
+
+// Tick n is due n × 100 ms after the start, also past 2³² ticks, 13.6 years of running, where a
+// u32 count stopped the service (Phase 12 Rust review, RST-10).
+#[test]
+fn ticks_stay_on_the_grid_past_two_to_the_32() {
+    let start = Instant::now();
+    for n in [0, 1, 10, 36_000] {
+        assert_eq!(
+            due_at(start, n),
+            start + TICK * u32::try_from(n).expect("small"),
+            "{n}"
+        );
+    }
+    let past = 1_u64 << 32;
+    assert_eq!(
+        due_at(start, past) - due_at(start, past - 1),
+        TICK,
+        "one tick apart"
+    );
+    assert_eq!(
+        due_at(start, past) - start,
+        Duration::from_millis(429_496_729_600)
+    );
 }
 
 // The watchdog is fed once a second while both threads progress; it stops within 10 s of the

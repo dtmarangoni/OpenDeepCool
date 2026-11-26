@@ -232,6 +232,13 @@ pub trait Outputs {
     fn skipped(&mut self, from: u64, to: u64);
 }
 
+/// When tick `n` is due: `n` × 100 ms after `start`. Counted in nanoseconds as a `u128`, which a
+/// `u64` of ticks can't overflow, where `TICK * u32` stopped the service after 2³² ticks, 13.6
+/// years without a restart (Phase 12 Rust review, RST-10).
+pub fn due_at(start: Instant, n: u64) -> Instant {
+    start + Duration::from_nanos_u128(u128::from(n) * TICK.as_nanos())
+}
+
 /// The engine's loop: tick `n` is due at `start + n × 100 ms`. A late tick doesn't shift the ones
 /// after it; deadlines missed by more than one tick are skipped, never bunched up (S22). Once a
 /// second it feeds the watchdog while both other threads progress. It returns when `stop` is
@@ -254,8 +261,7 @@ pub fn run_engine(
     let start = ticker.now();
     let mut next: u64 = 0;
     while !stop.load(Ordering::Relaxed) && limit.is_none_or(|limit| next < limit) {
-        let deadline = start + TICK * u32::try_from(next).expect("ticks within u32");
-        ticker.sleep_until(deadline);
+        ticker.sleep_until(due_at(start, next));
         let now = ticker.now();
         let due = u64::try_from(now.saturating_duration_since(start).as_nanos() / TICK.as_nanos())
             .expect("ticks within u64");
