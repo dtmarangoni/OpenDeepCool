@@ -19,6 +19,8 @@ zbus.workspace = true
 # The fake service's pipe reader is the service's own.
 odc-service = { path = "../odc-service" }
 odc-testkit = { path = "../odc-testkit" }
+# The test's fake service and fake logind serve their interfaces.
+zbus = { workspace = true, features = ["service"] }
 
 [[bin]]
 name = "opendeepcool-audio"

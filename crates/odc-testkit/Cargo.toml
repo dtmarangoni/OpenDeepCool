@@ -15,7 +15,7 @@ odc-sensors = { path = "../odc-sensors" }
 toml.workspace = true
 # The dev service's probe asks the system bus who owns its name (Phase 7 plan, Task 9), and the
 # settings app's fake service serves the main interface (Phase 10 plan, Task 8).
-zbus.workspace = true
+zbus = { workspace = true, features = ["service"] }
 
 [dev-dependencies]
 futures-core.workspace = true

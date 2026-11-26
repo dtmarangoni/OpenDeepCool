@@ -23,7 +23,11 @@ futures-core = "0.3"
 proptest = "1.12"
 rustix = "1"
 toml = "1"
-zbus = "6"
+# zbus's own runtime and the proxies; the members that serve an interface add `service`. Its other
+# default features go unused: `tracing`, its logging, which nothing here reads (without it the
+# calls compile to nothing, zbus's `src/log.rs`), and `object-manager`, an interface the service
+# doesn't register.
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
 
 # A panic in any thread ends the whole service, so systemd restarts it (Phase 7 plan, Task 8;
 # solution review OV-03). An arithmetic overflow stops the program too, instead of wrapping

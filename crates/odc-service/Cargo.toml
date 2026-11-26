@@ -18,7 +18,7 @@ rustix = { workspace = true, features = ["event", "pipe"] }
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.4"
 toml.workspace = true
-zbus.workspace = true
+zbus = { workspace = true, features = ["service"] }
 
 [dev-dependencies]
 # The state files' names, checked against the dev teardown's list (Phase 7 plan, Task 8).
