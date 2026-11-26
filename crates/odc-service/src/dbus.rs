@@ -37,7 +37,7 @@ use crate::engine::{Apply, Choices, Override, shown_mode, takes_sound};
 use crate::log::{Journal, Priority};
 use crate::polkit::{Action, Authorizer, BusCredentials, Credentials, Identity, PolkitAuthorizer};
 use crate::pulse::Pulse;
-use crate::runtime::{DeviceControl, Durations, LevelTap, SensorRequest, Slot};
+use crate::runtime::{DeviceControl, Durations, FrameTap, LevelTap, SensorRequest, Slot};
 use crate::settings::{
     Fall, Settings, SettingsStore, TemperatureUnit, WindowCorners, WindowOpacity,
 };
@@ -109,11 +109,9 @@ struct Shared {
     dbus: DBusProxy<'static>,
     watchers: Mutex<Watchers>,
     pulse: Arc<Pulse>,
-    /// The newest frame the engine drew, and the pulse that says one came (Phase 10).
-    frames: Arc<Slot<Frame>>,
-    frame_pulse: Arc<Pulse>,
-    /// The newest levels the engine analysed, and the pulse that says some came (Phase 11a
-    /// Task 13).
+    /// The newest frame the engine drew (Phase 10), and the newest levels it analysed (Phase 11a
+    /// Task 13), each with the pulse that says one came.
+    frames: FrameTap,
     levels: LevelTap,
     journal: Arc<dyn Journal>,
     dev: Option<DevSide>,
@@ -1130,9 +1128,8 @@ pub struct Parts {
     /// for.
     pub sensors: Sender<SensorRequest>,
     pub pulse: Arc<Pulse>,
-    /// The newest frame the engine drew, and the pulse that says one came (Phase 10).
-    pub frames: Arc<Slot<Frame>>,
-    pub frame_pulse: Arc<Pulse>,
+    /// The frames the engine draws, for the `Frame` watchers (Phase 10).
+    pub frames: FrameTap,
     /// The levels the engine analysed in a Music mode, for the `Levels` watchers.
     pub levels: LevelTap,
     pub journal: Arc<dyn Journal>,
@@ -1266,7 +1263,6 @@ async fn set_up(parts: Parts) -> zbus::Result<(Connection, Arc<Shared>, NameWatc
         watchers: Mutex::new(Watchers::default()),
         pulse: parts.pulse,
         frames: parts.frames,
-        frame_pulse: parts.frame_pulse,
         levels: parts.levels,
         journal: parts.journal,
         dev: parts
@@ -1380,13 +1376,13 @@ async fn tell_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBool) {
 /// and then the next frame.
 async fn tell_frame_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBool) {
     let mut sent: HashMap<String, Frame> = HashMap::new();
-    let mut seen = shared.frame_pulse.count();
+    let mut seen = shared.frames.pulse.count();
     loop {
-        seen = shared.frame_pulse.after(seen).await;
+        seen = shared.frames.pulse.after(seen).await;
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        let Some(frame) = shared.frames.take() else {
+        let Some(frame) = shared.frames.newest.take() else {
             continue;
         };
         let watchers = lock(&shared.watchers).allowed(Watch::Frames);
@@ -1412,7 +1408,7 @@ async fn tell_level_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBo
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        let Some(levels) = shared.levels.levels.take() else {
+        let Some(levels) = shared.levels.newest.take() else {
             continue;
         };
         // The analysis keeps every level finite and within 0 to 1; the contract's own check is

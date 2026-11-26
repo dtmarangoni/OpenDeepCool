@@ -180,8 +180,8 @@ fn frames_for_watchers_never_hold_up_a_tick() {
         assert_eq!(*at - start, TICK * n as u32, "tick {n}");
     }
     assert_eq!(tap.pulse.count(), 50, "one pulse a frame");
-    assert_eq!(tap.frames.take(), recorder.frames.last().map(|f| f.2));
-    assert_eq!(tap.frames.take(), None, "only the newest was kept");
+    assert_eq!(tap.newest.take(), recorder.frames.last().map(|f| f.2));
+    assert_eq!(tap.newest.take(), None, "only the newest was kept");
 }
 
 // A tick delayed 250 ms gives one frame for the deadlines it missed, and the deadlines after it

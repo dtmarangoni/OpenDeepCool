@@ -130,36 +130,44 @@ impl<T> Slot<T> {
     }
 }
 
-/// The engine's frames for the D-Bus side's `Frame` watchers (Phase 10): the newest replaces an
-/// older one not yet taken, and the pulse wakes the D-Bus side, so a slow bus never holds up a
-/// tick.
-#[derive(Clone, Default)]
-pub struct FrameTap {
-    pub frames: Arc<Slot<Frame>>,
+/// What the engine hands the D-Bus side's watchers each tick: the newest value replaces an older
+/// one not yet taken, and the pulse wakes the D-Bus side, so a slow bus never holds up a tick.
+pub struct Tap<T> {
+    pub newest: Arc<Slot<T>>,
     pub pulse: Arc<Pulse>,
 }
 
-impl FrameTap {
-    pub fn post(&self, frame: Frame) {
-        self.frames.post(frame);
+impl<T> Tap<T> {
+    pub fn post(&self, value: T) {
+        self.newest.post(value);
         self.pulse.send();
     }
 }
 
-/// The newest levels the engine analysed, and the pulse that says some came: the same for the D-Bus
-/// side's `Levels` watchers as [`FrameTap`] is for `Frame`'s (Phase 11a Task 13).
-#[derive(Clone, Default)]
-pub struct LevelTap {
-    pub levels: Arc<Slot<[f64; COLUMNS]>>,
-    pub pulse: Arc<Pulse>,
-}
-
-impl LevelTap {
-    pub fn post(&self, levels: [f64; COLUMNS]) {
-        self.levels.post(levels);
-        self.pulse.send();
+// By hand: derived, they would ask for `T: Clone` and `T: Default`, and `Frame` has no default.
+impl<T> Clone for Tap<T> {
+    fn clone(&self) -> Self {
+        Tap {
+            newest: Arc::clone(&self.newest),
+            pulse: Arc::clone(&self.pulse),
+        }
     }
 }
+
+impl<T> Default for Tap<T> {
+    fn default() -> Self {
+        Tap {
+            newest: Arc::default(),
+            pulse: Arc::default(),
+        }
+    }
+}
+
+/// The frames the engine draws, for the `Frame` watchers (Phase 10).
+pub type FrameTap = Tap<Frame>;
+
+/// The levels the engine analyses in a Music mode, for the `Levels` watchers (Phase 11a Task 13).
+pub type LevelTap = Tap<[f64; COLUMNS]>;
 
 /// When the device and sensor threads last made progress, on the monotonic clock: a finished
 /// write attempt or wait, a finished snapshot.

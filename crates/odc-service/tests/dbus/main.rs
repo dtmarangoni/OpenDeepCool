@@ -67,7 +67,7 @@ use odc_service::polkit::{
 use odc_service::pulse::Pulse;
 
 use odc_service::runtime::{
-    DeviceControl, Durations, LevelTap, SensorLoop, SensorRequest, Sensors, Slot,
+    DeviceControl, Durations, FrameTap, LevelTap, SensorLoop, SensorRequest, Sensors, Slot,
 };
 
 use odc_service::service::{Config, Running};
@@ -347,8 +347,7 @@ struct Harness {
     /// What the sensor thread would be sent.
     sensors: Receiver<SensorRequest>,
     /// The engine's frames for `Frame` watchers, which the test posts itself.
-    frames: Arc<Slot<Frame>>,
-    frame_pulse: Arc<Pulse>,
+    frames: FrameTap,
     /// The levels the engine would analyse in a Music mode, which the test posts itself.
     levels: LevelTap,
     /// The pulse the engine sends after a tick whose status changed.
@@ -382,7 +381,7 @@ impl Harness {
         let journal = Arc::new(Recorded::default());
         let (device_tx, device) = mpsc::channel();
         let (sensors_tx, sensors) = mpsc::channel();
-        let (frames, frame_pulse) = (Arc::new(Slot::default()), Arc::new(Pulse::default()));
+        let frames = FrameTap::default();
         let durations = Arc::new(Durations::default());
         let audio = Arc::new(PipeAudio::new());
         let levels = LevelTap::default();
@@ -399,8 +398,7 @@ impl Harness {
             apply: Arc::clone(&apply),
             device: device_tx,
             sensors: sensors_tx,
-            frames: Arc::clone(&frames),
-            frame_pulse: Arc::clone(&frame_pulse),
+            frames: frames.clone(),
             levels: levels.clone(),
             pulse: Arc::clone(&pulse),
             journal: Arc::clone(&journal) as Arc<dyn Journal>,
@@ -418,7 +416,6 @@ impl Harness {
             device,
             sensors,
             frames,
-            frame_pulse,
             levels,
             pulse,
             journal,
@@ -442,7 +439,6 @@ impl Harness {
     /// Hands the D-Bus side a frame, as the engine does after each tick.
     fn frame(&self, frame: Frame) {
         self.frames.post(frame);
-        self.frame_pulse.send();
     }
 
     /// Hands the D-Bus side the levels of a tick, as the engine does in a Music mode.
