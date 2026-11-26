@@ -251,6 +251,8 @@ From the baseline and the finished sub-phases. Each is the named specialist's to
 
 ## Outstanding issues and blockers
 
+Every failure or regression found at any check, whichever sub-agent caused or found it, stays in this table until a commit fixes it and a rerun proves it, and Sub-phases 9 and 10 check that none is left (plan D10, owner 2026-11-26). From Sub-phase 7 on, one that the orchestrator's check finds is fixed at once by the specialist who caused it, before its sub-phase closes; issue 5, found before that decision, stays with the code review, as planned.
+
 | # | Issue | Who | Status |
 |---|---|---|---|
 | 1 | The real-cooler checks need the owner's password | The owner, in Sub-phase 10 | Deferred (plan D1) |

@@ -43,6 +43,8 @@
 | D7 | Sub-phase 7 runs the `ui-ux-designer` agent (CLAUDE.md: it designs every screen of the settings app), which reviews the app and writes the design's changes and the UI/UX report, then an implementer, which builds those changes, regenerates the mockups, tests and commits. The designer has no shell, so it can't build or commit | CLAUDE.md; memory of the owner's UI rules (P12-07) |
 | D8 | The Rust toolchain stays at the pinned version: moving `rust-version` and `mise.toml` to the newest stable is the alpha's first step (Phase 13) | Owner, 2026-11-17 (PRD Decisions Log, Rust version; P12-09) |
 | D9 | The reports live in `docs/prp/deep-review/`, under the guideline's suggested names; the final report is `docs/prp/reports/phase-12-deep-review.report.md`, the PRD's Report link | The guideline, section 4; the project's report convention |
+| D10 | A failure or regression that the orchestrator's check finds in a specialist's work is fixed at once by that same specialist, resumed with its context, before its sub-phase closes; issues are never left to pile up on one another. Every failure or regression, whichever sub-agent caused or found it, stays in the tracking file's outstanding issues until a commit fixes it and a rerun proves it, and Sub-phases 9 and 10 check that none is left. The one found in Sub-phase 6 (the documentation build) stays with the code review, as already planned | Owner, 2026-11-26 |
+| D11 | The UI/UX review checks everything: the app's own light and dark themes and the Omarchy themes it follows (each of Omarchy's stock themes), the layout of every page and state, and a coverage table in its report that says what was checked and how, so nothing is skipped silently | Owner, 2026-11-26 |
 
 ## The sub-phases
 
