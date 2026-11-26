@@ -1,8 +1,8 @@
 //! The Start at boot switch's model (`docs/design/settings-app.md`, Start at boot; Phase 11
-//! plan, Task 3): the four facts read from systemd, what the switch, its note, the off screen
-//! and the terminal commands show, and what a flip runs. No GTK, no D-Bus and no clock: the
-//! client reads systemd and runs the flip ([`crate::startup`]), and the window draws a
-//! [`Switch`] and an [`OffScreen`].
+//! plan, Task 3): the four facts read from systemd, what the switch, its note and the off screen
+//! show, and what a flip runs. No GTK, no D-Bus and no clock: the client reads systemd and runs
+//! the flip ([`crate::startup`]), and the window draws a [`Switch`] and an [`OffScreen`]. The app
+//! shows no terminal commands: they are in the README (owner, 2026-11-19).
 
 pub use odc_boot::Request as Direction;
 use odc_boot::{HELPER, PROGRAM, SERVICE};

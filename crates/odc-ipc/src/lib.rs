@@ -54,7 +54,9 @@ pub enum Error {
     NotAuthorized(String),
     /// The mode's metrics can't be read on this PC; the text says why.
     ModeUnavailable(String),
-    /// A mode a later phase draws.
+    /// A mode this version of the service doesn't draw yet. Every mode is drawn since Phase 9, so
+    /// the service never gives it now; the name stays in the contract for a client that talks to
+    /// another version (`docs/spec/dbus.md`, Errors).
     NotYetAvailable(String),
     /// An argument outside what the service found or allows.
     InvalidArgument(String),

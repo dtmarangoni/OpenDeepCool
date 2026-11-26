@@ -11,8 +11,9 @@
 //!
 //! The Music tiles, the emoji among them, are live only while the sound is (`set_sound`): the
 //! service sends `Levels` while a Music mode is shown and a helper's sound is attached. Otherwise
-//! they show the fixed still sample, as the mockups draw it, and the emoji their first picture. The spectrum falls once per `Levels`, which is once per
-//! tick of the service's own, so it falls as fast as on the cooler.
+//! they show the fixed still sample, as the mockups draw it, and the emoji their first picture.
+//! The spectrum falls once per `Levels`, which is once per tick of the service's own, so it falls
+//! as fast as on the cooler.
 //!
 //! Each call that can change a picture returns the modes whose frame changed, so the widgets
 //! redraw only those.
