@@ -126,7 +126,9 @@ fn pre_commit() -> Result<Vec<String>, String> {
 }
 
 /// fmt, clippy, the tests and the udev rules, as in CI. git's own variables are kept from them,
-/// so a test that runs git works on its own repository, not this one.
+/// so a test that runs git works on its own repository, not this one. clippy reads every feature
+/// too, so the settings app's display tests, built only with `weston-tests`, are linted as well;
+/// they compile without a display.
 fn rust_checks(repo: &Path) -> Vec<String> {
     let checks: [(&str, &str, &[&str]); 4] = [
         ("fmt", "cargo", &["fmt", "--all", "--check"]),
@@ -137,6 +139,7 @@ fn rust_checks(repo: &Path) -> Vec<String> {
                 "clippy",
                 "--workspace",
                 "--all-targets",
+                "--all-features",
                 "--",
                 "-D",
                 "warnings",

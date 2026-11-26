@@ -140,7 +140,7 @@ The PRP tools keep their files under `~/.prp/`, through a symlink to `docs/prp/`
 - **Build, test, lint, format**, before every commit; the guard runs them, with the udev rules check, for any commit that touches code, packaging, the design, the guard, CI or a document the tests read (the frames, the D-Bus contract, `music.md`, the parity checklist, the README):
   - `cargo build --workspace`
   - `cargo test --workspace`
-  - `cargo clippy --workspace --all-targets -- -D warnings`
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings` (every feature, so the settings app's display tests are linted too)
   - `cargo fmt --all --check`
 - **The settings app's display tests**: `cargo test -p odc-app --features weston-tests` runs the tests that start a headless weston (`odc_testkit::weston`; needs `weston`); `cargo test --workspace` and the guard run without them and need no display.
 - **Commit guard**: `git config core.hooksPath .githooks` once per clone. The hook files start `odc-guard` (`tools/guard/`), which checks every commit and push; CI runs `cargo deny check` and `cargo run -p odc-guard -- history`.

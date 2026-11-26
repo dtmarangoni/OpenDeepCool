@@ -27,7 +27,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Layers 1 and 3, the expected-frame regeneration check and the guard's tests
         run: cargo test --workspace
       - name: udev rules
