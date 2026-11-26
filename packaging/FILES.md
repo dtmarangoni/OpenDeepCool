@@ -33,7 +33,7 @@ The package ships no enable links: nothing is enabled or started at install (Arc
 
 ## The PKGBUILD's own files
 
-They build the package and aren't installed. From `v1.0.0` they are also the AUR repository (Phase 12).
+They build the package and aren't installed. From `v1.0.0` they are also the AUR repository (Phase 13).
 
 | File | What it is |
 |---|---|
