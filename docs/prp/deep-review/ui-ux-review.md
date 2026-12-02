@@ -1,0 +1,816 @@
+# Phase 12, Sub-phase 7: the UI/UX review
+
+**Reviewer:** Subagent 5, the `ui-ux-designer` agent, owner of the settings app's design (plan D7). It has no shell: it read the code, the design, eight screenshots of the real app and Omarchy's theme files, computed every contrast by hand from WCAG's formula, and wrote the design's changes. **The implementer** (the second half of Sub-phase 7) builds, tests and commits them, and completes sections 8, 9 and 11.
+**Reviewed:** branch `phase-12-deep-review` at `646d889` (after Sub-phase 6), on 2026-11-26.
+**Scope added by the owner the same day:** OpenDeepCool's own light and dark themes first and in full; then every Omarchy stock theme; the layout of every page and state; a coverage table; a weston screenshot test wherever a picture is missing; every defect fixed in this sub-phase unless it contradicts an owner decision.
+**Revised on 2026-12-01** after the owner's rule (plan D12): "when using the system theme, it should follow the system theme, colours, transparency, opacity, etc. But when using its own app theme, then the designer agent can choose what fits best for dark and light themes in terms of how much to put in each property." What changed: **D56 is withdrawn** before it was built; UIX-01 to UIX-03 and UIX-16 become findings the rule leaves unchanged, their figures kept as measured; **Q-UIX-1 and Q-UIX-3 are answered**; D57, D58 and D64 are revised; two decisions are new, **D65** (the rule, with the check of every earlier decision) and **D66** (three of Omarchy's values the app didn't follow); three findings are new (UIX-19 to UIX-21) and one question (Q-UIX-4); the own themes keep every value. Omarchy's theme files and GTK's documentation were read again on 2026-12-01. **The owner answered the same day** (plan D13): Q-UIX-4, option (a), is **D67** (a chosen tile and toggle under an Omarchy theme as Omarchy draws each kind); Q-UIX-2, yes, is **D68** (a title on the text of the button group or dropdown beside it); and the rule covers colours, transparency and opacity, not the theme's font or spacing. No question is left open.
+
+## 1. Executive summary
+
+The settings app is well built for its brief: one window, two pages, every mode one click away, a clear disabled look, keyboard operation throughout, fixed accessible names, motion that stops off screen and under reduced motion. **OpenDeepCool's own themes, Dusk and Snowday, meet WCAG 2.2's contrast needs everywhere but in one place**, the scale marks, which GTK draws at 55 per cent of the text colour (3.9:1 and 3.1:1; in Snowday that is exactly the disabled colour).
+
+**Omarchy's themes are shown as they give their values** (the owner's rule of 2026-12-01). The app maps Omarchy's `muted` key to its hint colour, and Omarchy uses `muted` for comments, borders and placeholders: in **all 23 stock themes that have colours, every hint, note and reason line is under 4.5:1 on a card (1.3 to 4.3:1)**, and in 19 of them fainter than the disabled text; the warning text is under 4.5:1 in 7 themes, and the accent under 3:1 in 4. The first version of this review decided to lift those colours (D56); the owner's rule withdraws that before it was built: under a system theme these are the theme's own contrast. What the rule does change: under an Omarchy theme a tooltip and the open GPU list take the theme's own `[tooltip]` and `[popups]` (D58, revised), an inactive see-through window Omarchy's 0.96 (D66), and, by the owner's answer, a chosen mode tile is framed as Omarchy's picture picker frames a picture and a chosen toggle filled without a border, as Omarchy's controls are (D67).
+
+Smaller defects, unchanged by the rule: the scale's filled bar is GTK's blue in every theme (D57); tooltips, the GPU list's rows and the scrollbars keep GTK's built-in colours, so a theme switch can leave them in the wrong variant (D58); linked toggles have rounded inner corners (D59); "Refreshed", the cooler banners and the lost-reading line reach no screen reader (D60); two names and a description the design promised are missing (D61); three texts can widen their control (D62); a dead stylesheet rule and about twenty stale passages in the design (D63); and no screenshot shows the header, Snowday's off screen, the not-available message, a banner, the Startup card, the GPU list, a focus ring or an Omarchy-like theme (D64).
+
+**21 findings:** none High, 4 Medium, 11 Low, 6 for information (four of them, UIX-01 to UIX-03 and UIX-16, a theme's own contrast under the owner's rule). The first version counted 17; there were 18. Twelve design decisions, **D57 to D68**, are written into `docs/design/settings-app.md`; D56 stays in its log as withdrawn. **The four questions for the owner are answered** (section 10): Q-UIX-1 and Q-UIX-3 by the rule (D65), Q-UIX-2 as D68 (row titles on the control's text beside button groups and the dropdown) and Q-UIX-4 as D67 (the chosen state under an Omarchy theme as Omarchy draws each kind).
+
+## 2. Review scope
+
+- **Read:** the guideline, the Phase 12 plan and tracking file, `AGENTS.md`, `docs/spec/settings.md`, the design (`docs/design/settings-app.md`, searched by section; `palette-winter.md`; the design README), the mockups' sources (`mockups-src/app.css`, searched `app.js`), the app's UI code (`crates/odc-app/src/ui/*`, `theme.rs`, `theme_choice.rs`, `app.css`, `window/follow.rs`, `model.rs`, `boot.rs` in part) and the AT-SPI scenarios' helpers (`crates/odc-ui-e2e/src/scenarios/`).
+- **Screenshots** (the weston tests at `646d889`): `display-page.png`, `configuration-page.png`, `configuration-startup.png`, `off-screen.png`, `light-display.png`, `light-configuration.png`, `disabled-dark.png`, `disabled-light.png`.
+- **Themes:** Dusk and Snowday from `theme.rs`; Omarchy's 24 stock theme folders, of which 23 have a `colors.toml` and one (`osaka-jade`) holds only an intro video; and Omarchy's `shell.toml` template, which every stock theme uses (none ships its own): normal fill 0.04, normal border 0.40, hover 0.08 and 0.25, focus as hover, selected fill 0.18, pressed 0.22.
+- **Contrast:** WCAG 2's relative luminance and ratio, by hand, channel by channel, to about four significant digits, for 16 pairs in each of the 25 themes (Appendix B). Two own-theme figures of the design's table were recomputed to check the method: all agree with the design's.
+- **Read again on 2026-12-01, for the revision:** the whole `shell.toml` template (its `[tooltip]`, `[popups]`, `[menu]`, `[image-picker]` and `[hyprland]` sections, not only `[controls]`), `omarchy-theme-set-templates` (`shell_gradient`), `default/hypr/helpers.lua`, `toggles/window-glassy.lua`, `workspace-modes.lua`, the stock themes' `hyprland.lua` files and `colors.toml` keys; `theme.rs`, `window_style.rs`, `app.css` and the theme tests; GTK's and libadwaita's documentation on `:backdrop`, custom properties and `:root`.
+- **Not done:** running the app, pressing keys, measuring pixels (no shell). What only a render can show is marked **unverified** and has a screenshot test in D64.
+- **Earlier specialists:** no UI finding was deferred to this sub-phase. Their leads for UI/UX were read: the live tiles' strips come from the renderer alone (`822402a`, no visible change), `ThemeCard`'s four flags (CLN-14) left as they are, and RST-04's lints apply to any code this sub-phase adds.
+
+## 3. Current implementation assessment
+
+**Strengths.** The structure is the simplest that reaches every mode and setting (D1, D2, D5). Every control is reachable from the keyboard, the pointer takes no focus (D48), focus has a 2 px accent ring, insensitive controls leave the Tab order, and focus moves sensibly between pages. Names are fixed, reasons are descriptions, the page change, refusals, Start at boot and the not-available state are announced. Motion is content only, stops off screen, minimised or suspended, and honours both of GTK's motion settings. The disabled look (D55) is one rule. The window sizes itself to its content and scrolls where the monitor is short. The type scale has five sizes in em and two weights; spacing follows one rhythm (2, 4, 6, 8, 10, 14, 18, 24).
+
+**How the theme is chosen** (`theme_choice.rs`, its 48-case test, and the design's table): with "Use system theme" on, an Omarchy theme wins; without one, GTK's preference gives Snowday for light and **Dusk for dark and for no preference**; with no Omarchy theme and no portal at all ("no system theme found"), the switch is insensitive with a warning and the service's `DarkTheme` decides (dark by default). With the switch off, `DarkTheme` decides. Verified in the code; matches the design.
+
+**Switching themes while running** (`window/follow.rs`, `set_theme`): one CSS provider is reloaded, the window's classes (`glassy`, `own-corners`, `own-light`) follow, and the preview and every tile are recoloured and redrawn. Everything the app's stylesheet colours changes at once. **What doesn't:** the parts GTK's built-in theme draws and the stylesheet doesn't cover (tooltips, the open list's rows, scrollbars, the scale's marks, bar and trough ring), which follow the desktop's preference instead (UIX-04 to UIX-07; D57, D58).
+
+**The own themes** pass every row of the design's contrast table (verified by recomputation: text 11.0 and 8.6 to 11.0, hints 5.3 to 6.5, accent 5.0 to 6.4, warnings 5.0 to 6.9, pressed gear 4.0, dots 6.5 to 8.9) and every pair outside it but the scale marks (Appendix B).
+
+**The Omarchy themes** are shown as they give their values (the owner's rule, D65): the app takes `muted`, `yellow` and `accent` at face value, where Omarchy's own templates use `muted` for comments, borders and placeholders, so each theme's own contrast is what the app shows. Appendix B has every figure.
+
+**Every decision against the owner's rule of 2026-12-01** (the full table, with the reasons, is in the design: Answers decided on 2026-12-01):
+
+| Decision or rule | Under the owner's rule |
+|---|---|
+| D56, the contrast floors | **Withdrawn** before it was built |
+| The `colors.toml` tokens; `[controls]` as given | Hold |
+| D55, `--disabled` (the theme has no disabled colour) | Holds; its order, below |
+| D57, the scales (marks `--muted`, bar `--accent`, one ring) | Holds: the theme gives the scales nothing, and `muted` is its own colour for dim text |
+| D58, GTK's own parts | **Revised:** a tooltip and the open list's card take the theme's `[tooltip]` and `[popups]` |
+| D59 to D63 | Hold: no colour, alpha or opacity (Omarchy's radii are 0) |
+| D64, the screenshots | **Revised:** S-8, S-10 and S-11 assert each key as given; S-14 is new |
+| The window's opacity: Opaque 1, Glassy 0.75 | Hold: one value for both window states |
+| Transparent 0.985 | **Corrected:** 0.96 while the window is inactive, as Omarchy's (D66) |
+| What carries the window's alpha; the preview's frame and the notice opaque; the corners untouched | Hold: the owner's rules of 2026-11-22, and no value given for the frame or the notice |
+| A `colors.toml` colour's own alpha dropped (decisions log D39) | Holds: no stock theme gives one on a key the app reads |
+| A missing key takes the own theme's value (P10-05, decisions log D32) | Holds: no value given, and every stock theme gives every key |
+| A missing `selection` at 0.25 | **Corrected** to Omarchy's 0.35 (D66); nothing visible |
+| The chosen tile and toggle framed in `--accent` | **Revised** by the owner's answer to Q-UIX-4 (D67): a tile as Omarchy's picture picker frames a chosen picture, a toggle as its controls show a chosen state |
+| The focus ring, an accent outline | Holds: an outline is a part the theme's focus state doesn't have |
+| `shell.toml` `[font]` and `[spacing]` not read | Holds: the owner confirmed on 2026-12-01 that the rule covers colours, transparency and opacity, not font or spacing (plan D13) |
+| A floating workspace's opacity override | Not followed: only the compositor knows the workspace (rule 14) |
+
+**D55's order** (disabled text weaker than a hint) holds in the own themes and in 4 of the 23 stock themes (ethereal, starship, vantablack, jade-horse), and is reversed in the other 19 by the theme's own `muted`. **Nothing changes:** a `--disabled` under a faint `muted` would be unreadable, and one equal to it would bring back the hint-coloured look the owner couldn't see (D55). The disabled look keeps three signals that don't depend on the hint (the hairline border, no accent, no selected fill), and its text stays weaker than the live text in every theme. The three code comments that claimed the order for every theme are corrected (D65).
+
+**The own themes: no value changes.** Their colours meet WCAG 2.2 everywhere but the marks, which D57 fixes with a token; Transparent stays 0.985 (the most see-through value that keeps every pair at WCAG's minimum over any backdrop is about 0.94 in Dusk and 0.96 in Snowday, so a visible Transparent would give up readability, which is Glassy's part); Glassy stays 0.75.
+
+## 4. Identified issues and weaknesses
+
+1. Hint text, warning text and the accent under WCAG's minimum in many stock Omarchy themes: each theme's own contrast, kept by the owner's rule (UIX-01 to UIX-03).
+2. The scales: marks under 4.5:1 in both own themes, the filled bar in GTK's blue, GTK's own focus ring on the trough (UIX-04 to UIX-06).
+3. GTK's own parts not themed: tooltips, the GPU list's rows, scrollbars (UIX-07).
+4. Linked toggles drawn as separate rounded boxes (UIX-08).
+5. Three status messages silent for screen readers (UIX-09).
+6. Two group names and one description missing (UIX-10).
+7. Three texts that can widen their control or column (UIX-11).
+8. A dead stylesheet rule and stale design text (UIX-12, UIX-13).
+9. Screenshot coverage gaps, two of them misleading pictures (UIX-14).
+10. Row titles above the text of the buttons beside them (UIX-15; answered by the owner: D68).
+11. A chosen toggle's label at 4.35 and 4.38:1 in two Omarchy themes, set by `shell.toml`'s alpha: the theme's own (UIX-16).
+12. Tooltips and the open list don't take the theme's own `[tooltip]` and `[popups]` (UIX-19).
+13. Two of Omarchy's values not followed: the inactive window's 0.96 and the `selection` fallback's 0.35 (UIX-20).
+14. The accent frame of a chosen tile or toggle replaces the theme's own chosen border (UIX-21; answered by the owner: D67).
+
+## 5. Findings by severity
+
+| ID | Severity | Finding | Decision |
+|---|---|---|---|
+| UIX-01 | Info | `--muted` under Omarchy: 1.3–4.3:1 on the card in all 23 stock themes (WCAG 1.4.3 asks 4.5), fainter than the disabled colour in 19: each theme's own contrast | None: the owner's rule (D65); D56 withdrawn |
+| UIX-02 | Info | Warning text (`--yellow`) 1.9–4.45:1 in 7 stock themes: the theme's own | None (D65) |
+| UIX-03 | Info | Accent under 3:1 on the card in 2 themes, on the pressed gear's fill in 3 (WCAG 1.4.11, 2.4.7): the theme's own | None (D65) |
+| UIX-04 | Medium | Scale marks at GTK's 55 %: 3.9:1 (Dusk), 3.1:1 (Snowday, = `--disabled`), 2.4–4.5:1 in 19 Omarchy themes | D57 |
+| UIX-05 | Medium | The scales' filled bar is GTK's selection blue in every theme | D57 |
+| UIX-06 | Low | GTK's own focus ring on a focused scale's trough (unverified by pixels) | D57 |
+| UIX-07 | Medium | Tooltips, the GPU list's rows and scrollbars in GTK's built-in variant colours | D58 |
+| UIX-08 | Low | Linked toggles round all four corners of every button | D59 |
+| UIX-09 | Medium | "Refreshed", the cooler banners and the lost-reading line are not announced (WCAG 4.1.3) | D60 |
+| UIX-10 | Low | No group name for Rotation and Temperature unit; no description on the insensitive Use system theme switch | D61 |
+| UIX-11 | Low | Group reason lines, the feedback notice and the GPU button label can widen their column or control | D62 |
+| UIX-12 | Low | Dead rule `dropdown.warn > button` | D63 |
+| UIX-13 | Low | About twenty passages of the design misdescribe the app | D63 |
+| UIX-14 | Low | Missing and misleading screenshots | D64 |
+| UIX-15 | Low | Row titles sit about 8 px above the text of button groups and the dropdown | D68 (the owner's answer to Q-UIX-2) |
+| UIX-16 | Info | Chosen toggle's label 4.35 and 4.38:1 in two stock themes, set by `shell.toml`'s selected-fill alpha: the theme's own | None: Q-UIX-1 answered by D65 |
+| UIX-17 | Info | Under Omarchy, control borders (alpha 0.40) are under the design's own 3:1 bar in 19 themes and hover weakens them (0.25); WCAG 1.4.11 asks no boundary of a control its text identifies, and `shell.toml`'s alphas are the owner's rule | None |
+| UIX-18 | Info | WCAG 2.2.2 stays unmet by the owner's decision D5 (no pause control); WCAG 2.3.1 estimated below the general flash threshold | None (design text, D63) |
+| UIX-19 | Low | Under Omarchy, a tooltip and the open GPU list's card don't take the theme's `[tooltip]` and `[popups]` | D58 (revised), D66 |
+| UIX-20 | Low | Two of Omarchy's values not followed: Transparent's 0.96 while the window is inactive; a missing `selection` at the own theme's 0.25, not Omarchy's 0.35 | D66 |
+| UIX-21 | Low | Under Omarchy a chosen tile or toggle is framed in the accent, replacing the theme's own chosen border (`selected-border`, width 0) | D67 (the owner's answer to Q-UIX-4) |
+
+### UIX-01 (Info): hint text under every stock Omarchy theme
+
+- **Evidence:** `theme.rs:284` takes `colors.toml` `muted` as `--muted`; `app.css:51–54` and the UI give it to every hint (`config_page.rs:235`), note, reason line (`display_page.rs:327`, the off screen's text, the not-available text, the GPU in use line, the Theme line, the dropdown's notes) and to the hollow status dot. Appendix B: on the card 1.32 (matte-black) to 4.27 (starship), on the ground 1.48 to 5.22. Omarchy's own templates use `muted` for comments, borders, placeholders and line numbers.
+- **Effect:** the reason a mode is disabled ("GPU load: no device found"), the GPU in use, the off screen's explanation and, after D57, the scale marks are hard to read for many people under most stock themes, as the theme's own `muted` makes them. Three comments in the code say the disabled colour is weaker than any theme's `muted` (`app.css:56–58`, `theme.rs:605–608`, `theme/tests.rs:686–688`), which is false in 19 of the 23 themes.
+- **Decision:** none, by the owner's rule of 2026-12-01 (D65; plan D12): a system theme's colours are shown as the theme gives them. D56, which held `--muted` at 4.5:1, is withdrawn before it was built. The three comments are corrected (D65).
+
+### UIX-02 (Info): warning text
+
+- **Evidence:** `--yellow` colours the lost reading's line under the preview (`window.rs:238`, on the ground) and Start at boot's warning notes (`startup.rs:153`, on a card). Appendix B: catppuccin-latte 2.31 and 1.98, flexoki-light 2.31 and 1.86, rose-pine 2.05 and 1.87, matte-black 2.90 and 2.58 (its `yellow` is a red), last-horizon 3.25, miasma 3.93 and 3.45, lupine 4.65 and 4.45 (its `yellow` is a blue).
+- **Decision:** none (D65). The status dot, the banner's icon and its tint use the theme's `yellow` as given.
+
+### UIX-03 (Info): the accent
+
+- **Evidence:** the accent is the focus ring, the chosen border, an on switch, the scale's bar and the pressed gear's icon. On the card: rose-pine 2.86, white 2.80. On the pressed gear's fill (fg at 0.18 over the ground): rose-pine 2.41, miasma 2.57, nord 2.89.
+- **Decision:** none (D65).
+
+### UIX-04 (Medium): the scale marks
+
+- **Evidence:** `app.css` has no rule for `scale > marks`; GTK's theme draws them at `gtkalpha(currentColor, 0.55)`. Dusk 3.94:1, Snowday 3.13:1 (the blend is `#80848c`, the disabled colour itself), visible in `configuration-page.png` and `light-configuration.png` ("Slower … Faster"). The design's Type table already says marks are `--muted`.
+- **Decision:** D57 (marks in `--muted`: 5.3 and 6.5:1 in the own themes). Under an Omarchy theme the marks are the theme's own `muted`, as every hint, which in 19 stock themes is fainter than GTK's 55 per cent (Appendix B, pair 4 against pair 15): the theme's own colour for dim text, where GTK's blend is the disabled colour in every light theme.
+
+### UIX-05 (Medium): the scale's filled bar
+
+- **Evidence:** both own-theme screenshots show a bright blue bar beside an accent switch trough (`configuration-page.png`, `light-configuration.png`, Music card). GTK's `%scale_highlight` has `border: 1px solid $selected_bg_color` and the same background; the app sets only `background-color` (`app.css:343`); the 4 px trough leaves the highlight no inner room, so its border is the bar. The disabled highlight's stock border is transparent, so a disabled bar would vanish; its stock radius is 3 px, so the bar stays round under Sharp.
+- **Decision:** D57.
+
+### UIX-06 (Low): the scale's focus ring
+
+- **Evidence:** GTK's theme calls `focus-ring("> trough", $offset: 10px)` for scales; the app's `:focus-visible` outline (`app.css:169`) lands on the scale's own node. A focused scale then likely shows two rings, one in GTK's colour. **Unverified** by pixels: the D64 focus picture proves it either way.
+- **Decision:** D57 (`scale > trough { outline-style: none; }`).
+
+### UIX-07 (Medium): GTK's own parts
+
+- **Evidence:** no `tooltip`, `listview > row` or `scrollbar` rule in `app.css`. GTK's theme: tooltips black at 80 % with white text, scrollbar indicator 40 % of the variant's text, the dropdown's chosen row in the variant's menu colour. The built-in variant follows the desktop's preference (GTK's docs for `GtkCssProvider:prefers-color-scheme` cover only that provider's media queries), so the own light theme on a dark desktop gets light indicators on a light window. The design's opacity table says tooltips are `--surface`.
+- **Decision:** D58, revised on 2026-12-01 for an Omarchy theme's tooltips and list card (UIX-19).
+
+### UIX-08 (Low): linked toggles
+
+- **Evidence:** `app.css:69–79` gives every `button` `border-style: solid` and `border-radius: var(--radius)` at APPLICATION priority, which beats GTK's `%linked_not_left/right` rules; `light-configuration.png` shows Dark | Light and Opaque | Transparent | Glassy as separate rounded boxes. The design says "the toggles of a group (its two outer corners)"; the mockups draw square inner corners.
+- **Decision:** D59 (inner corners square; four borders kept, so frames stay whole).
+
+### UIX-09 (Medium): status messages
+
+- **Evidence:** `window.rs:675–679` (`refreshed`) shows "Refreshed" and announces nothing, while `refusal` (`682–687`) announces; `banners.rs:81–98` shows a banner and announces nothing; the lost reading's line (`window.rs:890–893`) appears silently. WCAG 2.2 SC 4.1.3; WCAG2ICT applies it to software.
+- **Decision:** D60.
+
+### UIX-10 (Low): names and a description
+
+- **Evidence:** `config_page.rs:429–437` and `445–458` call `toggle_group(names, None, …)`; the design's names table and Theme card text say the unit's group is named. `show_theme` (`config_page.rs:720–772`) never describes `use_system`; the names table says the warning is its description. The AT-SPI `names` scenario (`odc-ui-e2e/src/scenarios/basics.rs:132–164`) lists the Default Theme groups but not these.
+- **Decision:** D61.
+
+### UIX-11 (Low): text that widens
+
+- **Evidence:** `display_page.rs:324–328` (reasons: `wrap` but no `max-width-chars`); `window.rs:397` (`feedback_label`: none); `dropdowns.rs:90–93` (button label: `EllipsizeMode::End`, no `max-width-chars`, so its natural width is the whole label and the GPU box, whose 320 px is only a minimum, grows past the scales).
+- **Decision:** D62.
+
+### UIX-12 (Low): dead rule
+
+- **Evidence:** `app.css:332–335` `dropdown.warn > button`; no code adds `warn` to a dropdown (search of `crates/odc-app/src`). It served the fan pickers, removed on 2026-11-18.
+- **Decision:** D63.
+
+### UIX-13 (Low): stale design text
+
+- **Evidence and corrections:** Appendix C. Examples: switches "`valign` center" (now `start`, D28); terminal commands and a Copy button in five tables and the Tab order; "the Music group's six tiles"; "33 tokens" (31); "the feedback label stays in the `GtkOverlay` around the window scroller" (around `pages` since Task 29); the scale bar's cause.
+- **Decision:** D63; the text is corrected in this sub-phase (done by the designer).
+
+### UIX-14 (Low): screenshots
+
+- **Evidence:** the eight pictures show no header bar (the headless render draws none), no Snowday off screen, no not-available message, no banner, no Startup card (`configuration-startup.png` snapshots the page's viewport, which shows the Theme card), no open GPU list, no focus ring and no Omarchy-like theme. `display-page.png` shows "Unavailable" tiles over the first paint's sample numbers (no readings were sent), so it doesn't show the dashes the state draws.
+- **Decision:** D64, revised on 2026-12-01 (the list is in section 7).
+
+### UIX-15 (Low): row titles beside button groups
+
+- **Evidence:** D28 hangs every control from its label block's top. A switch (18 px) then lines up with its title, but a button group or the dropdown (about 34 px) has its text about 8 px below its title's (`configuration-page.png`: "Rotation" against "0°", "Appearance" against "Dark"). The owner's words named the switches; the design extended the rule to every row.
+- **Recommendation, asked as Q-UIX-2:** align the title's first line with the control's text for button groups and the dropdown, keeping switches and scales as they are.
+- **Decision:** the owner answered yes on 2026-12-01 (plan D13): D68. The method is a vertical `GtkSizeGroup` pairing the title with the control, not baseline alignment: GTK's `GtkDropDown` reports no baseline (its template, GTK's source read 2026-12-01).
+
+### UIX-16 (Info): a chosen toggle's label
+
+- **Evidence:** `--fg` on the selected fill (alpha 0.18 from `shell.toml`) over the card: everforest 4.35, gruvbox 4.38 (Appendix B). The label is text (WCAG 1.4.3).
+- **Decision:** none. Q-UIX-1 asked whether to lower that alpha until the label reads; the owner's rule answers it (D65): the selected fill keeps `shell.toml`'s alpha.
+
+### UIX-17 (Info): control borders under Omarchy
+
+Borders at 0.40 give 1.8 to 3.7:1 (Appendix B); hover at 0.25 weakens them. WCAG 1.4.11 asks no boundary of a button its text identifies (Understanding 1.4.11), the tiles have captions and pictures, and an off switch's state is its knob's position (8:1 or more). The alphas are `shell.toml`'s by the owner's rule, which D65 confirms. No change.
+
+### UIX-18 (Info): motion
+
+The tiles' motion has no pause control (owner D5; WCAG 2.2.2 knowingly unmet, as the design says). Flash: the general flash threshold is a combined area of 25 % of a 10° field (a 341 × 256 px rectangle at 1024 × 768). A Music tile's dots cover at most about 2,000 px², six tiles fit in such a rectangle, and only a fraction of their dots change at a step; the preview's spectrum changes a few dozen 12 px dots a step. **Estimated below the threshold**; not measured (no flash-analysis tool was run). The design's "hasn't been assessed" becomes this estimate (D63).
+
+### UIX-19 (Low): tooltips and the open list under Omarchy
+
+- **Evidence:** Omarchy's generated `shell.toml` (its template, read 2026-12-01) has `[tooltip]`, "Hover tooltips across the bar, panels, and buttons" (`background` at `background-alpha` 0.97, `text`, `border = "hyprland.active-border-foreground"` at 1.0), and `[popups]`, "Shared by every bar flyout (dropdowns, OSD, popup cards)" (`background` at 1.0, `text`, `border = "hyprland.active-border"` at 1.0, `border-width` commented out). `[hyprland]` holds `shell_gradient hyprland_active_border accent` and `… foreground`, which `omarchy-theme-set-templates` renders as the theme's own `hyprland_active_border` (a gradient in three stock themes), or else its accent or its foreground. The app reads only `[controls]` (`theme.rs:317–370`); `app.css:300–314` draws `popover > contents` in `--surface` with a `--line` border; tooltips have no rule (UIX-07), and D58 as decided on 2026-11-26 drew them in `--surface`, opaque, under every theme.
+- **Effect:** under an Omarchy theme a tooltip and the open GPU list differ from Omarchy's own: the list a step lighter than Omarchy's flyouts, with a hairline where Omarchy draws its active border; a tooltip opaque where Omarchy's are 0.97.
+- **Decision:** D58, revised: a tooltip takes `[tooltip]` and the list's card `[popups]` under an Omarchy theme; the own themes keep D58's first values.
+
+### UIX-20 (Low): two of Omarchy's values not followed
+
+- **Evidence:** `window_style.rs:21–27` gives Transparent 0.985 whatever the window's state; Omarchy's `transparent_window` gives `0.985 0.96`, active and inactive (`default/hypr/helpers.lua:327–328`, read 2026-12-01), and the PRD records both ("0.985 active, 0.96 inactive"); the design's opacity table set 0.96 aside ("2.5 points no one can see"). `theme.rs:290` gives an Omarchy theme without `selection` its accent at `SELECTION_ALPHA`, 0.25, which is the own theme's (Task 11), where the design's Tokens section says 0.35, Omarchy's `selection-fill-alpha`.
+- **Effect:** an inactive see-through window shows 1.5 per cent of the backdrop where Omarchy's show 4. The `selection` fallback has no visible effect: nothing draws `--selection` (D48), and every stock theme gives the key.
+- **Decision:** D66.
+
+### UIX-21 (Low): the chosen state under Omarchy
+
+- **Evidence:** `app.css:100–105` draws `button:checked` and `flowboxchild.tile.selected` with `border-color: var(--accent)` under every theme; `theme.rs:50–52` reads `selected-border` and no rule uses it. Omarchy's `[controls]` gives the chosen state `selected-border` (its foreground) at 1.0 with `selected-border-width = 0`, so no border; its `[image-picker]` frames a chosen picture in the accent at 1.0 and the others in the foreground at 0.28. Without the frame, a chosen tile differs from the others by its fill alone, about 1.45:1 under nord (0.18 against 0.04 of the foreground over the ground, by hand), and by its missing outline.
+- **Recommendation, asked as Q-UIX-4:** each kind as Omarchy draws it: a tile as its picture picker, a toggle as its controls.
+- **Decision:** the owner chose that option on 2026-12-01 (plan D13): D67.
+
+## 6. Evidence
+
+- File and line references are in each finding.
+- Every contrast figure is in Appendix B, with how it was computed.
+- Screenshot regions: the scale bars and marks in the Music card of `configuration-page.png` and `light-configuration.png`; the linked toggles in the Theme and Display cards of `light-configuration.png`; the title offsets in `configuration-page.png`; the first-paint numbers under "Unavailable" in `display-page.png`; the page viewport in `configuration-startup.png`.
+- GTK's theme rules (marks, highlight, focus ring, tooltip, scrollbar, dropdown rows, linked buttons): GTK's `gtk/theme/Default/_common.scss` on its main branch, read 2026-11-26. That the installed GTK (4.24) has the same rules is **unverified**; the D64 pictures prove the result.
+- Omarchy: the 23 stock `colors.toml` files and the `shell.toml` template, read 2026-11-26 (Omarchy's own package files; referred to by theme name only); on 2026-12-01 the template's other sections, the renderer's `shell_gradient`, the window helpers and toggles, the workspace modes and the themes' `hyprland.lua` (section 12).
+- GTK 4 and libadwaita, read 2026-12-01: `:backdrop` is `GTK_STATE_FLAG_BACKDROP`, "a background toplevel window"; custom properties and `:root` work since 4.16; neither documentation says whether a custom property set on a widget reaches its children, nor what `:root` matches for a tooltip's own surface (**unverified**; section 10).
+
+## 7. Proposed improvements and justification: the implementation list
+
+Each item: the decision, the files and widgets, the exact values, and the acceptance check. The design's rows D57 to D68 carry the reasons. **D56 is withdrawn (D65) and isn't built:** no `theme::readable`, no floor in `theme()`, none of its tests. **Order of commits:** one per decision (AGENTS.md rule 4; plan D4), each with its tests; the design, the mockups, the spec's two lines and this report in their own commit.
+
+### D57: the scales (UIX-04, -05, -06)
+
+- **`app.css`:** in the existing scale rules:
+
+```css
+scale > trough {
+  background-color: var(--ctl-normal-fill);
+  border: 1px solid var(--ctl-normal-border);
+  border-radius: var(--radius-bar);
+  outline-style: none;
+}
+
+scale > trough > highlight {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  border-radius: var(--radius-bar);
+}
+
+/* The scale's marks are hints: --muted, not GTK's 55 per cent of the text, which is the disabled
+   colour in a light theme (design, D57). */
+scale > marks {
+  color: var(--muted);
+}
+
+scale:disabled > trough > highlight {
+  background-color: var(--disabled);
+  border-color: var(--disabled);
+}
+```
+
+- **Acceptance** (weston, Dusk, Snowday and the made-up Omarchy-like themes of S-11): for both scales, a pixel in the middle of the filled bar (half way between the trough's left end and the knob, on the trough's middle row) is `--accent` (±2 per channel); the strongest pixel of the "Moderate" mark is nearest `--muted` among `--fg`, `--muted` and `--disabled` (the made-up themes keep those three at least 24 levels apart in some channel); with the scale focused and focus visible, the pixel 2 px outside the scale's box, half way along its top, is `--accent`, and the pixel 10 px above the trough's middle is the card's colour (no second ring).
+- **Mockups:** the marks are `--muted` and all alike (`mockups-src/app.css`, 2026-11-26); since 2026-12-01 `app.js` no longer gives the current stop a class no rule styles. Done by the designer.
+
+### D58, revised: GTK's own parts, and an Omarchy theme's tooltips and open list (UIX-07, UIX-19)
+
+- **`crates/odc-app/src/theme.rs`:**
+  - `Tokens` gains `tooltip: Surface` and `popups: Surface`, with `pub struct Surface { pub bg: Rgba, pub fg: Rgb, pub border: Rgba, pub border_width: Widths }`.
+  - `Tokens::default_theme`: both are `Surface { bg: Rgba { rgb: p.surface, alpha: 1.0 }, fg: p.fg, border: Rgba { rgb: p.fg, alpha: 0.12 }, border_width: Widths([1.0; 4]) }` (the look D58 first decided).
+  - `theme()` reads `shell.toml` `[tooltip]` and `[popups]` after `[controls]`, each with a reader like `controls`':
+    - keys: `background`, `background-alpha`, `text`, `border`, `border-alpha`; `[popups]` also `border-width` and its per-side keys `border-width-top`, `-right`, `-bottom`, `-left` (its comment's four sides, read as `[controls]`' widths, decisions log D30);
+    - a colour value of the form `hyprland.<key>`, the one reference the template writes, is replaced once by `[hyprland]` `<key>`'s value, which is parsed like any `shell.toml` colour: a gradient gives its first colour, and a colour's own alpha is multiplied by its `*-alpha` key (decisions log D39). A reference to a key `[hyprland]` lacks, or of any other shape, is rejected like a bad colour;
+    - a missing or rejected key takes what Omarchy's template writes, with this theme's own colours, and one problem line names it (one line for a whole missing section, as for `[controls]`): `background` this theme's `background`; `text` its `foreground`; the tooltip's `border` `[hyprland] active-border-foreground`, or else its `foreground`; the list's `border` `[hyprland] active-border`, or else its `accent`; an alpha 1.0 (the own theme's, decisions log D32's rule); a width 1 px (D30). A missing or unreadable `shell.toml` gives the same fallbacks, under the one line it already logs.
+  - `root()` writes seven tokens: `--tip-bg` and `--tip-border` (`rgba`), `--tip-fg`; `--pop-bg` and `--pop-border` (`rgba`), `--pop-fg`, `--pop-border-width` (written as `--ctl-normal-border-width` is).
+- **`app.css`:** the `.card, popover > contents` group keeps only the radius, the card takes its own colour, and the new rules replace `popover > contents { border: 1px solid var(--line); }`:
+
+```css
+.card,
+popover > contents {
+  border-radius: var(--radius-box);
+}
+
+.card {
+  background-color: var(--plate);
+  color: var(--fg);
+  padding: 14px 16px;
+}
+
+/* GTK's own parts in the window's tokens (design, D58): its built-in theme takes its light or dark
+   variant from the desktop's preference, which need not be the window's theme. A tooltip and the
+   open list's card are an Omarchy theme's own [tooltip] and [popups], and the design's choice in
+   OpenDeepCool's own theme: the --tip-* and --pop-* tokens (D58, revised on 2026-12-01). */
+tooltip,
+tooltip.background {
+  background-color: var(--tip-bg);
+  background-clip: border-box;
+  color: var(--tip-fg);
+  border: 1px solid var(--tip-border);
+  border-radius: var(--radius-box);
+}
+
+popover > contents {
+  background-color: var(--pop-bg);
+  color: var(--pop-fg);
+  border-style: solid;
+  border-width: var(--pop-border-width);
+  border-color: var(--pop-border);
+}
+
+popover listview > row:hover {
+  background-color: var(--ctl-hover-fill);
+}
+
+popover listview > row:selected,
+popover listview > row:selected:hover {
+  background-color: var(--ctl-selected-fill);
+  color: var(--pop-fg);
+}
+
+scrollbar {
+  background-color: var(--none);
+}
+
+scrollbar slider {
+  background-color: var(--ctl-normal-border);
+}
+
+scrollbar slider:hover,
+scrollbar slider:active {
+  background-color: var(--fg);
+}
+```
+
+- **Tests** (unit, `crates/odc-app/src/theme/tests.rs`): (1) in the own themes the seven tokens are `--surface` at alpha 1, `--fg`, `--fg` at 0.12 and `1px`; (2) the fixture `SHELL` gains made-up `[hyprland]`, `[tooltip]` and `[popups]` sections, one border a `hyprland.` reference to a two-colour gradient with alphas, and each token is its value as given (the gradient's first colour at its own alpha times `border-alpha`); `a_whole_omarchy_theme_gives_its_own_root_block`'s `ROOT` gains the seven tokens (and D66's four) and stays free of problems; (3) each missing key takes the template's value with this theme's colours and names the key, a missing section gives one line, and a reference to a key `[hyprland]` lacks falls back with a line; (4) the stylesheet test: `tooltip` and `popover > contents` use only `--tip-*`, `--pop-*` and `--radius-box`.
+- **Acceptance** (weston): (1) on an output short enough for the Configuration page to scroll, with `gtk-overlay-scrolling` false in the test process, the slider's middle pixel is `--ctl-normal-border` over the ground (±3), in Dusk and Snowday; (2) the open GPU list (S-8, its popover rendered by `WidgetPaintable` if GTK allows): in Dusk and Snowday the card is `--surface` and the chosen row `--ctl-selected-fill` over it; in the made-up dark Omarchy-like theme of S-11 the card's middle pixel is its `[popups]` `background` (±2) and a pixel of its border the resolved `border`; if the popover can't be rendered in the test, section 9 says so (pixels unverified); (3) tooltips: the unit and stylesheet tests above; their pixels stay **unverified** (a tooltip needs a pointer hover the headless tests don't drive). Whether the `:root` tokens reach a tooltip's own surface is **unverified** too: if the implementer finds they don't, section 9 says so and the design decides the fix.
+- **Mockups:** done by the designer (`mockups-src/app.css`: the open list's card takes `--pop-bg` and `--pop-border`, set by each theme block, the sample Omarchy theme's from its `[popups]` as Omarchy's template writes it; no shadow, as the app draws none). Regenerate: `cargo run -p odc-mockups -- docs/design/mockups`, then `cargo test -p odc-mockups`.
+
+### D59: linked toggles (UIX-08)
+
+- **`app.css`:**
+
+```css
+/* A row of linked toggles is one control: only its two outer corners are rounded (design, D59).
+   Each toggle keeps its four borders, so a chosen one's frame stays whole. */
+.linked > button:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.linked > button:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+```
+
+- **Acceptance** (weston, own theme, Rounded): the pixel 1 px in from the top-right corner of "Dark" (Appearance) is its border's colour, not the card's; the group's outer top-left corner pixel is the card's (rounded); under Sharp both are the border's.
+- **Mockups:** done by the designer (`mockups-src/app.css`: no overlap between toggles, the frame comment updated). Regenerate: `cargo run -p odc-mockups -- docs/design/mockups`, then `cargo test -p odc-mockups`.
+
+### D60: announcements (UIX-09)
+
+- **`crates/odc-app/src/ui/window.rs`:**
+  - `refreshed()`: after `show_feedback("Refreshed", …)`, announce `"Refreshed"` through `self.0.announcer`.
+  - `render()`, `View::Normal`: keep the last announced banner text (a `banner_said: RefCell<Option<String>>`, as `note_said`); when a banner shows whose text `"{bold} {rest}"` differs from it, announce that text; when no banner shows, set it to `None` without announcing. Not in the other views.
+  - `show_column()` (Normal view only): keep the last announced reason line (`reason_said`); when `column.reason` is `Some(text)` and differs, announce `text`; on `None`, reset.
+- **Acceptance** (window tests with `shown_saying`): a confirmed Refresh records "Refreshed"; a `not-found` state records the banner's text once, a second identical state nothing more, `no-access` its own text, back to `connected` nothing; the saved mode losing a reading records "‹metric›: ‹reason›. The cooler shows dashes until it's back." once.
+
+### D61: names and a description (UIX-10)
+
+- **`crates/odc-app/src/ui/config_page.rs`:** `toggle_group(names, Some("Rotation"), &ROTATIONS, …)` and `toggle_group(names, Some("Temperature unit"), &UNITS, …)`; in `show_theme`, `names.describe(&self.use_system, (!card.use_system_sensitive).then(|| card.line.text()))` (the warning's text when insensitive; none otherwise).
+- **Acceptance** (AT-SPI): `basics.rs`'s `names` list gains `("group", "Rotation")` and `("group", "Temperature unit")`; the basics scenario adds `run.expect_description("switch", "Use system theme", "OpenDeepCool can't find the system's theme and is using its own.")` where it checks the switch insensitive.
+
+### D62: text widths (UIX-11)
+
+- **`crates/odc-app/src/ui/display_page.rs`:** the group reasons label gains `.max_width_chars(30)`.
+- **`crates/odc-app/src/ui/window.rs`:** `feedback_label.set_max_width_chars(60)`.
+- **`crates/odc-app/src/ui/dropdowns.rs`:** the button's label takes `.ellipsize(gtk::pango::EllipsizeMode::Middle)` (was `End`) and `.max_width_chars(30)`.
+- **Acceptance** (weston, Dusk): (1) a made-up 120-character reason under Temperature leaves the Temperature column's width as without it (±1 px), the label wrapped; (2) a refusal with a made-up 200-character reason gives a notice no wider than the right panel less 36 px; (3) two alike GPUs with a long made-up product name, one chosen by hand: the GPU box is 320 ± 1 px wide (the scales' width) and its button label's layout is ellipsized; picture `configuration-two-gpus-dusk`.
+
+### D63: dead rule and design text (UIX-12, -13)
+
+- **`app.css`:** delete the rule `dropdown.warn > button { border-color: var(--yellow); }` and its comment (lines 332–335).
+- **Design text:** done by the designer (Appendix C). **Acceptance:** the guard's checks and `cargo test -p odc-mockups` pass.
+
+### D64, revised: screenshots of every page and state (UIX-14)
+
+Each test saves its picture with `save_png` to `target/tmp/<test>/<name>.png` and asserts what its line says. `-dusk` and `-snowday` pictures are taken in OpenDeepCool's own theme with the system theme off and `DarkTheme` set.
+
+| # | Picture(s) | State | Asserts |
+|---|---|---|---|
+| S-1 | `display-states-{dusk,snowday}` | Readings sent (the sample readings without GPU load and GPU temperature), both listed in `UnavailableReasons`, mode 9 saved | an unavailable tile's lit dot is `--disabled`; the saved tile's dashes are `--fg`; the reason lines and the preview's reason line show |
+| S-2 | `configuration-top-{dusk,snowday}` | Two GPUs, Automatic | the GPU row and its "Using …" line show (replaces nothing: `configuration-page` stays); D68's checks (1), (2) and (4); D67's own-theme checks (the chosen toggle's border `--accent`, no class `omarchy`) |
+| S-3 | `configuration-end-{dusk,snowday}` | The page scrolled to its end; Start at boot "Not fully on" | D57's pixels; the note shows. **The existing `configuration-startup` picture is taken the same way** (scrolled to the end), so it shows the Startup card |
+| S-4 | `off-screen-snowday`, `off-screen-not-running-dusk` | The service down: "is off" in Snowday; "isn't running" with the failed note in Dusk | the heading's text and the status dot's class |
+| S-5 | `not-available-{dusk,snowday}` | `GetState` refused | only the message shows |
+| S-6 | `banner-not-connected-{dusk,snowday}`, `banner-no-access-{dusk,snowday}` | Each cooler state | the banner's tint pixel is `--banner-warn` or `--banner-error` |
+| S-7 | `header-{dusk,snowday}` | The Configuration page shown (gear pressed) | the header bar alone, if GTK maps it in the headless session; otherwise the test records that it isn't drawn there and checks the gear's state instead |
+| S-8 | `gpu-list-{dusk,snowday}`, `gpu-list-omarchy-dark` | The GPU list open; the last in the made-up dark Omarchy-like theme | D58's pixels: the chosen row's fill, and in the Omarchy-like theme the card's `[popups]` background and border as given; if the popover can be rendered |
+| S-9 | `focus-display-{dusk,snowday}`, `focus-configuration-{dusk,snowday}` | Focus visible (`set_focus_visible(true)`) on a tile; then on a toggle, the Peak dots switch and a scale | the pixel 2 px outside each focused widget's box is `--accent`; D57's no-second-ring pixel |
+| S-10 | `theme-switch-1` … `-4` | Dusk → Snowday → the made-up dark Omarchy-like theme → Dusk, on the Display page and the Configuration page | after each switch, the ground, a card, a page title's strongest pixel, a tile's fill or border, the Peak dots trough, a scale's bar, the preview's frame and a lit and an unlit dot are the new theme's values; in the Omarchy-like theme exactly its keys and `[controls]` alphas as given (the ground its `background`, the bar its `accent`, a tile's border its `foreground` at `normal-border-alpha` over the ground): nothing keeps an old colour, and nothing is moved |
+| S-11 | `omarchy-faint-{dark,light}-{display,configuration}` | The two made-up Omarchy-like themes (below); the Display page in S-1's state, the Configuration page with focus visible on a toggle | every value as the theme gives it: a hint's and a scale mark's strongest pixels are its `muted` (±3 per channel), the preview's reason line its `yellow`, the focus ring its `accent`, a chosen toggle's fill its `foreground` at `selected-fill-alpha` over the card, a control's border its `foreground` at `normal-border-alpha`, the Default Theme section's text its `foreground` over `lighter_background` at 40 or 55 per cent; nothing is moved toward a contrast floor; and D67's checks (1) to (10), with focus visible on the chosen tile in the Display picture |
+| S-12 | `configuration-two-gpus-dusk` | D62 (3) | as D62 |
+| S-13 | `display-long-reason-dusk`, `feedback-long-dusk` | D62 (1) and (2) | as D62 |
+| S-14 | `backdrop-transparent-omarchy` | The made-up dark Omarchy-like theme, Omarchy's Transparent (no toggle file), the window made inactive by presenting a second toplevel in the test process | the ground's alpha is 0.96 (±0.004) while inactive and 0.985 once active again; with the own theme in Transparent, 0.985 in both. If the headless session can't make the window inactive, section 9 says so; the unit tests still pin the tokens and the rules |
+
+**The made-up Omarchy-like themes** (S-8, S-10, S-11, S-14), every value made up (rule 10) and fed to the window as its tests feed a theme, never read from Omarchy's files: a dark and a light `colors.toml` with every key the app reads, a `muted` about 1.5:1 on the card, a `yellow` about 2.5:1 and an `accent` under 3:1 on the card, as some stock themes have (the assertions don't depend on these figures), with `muted`, the disabled blend and `foreground` at least 24 levels apart in some channel; and a `shell.toml` with `[controls]` at the template's alphas (`selected-border-width = 0`), `[hyprland]` (`active-border` a made-up single colour, `active-border-foreground` a made-up two-colour gradient with alphas), `[tooltip]` (`background-alpha` 0.9, `border = "hyprland.active-border-foreground"`), `[popups]` (`background-alpha` 1.0, `border = "hyprland.active-border"`, no `border-width`) and `[image-picker]` (`selected-border` a made-up colour other than the accent, at 1.0; `unselected-border` the foreground at 0.28).
+
+After the last change, one run (owner, 2026-11-22: one test run at the end of a UI batch): `cargo test -p odc-app --features weston-tests` and `cargo run -p odc-e2e -- --only app --require weston`.
+
+### D65: the owner's rule (UIX-01 to -03, UIX-16)
+
+- **No colour or alpha changes:** `--muted`, `--yellow`, `--accent`, the `[controls]` alphas and `--disabled` stay as they are; the own palettes `DARK` and `LIGHT` stay as they are.
+- **Three comments**, exactly:
+  - `crates/odc-app/src/app.css`, lines 56–58:
+
+    ```css
+    /* The disabled colour (design, D55, Task 63): a disabled control's text, and the heading and
+       titles of a section that is off (the Default Theme while the system theme is followed). It is
+       derived from --fg over --surface, so it is weaker than the live text in every theme, and weaker
+       than --muted in OpenDeepCool's own; an Omarchy theme's --muted is its own (design, D65) and may
+       be the fainter. */
+    ```
+
+  - `crates/odc-app/src/theme.rs`, lines 605–608:
+
+    ```rust
+    /// The share of the foreground in the disabled colour, over the card: 0.40 in a dark theme and
+    /// 0.55 in a light one, which puts it at about the middle of the theme's own lightness range, so
+    /// it is weaker than the live text and still text, and in OpenDeepCool's own themes weaker than
+    /// `muted` too; an Omarchy theme's `muted` is its own and may be fainter
+    /// (`docs/design/settings-app.md`, Answers decided on 2026-11-24, Task 63, D55; D65).
+    ```
+
+  - `crates/odc-app/src/theme/tests.rs`, lines 686–688:
+
+    ```rust
+    // The disabled colour (design, D55, Task 63): the foreground over the card, opaque, by 0.40
+    // in a dark theme and 0.55 in a light one; the same derivation gives an Omarchy theme its
+    // own, from its foreground and card. In OpenDeepCool's own themes, which this test checks, it
+    // is weaker than muted and still text; an Omarchy theme's muted is its own (design, D65).
+    ```
+
+- **Acceptance:** the existing `the_disabled_colour_is_the_foreground_over_the_card` still pins D55's order for the own themes; the guard's checks pass.
+- **A local check, not committed:** run `theme()` (with D58's and D66's changes) over the 23 stock `colors.toml` files, each with a `shell.toml` rendered from Omarchy's template for that theme the way `omarchy-theme-set-templates` renders it (`{{ foreground }}` and the like from the theme's colours; `[hyprland]`'s two keys from its `hyprland_active_border`, or else its `accent` and its `foreground`), and print for each theme: the problem lines; whether each token equals the theme's value as given (`--bg`, `--surface`, `--fg`, `--muted`, `--accent`, `--red`, `--yellow`, `--green`, `--selection`; the `[controls]` tokens at 0.04, 0.4, 0.08, 0.25, 0.08, 0.25, 0.18 and 0.22; `--tip-*` and `--pop-*` from `[tooltip]` and `[popups]`); and the 16 figures of Appendix B, from the code's own luminance, to two decimals. **Accept:** no problem lines; every token as given; each figure within 0.1 of Appendix B (a hand figure may sit a step off at a rounding edge). Where a figure differs, the code's wins: section 9 lists it with both values. It reads Omarchy's files, so it stays out of the repository (rules 12 and 14), and section 9 names themes only.
+- **Mockups, the design, the spec:** done by the designer.
+
+### D66: three of Omarchy's values (UIX-20, UIX-19)
+
+- **(1) The inactive window.**
+  - `crates/odc-app/src/window_style.rs`: `pub fn inactive_alpha(opacity: WindowOpacity) -> f64`, Opaque 1.0, Transparent **0.96**, Glassy 0.75, documented with Omarchy's `transparent_window` (`0.985 0.96`, `default/hypr/helpers.lua`, read 2026-12-01).
+  - `crates/odc-app/src/theme.rs`, `root()`: four tokens, `--ground-backdrop` (`bg`), `--plate-backdrop` (`surface`), `--banner-error-backdrop` and `--banner-warn-backdrop` (the two tints), at `inactive_alpha(opacity)` with an Omarchy theme (`corners == None`) and at `alpha(opacity)` with the own theme, so they differ from the active tokens only in an Omarchy theme's Transparent. `:root` goes from 31 tokens to 42 with D58's seven.
+  - `crates/odc-app/src/app.css`, after the banner rules:
+
+```css
+/* While the window isn't the active one, an Omarchy theme's Transparent is 0.96, Omarchy's own for
+   its see-through windows (design, D66); the four tokens equal the active ones in every other case.
+   The rules hang from the window's own :backdrop state, so they need nothing from its children. */
+window:backdrop,
+window.background:backdrop {
+  background-color: var(--ground-backdrop);
+}
+
+window:backdrop .card {
+  background-color: var(--plate-backdrop);
+}
+
+window:backdrop .banner.error {
+  background-color: var(--banner-error-backdrop);
+}
+
+window:backdrop .banner.warn {
+  background-color: var(--banner-warn-backdrop);
+}
+```
+
+- **(2) A tooltip and the open list:** D58, revised, above.
+- **(3) The missing `selection`:** `crates/odc-app/src/theme.rs` gains `const OMARCHY_SELECTION_ALPHA: f64 = 0.35;` (Omarchy's `selection-fill-alpha`, its template), used for an Omarchy theme without `selection` (`blend(accent, bg, OMARCHY_SELECTION_ALPHA)`, line 290); `SELECTION_ALPHA`, 0.25, stays for the own theme; both doc comments say which.
+- **Tests:** `the_window_style_follows_the_design_s_tables` gains the four tokens: with the own theme equal to the active ones in each mode (0.985 in Transparent), with an Omarchy theme 1, 0.96 and 0.75; the stylesheet test checks the four `:backdrop` rules and that they use only the four tokens; the missing-`selection` test expects the theme's accent at 0.35 over its background; weston S-14.
+
+### D67: the chosen state under an Omarchy theme (UIX-21; the owner's answer to Q-UIX-4)
+
+- **The look, under an Omarchy theme only** (the window class `omarchy`):
+  - **a tile at rest:** the border `--pick-unselected` (`[image-picker]` `unselected-border` × `unselected-border-alpha`: the theme's `foreground` at 0.28 in Omarchy's template), at the normal width; its fills and its hover and focus borders stay `[controls]`';
+  - **the chosen tile:** the normal fill (`--ctl-normal-fill`, not the selected fill) and a 2 px frame in `--pick-selected` (`selected-border` × `selected-border-alpha`: the accent at 1.0 in the template), its border at the normal width plus a 1 px inset ring, so nothing moves (the technique of D53); unchanged under hover, focus and press;
+  - **a chosen toggle** (Rotation, Temperature unit): the selected fill (`--ctl-selected-fill`) and the border `--ctl-selected-border` (alpha 0 in the template: no border), at the normal width, with `background-clip: border-box` so the fill reaches its edge;
+  - **unchanged:** an unavailable tile (D55: the normal fill, `--line`, `--disabled`); a disabled chosen toggle (D55's 1 px `--disabled` frame on the normal fill, which outranks the rule below; it shows in the Default Theme section, disabled while the Omarchy theme is followed); the keyboard focus ring (the 2 px `--accent` outline, 2 px outside the box); the gear's pressed state (its fill, no border).
+- **Why the chosen toggle stays clear beside the others:** it differs from its neighbours by two signals at once, its fill (1.22 to 1.41:1 from theirs in the stock themes worked: catppuccin-latte and rose-pine 1.22, everforest and gruvbox 1.35, white 1.37, nord 1.41) and the outline it lacks while they keep theirs (1.8 to 3.8:1 on the card, Appendix B pair 13); with D59 each neighbour keeps its four borders, so the group stays a row of separate toggles. These are the theme's own signals for a chosen control, which the app doesn't strengthen (D65); the toggle's accessible state is "checked".
+- **OpenDeepCool's own themes:** no change, and the class `omarchy` is never set with them.
+- **`crates/odc-app/src/theme.rs`:**
+  - `[image-picker]` is read as D58 reads `[tooltip]`: one problem line for a missing section, one for each missing or rejected key, a `hyprland.<key>` value looked up once, a colour's own alpha multiplied by its `*-alpha`. `selected-border` × `selected-border-alpha` gives `--pick-selected`, and `unselected-border` × `unselected-border-alpha` gives `--pick-unselected`. **Missing:** `selected-border` takes this theme's `accent`, `selected-border-alpha` 1.0, `unselected-border` this theme's `[controls]` `normal-border` colour as read, `unselected-border-alpha` its `normal-border-alpha` as read, so a theme without the picker's values draws its tiles as controls, as before D67.
+  - `[controls]` `selected-border-width` is read with the reader's `widths` (its four sides and per-side keys, 0 to 16 px, decisions log D30). `--ctl-selected-border` is `selected-border` × `selected-border-alpha` (and the colour's own alpha) when any side is above 0, and the same colour at alpha 0 when every side is 0. **Missing:** `selected-border-width` reads as 0 (Omarchy's template, and the owner's "no border"), with a problem line; `selected-border` takes this theme's `foreground` and `selected-border-alpha` 1.0 (decisions log D32).
+  - The own themes write `--pick-selected` = the accent, `--pick-unselected` = `--ctl-normal-border`'s value and `--ctl-selected-border` = the accent; no rule uses them there.
+  - `root()` writes the three tokens: `:root` has 45.
+- **`crates/odc-app/src/ui/window/follow.rs`** (`set_theme`, lines 202–206): the list of window classes gains `("omarchy", tokens.corners.is_none())`. An Omarchy theme is the one source whose tokens carry no corners of the app's own, so the class is on exactly while an Omarchy theme is in use (the first source of the design's "Which theme is used"), and a theme switch updates it with `glassy`, `own-corners` and `own-light`.
+- **`crates/odc-app/src/app.css`**, after the `own-light` rules:
+
+```css
+/* An Omarchy theme draws a chosen tile as Omarchy's picture picker frames a chosen picture, and a
+   chosen toggle as Omarchy's controls show a chosen state (design, D67; the owner, 2026-12-01).
+   The window class `omarchy` is set only while an Omarchy theme is followed, so OpenDeepCool's own
+   themes keep the rules above. A tile at rest has the picker's unselected border; a chosen tile
+   keeps the normal fill and is framed 2 px in the picker's selected border (its border and a 1 px
+   inset ring, so nothing moves); a chosen toggle keeps the selected fill and takes the theme's
+   selected border, none in Omarchy's template, its fill reaching its edge. A disabled one keeps
+   D55's look: `.linked button:checked:disabled` outranks the toggle's rule. */
+window.omarchy flowboxchild.tile {
+  border-color: var(--pick-unselected);
+}
+
+window.omarchy flowboxchild.tile:hover {
+  border-color: var(--ctl-hover-border);
+}
+
+window.omarchy flowboxchild.tile:focus-visible {
+  border-color: var(--ctl-focus-border);
+}
+
+window.omarchy flowboxchild.tile.selected {
+  background-color: var(--ctl-normal-fill);
+  border-color: var(--pick-selected);
+  box-shadow: inset 0 0 0 1px var(--pick-selected);
+}
+
+window.omarchy flowboxchild.tile:disabled {
+  border-color: var(--line);
+  box-shadow: none;
+}
+
+window.omarchy button:checked {
+  border-color: var(--ctl-selected-border);
+  background-clip: border-box;
+}
+```
+
+- **Tests (unit, `theme/tests.rs` and the class's test):** (1) the fixture `SHELL` gains a made-up `[image-picker]` and keeps `selected-border-width = 0`: `--pick-selected` and `--pick-unselected` are its values as given, and `--ctl-selected-border` is `selected-border` at alpha 0; (2) with `selected-border-width = 1`, and with `"0 0 2 0"`, `--ctl-selected-border` is `selected-border` × `selected-border-alpha`; (3) a missing `[image-picker]` gives one problem line, `--pick-unselected` equal to `--ctl-normal-border` and `--pick-selected` the accent at 1; each missing key is named; a missing `selected-border-width` reads as 0 and is named; (4) the own themes write the accent, the normal border and the accent; (5) the stylesheet test: the `window.omarchy` rules use only tokens; (6) a window test: under a made-up Omarchy-like theme the window has the class `omarchy` and neither `own-corners` nor `own-light`, and under Dusk and Snowday it hasn't `omarchy`.
+- **Acceptance (weston),** in S-11's two made-up Omarchy-like themes, whose picker frame is a colour other than the accent so the frame and the focus ring can be told apart:
+  - **Display page** (S-1's state, mode 9 saved): (1) an unchosen tile's border pixel, the middle of its top edge, is `unselected-border` × its alpha over the ground (±2 per channel); (2) the chosen tile's border pixel and the pixel 1 px inside it are `selected-border` × its alpha (±2): a 2 px frame; (3) the chosen tile's fill, 3 px inside its frame and away from the picture and caption, equals the unchosen tile's at the same place (±1); (4) both tiles' boxes are the same size (±0 px); (5) with focus visible on the chosen tile, the pixel 2 px outside its box, half way along its top, is the `accent` (±2), and (2) holds.
+  - **Configuration page,** the Rotation group with 0° chosen: (6) the chosen toggle's pixel half way between its label and its top edge, and its border pixel at the middle of its top edge, are both `selected-color` × `selected-fill-alpha` over the card (±2): a fill to the edge and no outline; (7) the next toggle's border pixel is `normal-border` × `normal-border-alpha` over the card and its fill `normal-color` × `normal-fill-alpha` over the card (±2); (8) the toggles are equally tall and the group is as wide as in Dusk with the same font and border width (±0 px); (9) with focus visible on the chosen toggle, the pixel 2 px outside its box is the `accent` (±2); (10) the disabled Default Theme section: the saved Appearance toggle's border pixel is `--disabled` (D55) and its middle pixel the normal fill over the card (±2).
+  - **The made-up light theme:** (1), (2), (3), (6) and (7).
+  - **Dusk and Snowday, unchanged** (S-1 and S-2): the chosen tile's border pixel is `--accent` (Dusk with the selected fill; Snowday the 2 px frame on `--plate`), the chosen Rotation toggle's border pixel `--accent`, and the window has no class `omarchy`.
+  - **AT-SPI:** nothing changes; the existing scenarios still find the chosen tile selected and the chosen toggle checked.
+- **Mockups:** done by the designer (`mockups-src/app.css`: the sample Omarchy theme's `--pick-selected` and `--a-pick-unselected`, and its tile and toggle rules under `:root[data-theme="omarchy"]`). No state in `tools/mockups/src/lib.rs` changes: the pages that show the sample theme show the new look. Regenerate.
+
+### D68: titles on the control's text (UIX-15; the owner's answer to Q-UIX-2)
+
+- **The rows:** Appearance, Window Opacity and Window Corners (the Theme card's Default Theme, titles at 0.83 em), Rotation, Temperature unit and GPU (the Display card, titles at 1 em). **Not:** Use system theme, Peak dots and Start at boot (switches), Bar fall and Peak fall (scales), which keep D28's top alignment.
+- **The method:** each of the six titles is paired with the control's text-bearing widget in a `GtkSizeGroup` of mode vertical. The title's label becomes as tall as the control (34 px with a 1 px border), and its `yalign`, 0.5 by GTK's default, centres its line on the control's text line. With a 1 em title the two baselines meet. With a 0.83 em title the two lines' centres meet and the baselines stay under a pixel apart. **Not baseline alignment:** GTK's `GtkDropDown` template sets no baseline alignment on its button's children, so a dropdown reports no baseline (GTK's source, read 2026-12-01), and the GPU row would stay as it is. **Not a fixed margin:** the offset depends on the font size, GTK's padding and the theme's border width (0 to 16 px under Omarchy).
+- **The offsets, for reference** (by hand, with a line about 1.2 times the font size; the size group computes the exact ones, the same in Dusk, Snowday and an Omarchy theme with a 1 px border):
+
+  | System font | A 1 em title (Rotation, Temperature unit, GPU) | A 0.83 em title (Appearance, Window Opacity, Window Corners) |
+  |---|---|---|
+  | 12 px | about 10 px lower | about 11 px lower |
+  | 14 px | about 8.5 px lower | about 10 px lower |
+  | 16 px | about 7.5 px lower | about 9 px lower |
+
+- **`crates/odc-app/src/ui/config_page.rs`, `row()`:** a new parameter, the widget whose text the title lines up with, `text: Option<&gtk::Widget>`. When it is `Some(w)`: `title.set_wrap(false)` (GTK: "size groups don't interact well with widgets that trade height for width"; the six titles are one or two short words), then `let heights = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical); heights.add_widget(&title); heights.add_widget(w);` (each widget keeps a reference to its group, so the local can go). The label block and the control stay `valign` start, and the title keeps GTK's `yalign`. The calls:
+  - Appearance: `dark_or_light`;
+  - Window Opacity: `opacity_box`;
+  - Window Corners: `corners_box`;
+  - Rotation: `toggles`;
+  - Temperature unit: `unit_toggles`;
+  - GPU: `gpu.widget()`, the `GtkDropDown`, not `gpu_box`;
+  - Use system theme, Peak dots, Bar fall and Peak fall: `None`.
+  `startup.rs` builds the Start at boot row itself and doesn't change.
+- **What moves:** the six titles (by the offsets above); the GPU row's hint, which starts under the taller title, 16 px lower; the GPU row's height, 11 px, from 55 to 66 px. Nothing else. (Measured on 2026-12-02 in the window tests' headless weston, where the page went from 742 × 844 to 742 × 855 px; the hand figures were about 19 px and up to about 8 px: section 9.)
+- **Acceptance (weston):**
+  - (1) Dusk and Snowday, Configuration page, two GPUs (S-2's state): for each of the six rows, the title label's bounds against its row (`compute_bounds`) have the y and the height of the control's, the `GtkDropDown`'s in the GPU row (±0 px).
+  - (2) Dusk and Snowday: the lowest pixel row of ink is the same (±1 px) for "Rotation" and "0°", and for "GPU" and the dropdown's "Automatic" (letters without descenders: the baselines meet).
+  - (3) Under a made-up Omarchy-like theme with `normal-border-width = 3`: (1) holds for Rotation, so the title follows a thicker border.
+  - (4) The switch and scale rows don't move: Peak dots' title top equals its switch's top, and Bar fall's equals its scale's top (±0 px), as D28.
+  - (5) The page is as wide as before (±0 px), and no taller than before plus 10 px.
+- **AT-SPI:** nothing changes (names, roles, order); the existing scenarios pass.
+- **Mockups:** done by the designer (`mockups-src/app.css`: `.row.text { align-items: baseline; }`; `app.js`: the six rows take the class `text`). The browser aligns the two first baselines, the app their centred lines, the same line within a pixel. No state in `tools/mockups/src/lib.rs` changes. Regenerate.
+
+## 8. Changes actually implemented
+
+Built on 2026-12-01 and 2026-12-02, as section 7 specifies, except where this section or section 9 says otherwise. Each design change went in with or before its code, and section 11 gives every commit.
+
+1. **D57** (`e038b47`; design `3ba2945`): the scale rules in `app.css` (GTK's ring on the trough off, the highlight's border in the accent with `--radius-bar`, the marks in `--muted`); the window check `scale_tokens`, in Dusk, Snowday and both made-up Omarchy-like themes.
+2. **D58, revised** (`e37e98a`; design `4ab3eda`): in `theme.rs`, `Surface`, `Tokens.tooltip` and `Tokens.popups`, `[tooltip]`, `[popups]` and `[hyprland]` read with the template's fallbacks and their problem lines, and the seven tokens; in `app.css`, section 7's rules and one more it didn't list, `popover listview { background-color: var(--none); color: var(--pop-fg); }`, because GTK's own theme gives a list view a background and a text colour of its own, which covered the card (section 9); the unit and stylesheet checks, and the window check `gpu_list` with S-8's three pictures and the classic scrollbar.
+3. **D59** (`7039ef3`; design `c95832e`): the linked toggles' inner corners in `app.css`; the window check `linked_corners`.
+4. **D60** (`a893ace`; design `1383664`): "Refreshed", a banner's text when it shows or changes, and the lost reading's line when it shows or changes, announced from `window.rs`; the window check `status_messages`.
+5. **D61** (`42d9d43`; design `185291f`): the Rotation and Temperature unit groups named, and the dimmed Use system theme switch described, in `config_page.rs`; the window names check, and the AT-SPI scenarios `names` and `first_start` in `odc-ui-e2e`.
+6. **D62** (`14788c6`; design `ff47cf3`): the notice at 60 characters (`window.rs`), the group reasons at 30 (`display_page.rs`), the GPU button's label at 30 with the middle ellipsis (`dropdowns.rs`); the window checks `long_feedback`, `long_reason` and `two_alike_gpus`, with S-12's and S-13's pictures.
+7. **D63** (`7fa2584`): the dead `dropdown.warn` rule removed. The designer's textual corrections (Appendix C) went in one `docs:` commit, `8c4e542`.
+8. **D64, revised** (`8d73282`; design `fe9e5e9`): the checks and pictures S-1 to S-14 (S-8 came with D58, S-12 and S-13 with D62, S-14 with D66, D67's checks with D67), and `configuration-startup` taken at the page's end. S-7 takes the design's second branch: the headless session doesn't draw the header bar (section 9), so its check records that and checks the gear's state.
+9. **D65** (`4b3b28c`; the owner's rule in the design and the spec, `9921659`): the three comments, word for word; no colour or alpha changed; the local check over the 23 stock themes, run and never committed (section 9).
+10. **D66** (`3c72d72`; design and spec `0bdb617`): `window_style::inactive_alpha`, the four backdrop tokens and the `:backdrop` rules, a missing `selection` at 0.35; the unit checks and the window check `backdrop` (S-14).
+11. **D67** (`526e532`; design `62a5db4`; the fill check tightened in `f54617e`): `[image-picker]` and `selected-border-width` read in `theme.rs`, and the three tokens; the window class `omarchy` in `follow.rs`; the `window.omarchy` rules in `app.css`; the unit, theme and window checks (`omarchy_chosen`).
+12. **D68** (`b688ad8`; design `f0b9ae5`): `row()`'s vertical size group for the six titles, which no longer wrap, in `config_page.rs`; the window check `titles_on_text`; the design's two hand figures replaced by measured ones in the same commit (section 9).
+
+**Not built:** D56, withdrawn on 2026-12-01 (D65); Q-UIX-1's change (answered no).
+
+**The designer's files, committed:** `docs/design/settings-app.md` (as the designer wrote it, but for D68's two measured figures), `docs/design/mockups-src/app.css` and `app.js` (as written), the two Theme lines of `docs/spec/settings.md` (lines 103 and 109, as written), the mockups regenerated with each design commit (no state in `tools/mockups/src/lib.rs` changed), and this report, whose figures section 9 corrects where the code differs.
+
+## 9. Tests and validation results
+
+**At each commit:** the commit guard passed every commit of section 11; for those that touch code, the design or the mockups it ran the build, clippy with `--all-features` and `-D warnings`, `cargo fmt --check`, `cargo test --workspace` and the udev rules check. `cargo test --workspace` also ran by hand before each code commit; the last two runs, before `8d73282` and `f54617e`: 779 passed, 0 failed, 6 ignored, in 118 suites.
+
+**After the last change** (`f54617e`, 2026-12-02):
+
+- `cargo test -p odc-app --features weston-tests`: 209 passed, 0 failed, 1 ignored, in 21 suites. The window checks: `window.rs` 20, `config_page.rs` 18, `window_style.rs` 11, `live_tiles.rs` 10, `display_page.rs` 9, `size.rs` 7, `theme_choice.rs` 7, `theme.rs` 3 and `weston.rs` 3 (1 ignored), with the crate's 100 unit tests. A full run just before `f54617e`'s one test change gave the same counts.
+- `cargo run -p odc-e2e -- --only app --require weston`: 30 of the 31 scenarios passed against the fake service and the fake systemd, weston real. `app_real` failed as expected (exit 1): the installed package's service runs without `--dev`, so the dev interface it needs isn't there. It needs `--dev-interface` and the owner's password: deferred to Sub-phase 10 (plan D1).
+- `cargo run -p odc-mockups -- docs/design/mockups` wrote the 24 mockups and changed no file; `cargo test -p odc-mockups`: 5 passed, 0 failed.
+- `RUSTDOCFLAGS="-D warnings" cargo doc -p odc-app --no-deps`, with and without `--document-private-items`: both built, no warning.
+
+**Each check failed first.** Each window check of a fix was run against the code before the fix, the old stylesheet or code put back for the run and restored after it: D57 showed GTK's blue in the bar's edge rows, then GTK's second ring 10 px out; D58 GTK's own list-row colours, then GTK's grey slider; D59 the card at an inner corner; D60 no announcement; D61 different names; D62 a 653 px GPU box, a 626 px Temperature column against 283, a 778 px notice; D66 an inactive alpha of 0.988, not 0.96; D67 no class `omarchy`; D68 a 15 px title beside a 34 px control. S-10 failed with the preview's theme change disabled (Snowday's lit dot kept Dusk's colour) and passed once it was restored.
+
+**Where the code differs from the design's figures** (the code wins):
+
+- **D68** (`b688ad8`): measured in the window tests' headless weston, the GPU row's hint starts 16 px lower (the hand figure: about 19) and the row grows 11 px, 55 to 66 px (the hand figure: up to about 8); the page went from 742 × 844 to 742 × 855 px. Both figures are replaced in the design's D68 row and Rows paragraph, and in section 7. Acceptance (5): the width held; the height grew 11 px, 1 px over the 10 px bound taken from the hand figure, which is the size group's exact growth of the one row that grows.
+- **D67**, acceptance (1) and (7): a border pixel is the border's colour over the tile's or toggle's own fill, which GTK paints under the border, and that over the ground or the card; the checks expect that. (3) allowed 3 levels summed over the channels; it now holds each channel to 1, as specified (`f54617e`).
+- **S-10**: its parenthetical gives a tile's border under an Omarchy theme as `foreground` at `normal-border-alpha`; since D67 the tiles take the picker's unselected border, and the check expects that, over the tile's fill, besides the fill itself ("a tile's fill or border").
+- **D58**: the open list needed the `popover listview` rule of section 8. Without it GTK's own list background covered the card and the card's check failed.
+
+**Contrast figures.** D65's local check computes every figure of Appendix B from the code. At the table's precision 38 hand figures differ, each by one step in its last digit; only vantablack's pair 12 (a lit against an unlit dot) is more than 0.1 off (the code's 12.18, shown as 12.3). All 38 now give the code's figure, and none crosses its need, so no ✗ changed (pair, hand figure → the code's):
+
+- Dusk: 10 7.0 → 6.9; 12 6.4 → 6.5. Snowday: none.
+- ethereal: 11 7.7 → 7.6; 13 on the card 2.95 → 2.96. everforest: 11 4.36 → 4.35. flexoki-light: 10 12.5 → 12.6; 11 10.3 → 10.2. gruvbox: 11 4.39 → 4.38.
+- hackerman: 9 9.4 → 9.3; 10 10.9 → 10.8; 15 5.6 → 5.5. last-horizon: 9 4.5 → 4.4; 10 and 11 11.7 → 11.6. lumon: 12 7.7 → 7.8; 15 4.35 → 4.33. miasma: 9 2.56 → 2.57; 15 3.45 → 3.43.
+- nord: 9 2.87 → 2.89; 10 5.7 → 5.8; 12 5.5 → 5.6; 13 on the card 2.5 → 2.6. retro-82: 9 6.0 → 5.9; 10 8.6 → 8.5; 15 4.47 → 4.45. ristretto: 1 11.0 → 10.9; 12 6.9 → 6.8.
+- solitude: 9 3.2 → 3.1; 10 and 11 7.8 → 7.7; 15 4.25 → 4.24. starship: 13 on the card 3.35 → 3.36. tokyo-night: 5 8.6 → 8.5; 10 5.6 → 5.7; 12 5.5 → 5.4. vantablack: 12 12.3 → 12.2. white: 11 7.7 → 7.8. jade-horse: 13 on the card 2.95 → 2.96.
+
+The same figures cited elsewhere are corrected: the chosen toggle's label in everforest and gruvbox, 4.35 and 4.38 (sections 4, 5 and 10, Appendix A); the pressed gear in miasma and nord, 2.57 and 2.89 (UIX-03, Appendix A); the own themes' dots, 6.5 to 8.9 (section 3). The window checks compare colours, not ratios, so they pin no contrast figure of their own.
+
+**D65's local check** (2026-12-02): a test file kept outside the repository, copied into `crates/odc-app/tests/` for each run and deleted after it, never staged or committed (rules 12 and 14). It reads the installed stock themes that have a `colors.toml`, renders each one's `shell.toml` from Omarchy's template as `omarchy-theme-set-templates` does, from the colour tables `omarchy-theme-color` prints, and gives both to `theme()`. The 23 themes: catppuccin, catppuccin-latte, ethereal, everforest, flexoki-light, gruvbox, hackerman, jade-horse, kanagawa, last-horizon, lumon, lupine, matte-black, miasma, nord, retro-82, ristretto, rose-pine, solitude, starship, tokyo-night, vantablack, white (osaka-jade has no `colors.toml`). The result: 0 problem lines; every token as given (the nine `colors.toml` keys, `[controls]`' eight colours at the template's alphas, `[tooltip]`'s and `[popups]`' colours and the card's border width, D67's three); the figures as above.
+
+**Section 10's unverified points, as the tests found them:**
+
+- **GTK 4.24's theme rules** (marks, highlight, the trough's ring, scrollbars, the list's rows): read again in GTK 4.24.1's own source (`_common.scss`), and the window checks confirm the marks, the bar, the one ring, the list's rows and the classic scrollbar's slider. They also found the list view's own background (D58 above).
+- **The header bar and the GPU list's popover in the headless session:** the popover renders (`WidgetPaintable`; S-8's pictures). The header bar doesn't: the tests' weston runs the kiosk shell, which fullscreens every window, and GTK hides a fullscreen window's title bar (`update_csd_visibility` in GTK 4.24.1's `gtkwindow.c` sets it visible only when the window is decorated and not fullscreen). The check found the window fullscreen and the bar unmapped, 0 × 0, so S-7 records that and checks the gear: pressed, shown and usable with the close icon beside it, the Configuration page shown, up again after Back. A picture would need the desktop shell, which only the end-to-end run uses.
+- **Tooltips' pixels**, and whether the `:root` tokens reach a tooltip's own surface: still **unverified**. No check hovers; the unit and stylesheet checks pin the tokens and the rules.
+- **An inactive window (D66):** the in-process tests' weston has no seat, and a second toplevel left both windows inactive and neither in GTK's backdrop state (measured 2026-12-02). So S-14's check sets the backdrop state on the window as GTK does when its toplevel loses focus (`ensure_state_flag_backdrop`, GTK 4.24.1). The ground's alpha is 0.96 inactive and 0.985 active again with the made-up dark Omarchy-like theme in Transparent, and 0.985 in both with the own theme (±0.004). In S-14's picture GTK's own `:backdrop` rules dim or recolour nothing: the labels, tiles, dots and the picker frame keep the theme's colours. A real focus change stays unchecked in process.
+- **A `[popups]` without `border-width`:** what Omarchy's shell draws stays **unverified** (its code wasn't read); the app draws 1 px.
+- **D67's frame and D68's offsets:** the 2 px frame (the picker's selected border in both rows under the tile's top edge), the chosen toggle's fill reaching its edge, the boxes' sizes and the group's width as in Dusk all hold; the width Omarchy's own picture picker draws stays **unverified**. D68's table is replaced by the size group's exact offsets: each title has its control's top and height (±0 px), and "Rotation" and "0°", "GPU" and "Automatic" end their ink on the same row (±1 px).
+
+**The pictures, read after the final run** (both own themes and the two made-up Omarchy-like ones): each change shows as specified. D57's bars in the accent and marks in the muted colour, with one ring; D58's list card in each theme (the made-up theme's `[popups]` card, border and square corners); D59's square inner corners; D62's wrapped reason and notice and the middle-ellipsized GPU label; D66's inactive window with nothing dimmed; D67's picker frame on the chosen tile and the filled chosen toggle with no outline, the disabled Default Theme keeping D55's frames; D68's titles on their controls' text, the GPU hint under its title; S-1's dashes, reasons and lost reading; the Startup note and the Startup card in `configuration-startup`; both off screens with their dots; the not-available message alone; the banners' tints; the four theme switches, nothing kept or moved.
+
+**A new finding, outside the decided list** (not fixed; for the owner and the designer): with keyboard focus shown, the app draws its 2 px accent ring around every ancestor of the focused control as well: the page's scrolled area, the group or card, the row. S-9's `focus-display-*` and `focus-configuration-*` and S-11's `omarchy-faint-*` pictures show it. GTK gives the `:focus-visible` state to the focus widget and to every ancestor (`synthesize_focus_change_events` and `gtk_window_set_focus_visible`, GTK 4.24.1), and `app.css`'s ring rule, `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }` (since `33112d0`), matches them all; only the focus widget has `:focus` too. Tried locally and put back: with `:focus:focus-visible` only the focused control is ringed, and S-9's checks still pass. The checks missed it because they read only the pixel 2 px outside the focused control.
+
+## 10. Remaining concerns and recommendations
+
+- **Unverified until the D64 pictures exist:** GTK 4.24's theme rules as read from GTK's main branch (marks, highlight, the trough's ring, tooltips, scrollbars, the dropdown's rows); whether the header bar and the GPU list's popover can be rendered in the headless session; tooltips' pixels; whether the `:root` tokens reach a tooltip's own surface (GTK's documentation doesn't say what `:root` matches); whether a headless weston can make the window inactive, so that it takes `:backdrop` (D66), and what GTK's own theme changes on an inactive window where the app's stylesheet sets nothing (S-14's picture shows it); what Omarchy's shell draws for a `[popups]` without `border-width` (its code wasn't read; the app draws 1 px).
+- **Not changed, by the owner's rules:** hints, warning text and the accent under each Omarchy theme as the theme gives them (D65: UIX-01 to UIX-03), a chosen toggle's label in two themes (UIX-16), control borders and hover (`shell.toml`'s alphas, UIX-17); WCAG 2.2.2 (no pause control, D5); Glassy's weaker contrast over a bright or dark backdrop (the design's bounds table: the user's choice).
+- **Not followed, by rule 14:** Omarchy's floating workspaces make every window on them opaque (`1.0 override`); the app draws its own alpha and can't know its workspace without asking the compositor, so it stays see-through there, as a terminal's own see-through background does under Glassy. Under Transparent the difference is 1.5 to 4 per cent of the backdrop.
+- **Sizes, answered:** Omarchy's `shell.toml` also gives its shell's type root and spacing (`[font]`, `[spacing]`). The owner confirmed on 2026-12-01 (plan D13) that the rule covers colours, transparency and opacity, not the theme's font or spacing: the app keeps the system font and its own spacing, and both sections stay unread.
+- **D67's frame width and D68's offsets** rest on hand figures and on GTK's and Omarchy's sources, not on a render: what width Omarchy's own picture picker draws (D67 draws 2 px, as Snowday's frame), whether GTK's theme clips a button's background to its padding box (D67 sets `border-box` on the chosen toggle), and the offsets of D68's table, which the size group replaces with exact ones. The checks of section 7 prove each.
+- **Two stock themes have no visible cards** (last-horizon and solitude set `lighter_background` equal to `background`): the page reads as rows on one ground. The theme's choice; nothing to fix.
+- **`osaka-jade`** has no `colors.toml`, so the app finds no Omarchy theme there and uses its own by the desktop's preference, the designed fallback.
+- **The own dark theme's chosen tile** differs from an unchosen one by a 1.3:1 fill step and a hue shift of its border (1.5:1 between the two borders); its accent border is 6.3:1 on the ground, which is what WCAG asks. The owner accepted Dusk as built; no change.
+- **For later:** a typeface of the app's own (rule 7) and a theme-source setting stay after v1, as the design says.
+
+### Questions for the owner
+
+| # | From | Question | Recommendation |
+|---|---|---|---|
+| Q-UIX-1 | UIX-16 | Under two stock Omarchy themes, a chosen toggle's label (`--fg` on the selected fill, alpha 0.18 from `shell.toml`) is 4.35 and 4.38:1, under WCAG's 4.5. Should the app lower that alpha until the label reads? | **Answered on 2026-12-01** by the owner's rule (plan D12; D65): no, the selected fill keeps `shell.toml`'s alpha |
+| Q-UIX-2 | UIX-15 | D28 hangs every control from its title's top, so a title stands about 8 px above the text of the button group or dropdown beside it. Should those rows align the title's first line with the control's text instead, the switches and scales staying top-aligned as you asked? | **Answered on 2026-12-01** (plan D13): yes, the switches and scales staying top-aligned. Built as D68 |
+| Q-UIX-3 | UIX-01 to -03 | Confirm D56, the contrast floors that changed how hints look under every stock Omarchy theme, or revert it | **Answered on 2026-12-01** by the owner's rule: D56 isn't kept; it is withdrawn before it was built |
+| Q-UIX-4 | UIX-21 | Under an Omarchy theme the app frames a chosen mode tile or toggle in the theme's accent. Omarchy's own controls show a chosen state by a stronger fill and no border (`shell.toml` `[controls]`: `selected-border-width = 0`), and Omarchy's picture picker frames a chosen picture in the accent with the others in a faint foreground line (`[image-picker]`). Under your rule of 2026-12-01, which should the app show? (a) each kind as Omarchy draws it: a tile as its picture picker, a toggle as its controls; (b) Omarchy's controls for both, so the chosen mode differs from the others only by its fill and a missing outline (about 1.5:1 in a theme like nord); (c) the accent frame on both, as built | **Answered on 2026-12-01** (plan D13): (a), each kind as Omarchy draws it. Built as D67 |
+
+## 11. Git commit information
+
+On branch `phase-12-deep-review`, in the designer's order, each decision's design text first and its code with its tests next; the regenerated mockups go with their design commit. Nothing is pushed (the guideline, section 7).
+
+| Commit | Decision | Message |
+|---|---|---|
+| `3ba2945` | D57 | docs: Phase 12 UI/UX, the design draws the scales' marks, bar and focus ring in the theme's tokens |
+| `e038b47` | D57 | fix: Phase 12 UI/UX, the scales draw their marks, bar and focus ring in the theme's tokens |
+| `4ab3eda` | D58 | docs: Phase 12 UI/UX, the design draws GTK's own parts in the theme's tokens, and an Omarchy theme's tooltips and open list as it gives them |
+| `e37e98a` | D58 | fix: Phase 12 UI/UX, tooltips, the open list and the scrollbars draw in the theme's tokens, an Omarchy theme's from its own shell.toml |
+| `c95832e` | D59 | docs: Phase 12 UI/UX, the design rounds only a row of linked toggles' two outer corners |
+| `7039ef3` | D59 | fix: Phase 12 UI/UX, a row of linked toggles rounds only its two outer corners |
+| `1383664` | D60 | docs: Phase 12 UI/UX, the design announces Refreshed, a cooler banner and the lost reading to screen readers |
+| `a893ace` | D60 | fix: Phase 12 UI/UX, screen readers hear Refreshed, a cooler banner and the lost reading |
+| `185291f` | D61 | docs: Phase 12 UI/UX, the design names the Rotation and unit groups and describes the dimmed Use system theme switch |
+| `42d9d43` | D61 | fix: Phase 12 UI/UX, the Rotation and unit toggles are named groups and the dimmed Use system theme switch says why |
+| `ff47cf3` | D62 | docs: Phase 12 UI/UX, the design keeps three more texts from widening their control or column |
+| `14788c6` | D62 | fix: Phase 12 UI/UX, a long reason, notice or GPU label no longer widens its column or control |
+| `8c4e542` | D63 | docs: Phase 12 UI/UX, the design's text says what is built |
+| `7fa2584` | D63 | refactor: Phase 12 UI/UX, the stylesheet loses a rule no widget can match |
+| `9921659` | D65 | docs: Phase 12 UI/UX, the design and the spec show a system theme as it gives its colours, transparency and opacity |
+| `4b3b28c` | D65 | docs: Phase 12 UI/UX, three comments no longer say the disabled colour is weaker than any theme's muted |
+| `0bdb617` | D66 | docs: Phase 12 UI/UX, the design and the spec follow three of Omarchy's values the app replaced |
+| `3c72d72` | D66 | fix: Phase 12 UI/UX, an Omarchy theme's inactive see-through window and missing selection follow Omarchy's own values |
+| `62a5db4` | D67 | docs: Phase 12 UI/UX, the design draws a chosen tile and toggle under an Omarchy theme as Omarchy draws each kind |
+| `526e532` | D67 | fix: Phase 12 UI/UX, under an Omarchy theme a chosen tile and toggle look as Omarchy draws each kind |
+| `f0b9ae5` | D68 | docs: Phase 12 UI/UX, the design lines a row's title up with the text of the buttons or dropdown beside it |
+| `b688ad8` | D68 | fix: Phase 12 UI/UX, a row's title stands on the text of the buttons or dropdown beside it |
+| `fe9e5e9` | D64 | docs: Phase 12 UI/UX, the design lists a picture of every page and state, in both own themes and two Omarchy-like ones |
+| `8d73282` | D64 | test: Phase 12 UI/UX, a picture of every page and state, each with its pixel checks, in both own themes and two Omarchy-like ones |
+| `f54617e` | D67 | test: Phase 12 UI/UX, the chosen tile's fill matches an unchosen one's within one level per channel, as D67 asks |
+| this report's commit | — | docs: Phase 12 UI/UX, the review's report records what was built, how it was checked and the code's contrast figures |
+
+## 12. Official documentation and technical references
+
+All read on 2026-11-26 unless marked.
+
+- WCAG 2.2, Understanding 1.4.11 Non-text Contrast: <https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html> (inactive components exempt; state indicators need 3:1 against adjacent colours; hover treatments not required; no boundary required for a button its text identifies; focus indicator against the adjacent background).
+- WCAG 2.2, Understanding 4.1.3 Status Messages: <https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html> (a status message gives "the success or results of an action").
+- WCAG2ICT for WCAG 2.2: <https://www.w3.org/TR/wcag2ict-22/> (4.1.3 "applies directly as written"; Note 1: software not using markup still needs status messages exposed, "typically enabled through the use of accessibility services of the user agent or other platform software").
+- WCAG 2.2, Understanding 2.5.3 Label in Name: <https://www.w3.org/WAI/WCAG22/Understanding/label-in-name.html> (symbolic text is not a visible label; the name should start with the label as a best practice). The unit toggles' names "Celsius" and "Fahrenheit" for "°C" and "°F" stand.
+- WCAG 2.2, Understanding 2.3.1 Three Flashes or Below Threshold: <https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html> (a flash is a pair of opposing changes of 10 % or more; the area limit is 25 % of a 10° field, a 341 × 256 px rectangle at 1024 × 768).
+- WCAG 2.2, Understanding 2.4.11 Focus Not Obscured (Minimum): <https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html> (partial obscuring is allowed; the 1.5 s and 5 s notice at the panel's foot never hides a focused control entirely).
+- WCAG 2's relative luminance and contrast ratio: the formula as the design's tests implement it (<https://www.w3.org/TR/WCAG22/#dfn-relative-luminance>, not re-read today).
+- GTK 4, `gtk_accessible_announce` (since 4.14): <https://docs.gtk.org/gtk4/method.Accessible.announce.html>.
+- GTK 4, GtkScale, CSS nodes (`marks`, `mark`, `indicator`, `label`, `trough`, `highlight`, `slider`): <https://docs.gtk.org/gtk4/class.Scale.html>.
+- GTK 4, `GtkCssProvider:prefers-color-scheme` (since 4.20; the docs say it is for media queries and don't say it changes the built-in theme): <https://docs.gtk.org/gtk4/property.CssProvider.prefers-color-scheme.html>.
+- GTK's Default theme source, `gtk/theme/Default/_common.scss`, main branch: <https://github.com/GNOME/gtk/blob/main/gtk/theme/Default/_common.scss> (read through its raw file; GNOME's GitLab answered 406): scale marks `gtkalpha(currentColor, 0.55)`; `%scale_highlight` border and background in `$selected_bg_color`, transparent when disabled; `focus-ring("> trough", $offset: 10px)`; tooltips `transparentize(black, 0.2)` with white text; the overlay scrollbar slider `gtkalpha($fg_color, 0.4)`; dropdown rows in `$menu_selected_color`; `%linked_not_left` and `%linked_not_right`.
+- Omarchy's stock themes' `colors.toml` (23 of 24 folders) and its `shell.toml` template, Omarchy's own package files, read 2026-11-26 and named here by theme only.
+- **Read 2026-12-01:** GTK 4, CSS Overview: <https://docs.gtk.org/gtk4/css-overview.html> (`E:backdrop` corresponds to `GTK_STATE_FLAG_BACKDROP`; nothing on state propagation or on what `:root` matches); GTK 4, `GtkStateFlags`: <https://docs.gtk.org/gtk4/flags.StateFlags.html> (`GTK_STATE_FLAG_BACKDROP`: "Widget is in a background toplevel window"); GTK 4, CSS Properties: <https://docs.gtk.org/gtk4/css-properties.html> ("Starting with 4.16, GTK supports custom properties"; `:root` and `var()` since 4.16; inheritance not stated); libadwaita, CSS Variables: <https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/css-variables.html> (variables re-declared on `:root` or on one widget; inheritance not stated).
+- **Read 2026-12-01, Omarchy's own package files, by name:** `default/themed/shell.toml.tpl` (`[controls]`, `[popups]`, `[tooltip]`, `[menu]`, `[image-picker]`, `[hyprland]`), `omarchy-theme-set-templates` (`shell_gradient`), `default/hypr/helpers.lua` (`transparent_window`, `0.985 0.96`), `default/hypr/toggles/window-glassy.lua`, `default/hypr/workspace-modes.lua` (`1.0 override` on a floating workspace), the stock themes' `hyprland.lua` files (only kanagawa sets an opacity, for terminals) and the `colors.toml` keys of the 23 themes (every key the app reads, and `selection`, in all 23; no own `shell.toml`).
+- **Read 2026-12-01, for D67 and D68:** Omarchy's `[image-picker]` in its `shell.toml` template ("Carousel-style picker shown directly over the desktop, with no card surface or backdrop wash"; `selected-border` the accent at 1.0, `unselected-border` the foreground at 0.28; no width, no fill); GTK's source on its main branch, `gtk/ui/gtkdropdown.ui`: <https://github.com/GNOME/gtk/blob/main/gtk/ui/gtkdropdown.ui> (no child of the dropdown's button has a `valign`, so none is baseline-aligned) and `gtk/theme/Default/_common.scss` (a button's `min-height: 24px`, `min-width: 16px`, `padding: 4px 9px`; a text button's sides 16 px; nothing for `dropdown > button`); GTK 4, `GtkSizeGroup`: <https://docs.gtk.org/gtk4/class.SizeGroup.html> ("Generally, size groups don't interact well with widgets that trade height for width"; "GtkSizeGroup objects are referenced by each widget in the size group"); GTK 4, `GtkLabel:yalign`: <https://docs.gtk.org/gtk4/property.Label.yalign.html> ("The vertical alignment of the label text inside its size allocation", default 0.5). Whether GTK 4.24, the version installed, has the same template and rules is **unverified**; D68's geometry checks prove the result.
+- Earlier sources the design cites and this review relies on unchanged (not re-read today): WCAG 2.2 Understanding 2.5.8 (the switches' and knobs' spacing exception), 1.4.3 (the inactive-component exception), 2.2.2; GNOME HIG, keyboard and back button; libadwaita's disabled opacity.
+
+## Appendix A: coverage
+
+How each cell was checked: **S** a screenshot (file name), **C** the code, **K** a computed contrast (Appendix B), **T** an existing test, **N** a new screenshot test (section 7, D64). "✗" marks a defect, with its decision.
+
+### A1. OpenDeepCool's own themes, every page and state
+
+| Page or state | Dusk (dark) | Snowday (light) |
+|---|---|---|
+| How the theme is chosen; no desktop preference | C `theme_choice.rs` (no preference gives Dusk), T 48 cases | C (a light preference gives Snowday), T |
+| Header: title, gear (rest, pressed, insensitive, hidden), close | C `window.rs:196–219`, T `window.rs` header tests; K icon 11.0, pressed gear 4.0, insensitive gear 3.5 (exempt); no picture: N S-7 | C, T; K 8.6, 4.0, 2.5 (exempt); N S-7 |
+| Display page, tiles at rest, chosen tile | S `display-page.png` (first paint); K caption 11.0, chosen caption 7.0, tile border 4.2, chosen border 6.3 | S `light-display.png`; K caption on card 11.0, chosen frame 5.0 outside and 6.4 on the card, edge 1.27 (D53) |
+| Display, unavailable and lost reading | S `display-page.png` (flags, reasons; numbers are the first paint's, UIX-14); K reason line 6.9 | no picture: N S-1; K reason 5.0 |
+| Display, Music tiles live and still; reduced motion | C `display_page.rs`, `follow.rs`, T `live_tiles`; motion has no picture (mockups show a moment) | the same |
+| Configuration, Theme and Display cards | S `configuration-page.png` (state c: warning, switch insensitive; GPU row); K warning 5.6, hint 5.3 | S `light-configuration.png` (state c; no GPU row): N S-2; K 6.4, 6.5 |
+| Theme card, system theme followed (section disabled) | S `disabled-dark.png`; K disabled 2.8 (exempt), frame 2.8 | S `disabled-light.png`; K 3.1, 3.1 |
+| Theme card, own theme chosen (b) | C, T `theme_choice.rs`; no picture (S-10 shows it) | the same |
+| Linked toggles | S: inner corners rounded ✗ D59 | S `light-configuration.png`: ✗ D59 |
+| GPU row: one GPU, several, open list | S `configuration-startup.png` (one GPU: no row), `configuration-page.png` (several); open list: N S-8 | several: N S-2; list: N S-8 |
+| Music card: switch, scales | S `configuration-page.png`: marks 3.9 ✗, bar GTK blue ✗ (D57) | S `light-configuration.png`: marks 3.1 = disabled ✗, bar blue ✗ (D57) |
+| Startup card on the page: on, off, not fully on, starting, unknown, flip running, failures | C `startup.rs`, `boot.rs`, T `window.rs` boot tests; K warning note 5.6, info note 5.3, disabled switch exempt; no picture of the card: N S-3 | the same; K 6.4, 6.5; N S-3 |
+| Off screen ("is off", "isn't running") | S `off-screen.png` ("is off"); "isn't running": N S-4 | N S-4 |
+| Not available in this session | C, T; K text 6.5 on the ground: N S-5 | K 5.1: N S-5 |
+| Cooler banners (not connected, no access, sending fails) | C `banners.rs`, T; K text on tints 8.2–8.8, icons 3.6–5.2; not announced ✗ D60; N S-6 | K 6.9–7.1, icons 3.5–4.1; N S-6 |
+| Refreshed and refusal notice | C, T; K 8.9 on `--surface`; "Refreshed" not announced ✗ D60; long text ✗ D62 | K 11.0 |
+| Tooltips, list rows, scrollbars | C: GTK's built-in colours ✗ D58 | ✗ D58 |
+| Focus ring | C `app.css:169`; K 6.3 on the ground, 5.1 on a card; scale's second ring ✗ D57; no picture: N S-9 | K 5.0, 6.4; N S-9 |
+| Disabled look | S `disabled-dark.png`, C (D55) | S `disabled-light.png` |
+| Theme switch leaves nothing old | C `follow.rs:192–220` (provider reloaded, classes, preview and tiles redrawn); GTK's own parts ✗ D58; N S-10 | the same |
+| Window sizes, scrolling, not resizable | C `size.rs`, T `size.rs` (natural, capped, 640 × 480, not available small) | the same |
+| Window opacity: Opaque, Transparent, Glassy | C `window_style.rs`, T the window-style test; the own Transparent 0.985 in both window states (D65: no change) | the same |
+| Long text | C: max-width-chars on every wrapping label but three ✗ D62; N S-12, S-13 | the same |
+| Keyboard order and focus moves | C, T `window.rs` (page change focus), design Keyboard; AT-SPI can't type keys (decisions log D71) | the same |
+| Target sizes | C: icon buttons 32 × 32; switches 32 × 18 and knobs 16 px (WCAG 2.5.8 spacing exception, design); toggles, dropdown and tiles over 24 px tall (S) | the same |
+
+### A2. Omarchy's stock themes
+
+Every page draws from the same tokens, so for each theme the pages' contrast is the theme's row in Appendix B, checked **K** from its `colors.toml` and the template `shell.toml`, through the app's mapping (**C** `theme.rs:237–312`). No screenshot can show a stock theme (the tests may not read Omarchy's files: rules 12 and 14), so **N** S-8, S-10, S-11 and S-14 draw two made-up Omarchy-like themes, and D65's local check runs the 23 real files once. Under the owner's rule (D65) each theme's own contrast is what the app shows: the table lists, as facts, where a theme's own values are under WCAG's minimum, and none of it is changed. What changes for every theme is D57 (the marks become its `muted`, so they join the hints below), D58 (a tooltip and the open list take its `[tooltip]` and `[popups]`, GTK's other parts its tokens), D66 (Transparent's 0.96 while inactive) and D67 (a chosen tile framed in its `[image-picker]` colours, a chosen toggle filled without a border).
+
+| Theme | Pages where the theme's own values are under WCAG's minimum (as built) |
+|---|---|
+| catppuccin, ethereal, everforest, gruvbox, hackerman, kanagawa, lumon, retro-82, ristretto, solitude, starship, tokyo-night, vantablack, jade-horse | Hints, notes and reason lines on every page (Display reasons, the GPU and Theme lines, the off screen's and not-available's text, the dropdown notes), the hollow status dots, the scale marks (as built all but hackerman, starship and vantablack; after D57 all, as hints); everforest and gruvbox a chosen toggle's label at 4.35 and 4.38 (UIX-16) |
+| catppuccin-latte, flexoki-light, last-horizon, lupine, matte-black | The above, and the warning text (the lost-reading line under the preview, Start at boot's warning notes) |
+| miasma | The above, and the pressed gear's icon (2.57) |
+| nord | Hints and marks, and the pressed gear's icon (2.89) |
+| rose-pine | Hints, marks, warning text, and the accent on the card (focus ring, chosen border, on switch: 2.86) and on the pressed gear (2.41) |
+| white | Hints and marks, and the accent on the card (2.80) |
+| osaka-jade | No `colors.toml`: the app uses its own theme by the desktop's preference (C `ui/omarchy.rs`) |
+
+### A3. Layout checks
+
+| Check | How | Result |
+|---|---|---|
+| Spacing rhythm (2, 4, 6, 8, 10, 14, 18, 24; 26 and 36 in the column; 64 and 68 at the foot) | C `page.rs`, `config_page.rs`, `display_page.rs`, `window.rs`, `app.css`, against the design | As designed; the design said 8 px between status items, the code has 4 (D63 text) |
+| Type scale (1.73, 1.44, 1.2, 1, 0.83 em; weights 400 and 600) | C `app.css`, T `type_scale.rs`, S | As designed; marks' colour ✗ D57 |
+| Alignment: one column of controls; centred page titles; centred status rows (D25) | S `configuration-page.png` (controls start at one x), `display-page.png`, `off-screen.png` | As designed; titles above the text of button groups and the dropdown ✗ D68 (the owner's answer to Q-UIX-2) |
+| Sizes and targets | C, S | As designed (A1) |
+| Window at its minimum, capped and resized | C `size.rs`, T | Not resizable by design (D16); scrolls when capped |
+| Long text | C each label's `max-width-chars` and ellipsis | ✗ D62 (three labels) |
+| Live tiles and reduced motion | C `display_page.rs`, `follow.rs`, T | As designed; 2.2.2 by D5; 2.3.1 estimated below threshold |
+| Keyboard order and focus | C, T, design | As designed |
+| Dialogs | C | The app has none; the password dialog is the desktop's own |
+
+## Appendix B: contrast in every theme
+
+WCAG 2 ratios computed by hand, as built at `646d889`; the owner's rule of 2026-12-01 changes none of them, and D65's local check pins them from the code. On 2026-12-02 that check computed every figure from the code: 38 differed from the hand figures by one step in their last digit, and the table now gives the code's (section 9); no mark ✗ changed. The pairs: **1** `--fg` on `--bg` (the ground); **2** `--fg` on `--surface` (a card); **3** and **4** `--muted` on the ground and the card; **5** and **6** `--yellow` on the ground and the card (warning text); **7** and **8** `--accent` on the ground and the card (focus ring, chosen border, on switch); **9** `--accent` on the selected fill over the ground (the pressed gear); **10** a chosen tile's caption (`--fg` on the selected fill over the ground; on the card in Snowday, D53); **11** a chosen toggle's label (`--fg` on the selected fill over the card); **12** a lit against an unlit dot on the preview; **13** a control's border on the ground and on the card (the design's own 3:1 bar, not a WCAG need, UIX-17); **14** `--disabled` on the card (exempt, for D55's order); **15** the scale marks as GTK draws them (55 %; after D57 the marks are pair 4). Needs: text 4.5 (1–6, 10, 11, 15), non-text 3.0 (7–9, 12). ✗ marks a figure under its need. Omarchy's controls use the template's alphas (border 0.40, selected 0.18); the own themes their palettes'.
+
+| Theme | Mode | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **Dusk** | dark | 11.0 | 8.9 | 6.5 | 5.3 | 6.9 | 5.6 | 6.3 | 5.1 | 4.0 | 6.9 | 5.8 | 6.5 | 4.2 / 3.7 | 2.8 | 3.9 ✗ |
+| **Snowday** | light | 8.6 | 11.0 | 5.1 | 6.5 | 5.0 | 6.4 | 5.0 | 6.4 | 4.0 | 11.0 | 8.6 | 8.9 | 3.4 / 3.7 | 3.1 | 3.1 ✗ |
+| catppuccin | dark | 11.3 | 8.7 | 2.5 ✗ | 1.9 ✗ | 12.9 | 9.9 | 7.8 | 6.0 | 4.9 | 7.1 | 5.5 | 6.4 | 3.0 / 2.7 | 2.7 | 3.8 ✗ |
+| catppuccin-latte | light | 7.1 | 6.0 | 1.9 ✗ | 1.6 ✗ | 2.3 ✗ | 2.0 ✗ | 4.3 | 3.7 | 3.3 | 5.4 | 4.7 | 5.1 | 1.9 / 1.8 | 2.4 | 2.4 ✗ |
+| ethereal | dark | 13.7 | 11.9 | 4.9 | 4.25 ✗ | 10.9 | 9.5 | 5.6 | 4.9 | 3.8 | 9.2 | 7.6 | 9.0 | 3.0 / 2.96 | 2.95 | 4.4 ✗ |
+| everforest | dark | 7.4 | 6.4 | 1.6 ✗ | 1.35 ✗ | 6.8 | 5.9 | 5.7 | 5.0 | 3.8 | 4.9 | 4.35 ✗ | 5.0 | 2.5 / 2.3 | 2.3 | 3.1 ✗ |
+| flexoki-light | light | 18.6 | 15.0 | 2.0 ✗ | 1.6 ✗ | 2.3 ✗ | 1.9 ✗ | 6.4 | 5.1 | 4.3 | 12.6 | 10.2 | 11.7 | 2.6 / 2.5 | 3.95 | 3.95 ✗ |
+| gruvbox | dark | 8.2 | 6.4 | 2.3 ✗ | 1.8 ✗ | 6.7 | 5.3 | 5.9 | 4.7 | 4.0 | 5.4 | 4.38 ✗ | 5.0 | 2.5 / 2.3 | 2.3 | 3.1 ✗ |
+| hackerman | dark | 17.5 | 15.8 | 1.6 ✗ | 1.4 ✗ | 14.5 | 13.1 | 15.0 | 13.6 | 9.3 | 10.8 | 9.3 | 11.3 | 3.5 / 3.5 | 3.5 | 5.5 |
+| kanagawa | dark | 11.3 | 8.9 | 2.2 ✗ | 1.8 ✗ | 6.8 | 5.4 | 11.3 | 8.9 | 7.1 | 7.1 | 5.7 | 6.6 | 3.0 / 2.7 | 2.7 | 3.8 ✗ |
+| last-horizon | dark | 19.1 | 19.1 | 2.45 ✗ | 2.45 ✗ | 3.25 ✗ | 3.25 ✗ | 7.3 | 7.3 | 4.4 | 11.6 | 11.6 | 14.3 | 3.7 / 3.7 | 3.7 | 6.1 |
+| lumon | dark | 12.1 | 10.7 | 1.7 ✗ | 1.5 ✗ | 5.9 | 5.2 | 8.8 | 7.8 | 5.4 | 7.4 | 6.5 | 7.8 | 3.1 / 3.0 | 3.0 | 4.33 ✗ |
+| lupine | light | 15.4 | 14.8 | 2.6 ✗ | 2.5 ✗ | 4.65 | 4.45 ✗ | 4.8 | 4.6 | 3.4 | 10.8 | 10.3 | 11.7 | 2.4 / 2.4 | 3.6 | 3.6 ✗ |
+| matte-black | dark | 10.1 | 9.0 | 1.5 ✗ | 1.3 ✗ | 2.9 ✗ | 2.6 ✗ | 7.4 | 6.5 | 5.1 | 7.0 | 6.0 | 7.0 | 2.6 / 2.6 | 2.6 | 3.7 ✗ |
+| miasma | dark | 8.8 | 7.7 | 2.8 ✗ | 2.4 ✗ | 3.9 ✗ | 3.45 ✗ | 3.9 | 3.4 | 2.57 ✗ | 5.9 | 5.2 | 5.9 | 2.6 / 2.5 | 2.5 | 3.43 ✗ |
+| nord | dark | 9.2 | 7.4 | 1.7 ✗ | 1.4 ✗ | 8.0 | 6.4 | 4.6 | 3.7 | 2.89 ✗ | 5.8 | 4.8 | 5.6 | 2.8 / 2.6 | 2.5 | 3.5 ✗ |
+| retro-82 | dark | 13.4 | 11.7 | 2.95 ✗ | 2.6 ✗ | 6.3 | 5.4 | 9.3 | 8.1 | 5.9 | 8.5 | 7.3 | 8.7 | 3.1 / 3.0 | 3.0 | 4.45 ✗ |
+| ristretto | dark | 10.9 | 9.3 | 2.8 ✗ | 2.4 ✗ | 9.9 | 8.5 | 6.3 | 5.4 | 3.9 | 6.8 | 5.8 | 6.8 | 3.0 / 2.8 | 2.8 | 4.0 ✗ |
+| rose-pine | light | 6.7 | 6.1 | 1.5 ✗ | 1.35 ✗ | 2.05 ✗ | 1.9 ✗ | 3.1 | 2.86 ✗ | 2.41 ✗ | 5.1 | 4.7 | 5.1 | 1.9 / 1.8 | 2.4 | 2.4 ✗ |
+| solitude | dark | 11.6 | 11.6 | 2.2 ✗ | 2.2 ✗ | 13.4 | 13.4 | 4.7 | 4.7 | 3.1 | 7.7 | 7.7 | 9.1 | 2.8 / 2.8 | 2.8 | 4.24 ✗ |
+| starship | dark | 15.6 | 12.8 | 5.2 | 4.27 ✗ | 10.7 | 8.8 | 8.3 | 6.8 | 4.8 | 9.1 | 7.4 | 8.9 | 3.6 / 3.36 | 3.35 | 5.0 |
+| tokyo-night | dark | 8.1 | 6.9 | 1.9 ✗ | 1.6 ✗ | 8.5 | 7.3 | 6.8 | 5.8 | 4.7 | 5.7 | 4.8 | 5.4 | 2.4 / 2.3 | 2.3 | 3.1 ✗ |
+| vantablack | dark | 21.0 | 17.4 | 4.9 | 4.05 ✗ | 13.3 | 11.1 | 6.3 | 5.2 | 4.1 | 13.6 | 9.9 | 12.2 | 3.7 / 3.8 | 3.8 | 6.0 |
+| white | light | 21.0 | 11.5 | 3.95 ✗ | 2.2 ✗ | 8.9 | 4.9 | 5.1 | 2.80 ✗ | 3.3 | 13.8 | 7.8 | 8.9 | 2.85 / 2.6 | 4.0 | 4.0 ✗ |
+| jade-horse | dark | 13.1 | 10.0 | 4.0 ✗ | 3.1 ✗ | 9.4 | 7.2 | 8.5 | 6.5 | 5.1 | 7.8 | 6.1 | 7.2 | 3.3 / 2.96 | 2.95 | 4.2 ✗ |
+| osaka-jade | — | no `colors.toml`: the app's own theme is used | | | | | | | | | | | | | | |
+
+**D55's order** (disabled weaker than a hint, pair 14 under pair 4): holds in both own themes and in 4 of the 23 stock themes (ethereal, starship, vantablack, jade-horse), and is reversed in the other 19 by the theme's own `muted`. Under the owner's rule nothing changes (D65): the disabled look keeps its other signals, its text stays weaker than the live text in every theme (pair 14 under pair 2), and the three code comments that claimed the order for every theme are corrected.
+
+## Appendix C: design text corrected (D63)
+
+In `docs/design/settings-app.md`, by the designer, on 2026-11-26: the meaning of "decisions log Dnn" (above the decisions table); D36's status items (4 px apart, 8 px between a dot and its words); Size and scrolling (the widest page is the Music group's rows of five, about as wide as Load's six; the feedback label's overlay around `pages`; no terminal commands; three more labels in the text-width table); the Display page bar (title centred, D30) and its width; the scale knobs' "Found and not changed" (the cause is the stock border, D57); the switches' placement and Start at boot's row (`valign` start, D28; no "Turning on…" lines, D27); the off screen's width and its session without a card (no terminal commands); the states table and the coverage check (no commands under a failed or unknown switch); `--selection` (nothing selects text since D48), `--radius` and the type table (no command box); the contrast table's row 15; the Tab order (no banner button) and the switches' keyboard line (no Copy button); the token count (31); the flash estimate; the scales' marks, bar and ring (D57); GTK's own parts (D58); the linked toggles (D59); the announcements (D60); the names table (D61); the screenshot list (D64).
+
+On 2026-12-01, after the owner's rule: D56's row, its answers and every passage that relied on it (the token bullet, the coverage row, the screenshot list, Task 63's "Found and not changed", the Theme card's note on the disabled order) now say it was withdrawn before it was built; D57, D58 and D64 revised, D65 and D66 added, with the answers of 2026-12-01; the token table (the tooltip, popup-card and backdrop tokens; `--surface`'s and `--muted`'s rows; a missing `selection`'s alpha), the opacity tables (Transparent's inactive 0.96; the open list and tooltips under an Omarchy theme) and "How it's applied" (the owner's rule). Two citations of "decisions log D56" in the tiles' paragraph and in "An unavailable tile" were not slips: they cite Phase 10's decisions file, whose D56 is "How a tile's dots are coloured". They now cite D55 first and name Phase 10's file in full, so nobody reads them as this table's withdrawn D56.
+
+Later on 2026-12-01, after the owner's answers (plan D13): D67 and D68 added, and D28's row, D65's (the rule's scope) and D66's (the chosen border no longer unfollowed) amended; the 2026-11-26 answers (all four questions answered) and the 2026-12-01 answers (the check table, the owner's answers, the unverified points, the sources); the Display page's tiles (the chosen tile and the tiles at rest under an Omarchy theme), the Rows section (D68's paragraph and its table of offsets), the token table (`--ctl-selected-border`, `--pick-selected`, `--pick-unselected`; 45 tokens), the window classes (`omarchy`), "How it's applied" (the scope), the screenshot list and the coverage table.
