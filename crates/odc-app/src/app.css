@@ -390,7 +390,9 @@ tooltip.background {
   background-color: var(--tip-bg);
   background-clip: border-box;
   color: var(--tip-fg);
-  border: 1px solid var(--tip-border);
+  border-style: solid;
+  border-width: var(--tip-border-width);
+  border-color: var(--tip-border);
   border-radius: var(--radius-box);
 }
 

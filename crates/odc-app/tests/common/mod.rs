@@ -717,6 +717,29 @@ unselected-border-alpha = 0.28
 }
 
 /// A made-up Omarchy-like theme's tokens, read as the app reads a theme, with no problem.
+/// The value a made-up theme's file text gives `key`, the first time the key appears (in a
+/// `shell.toml`, `[controls]` comes first), its quotes removed.
+fn given_text<'a>(text: &'a str, key: &str) -> &'a str {
+    text.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            (name.trim() == key).then(|| value.trim().trim_matches('"'))
+        })
+        .unwrap_or_else(|| panic!("no {key}"))
+}
+
+/// A made-up theme's colour as its file text gives it.
+pub fn given(text: &str, key: &str) -> Rgb {
+    let hex = given_text(text, key).strip_prefix('#').expect("a colour");
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex");
+    Rgb([byte(0), byte(2), byte(4)])
+}
+
+/// A made-up theme's alpha as its file text gives it.
+pub fn given_alpha(text: &str, key: &str) -> f64 {
+    given_text(text, key).parse().expect("a number")
+}
+
 pub fn faint(dark: bool) -> Tokens {
     let colors = if dark {
         FAINT_DARK_COLORS

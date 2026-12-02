@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 18] = [
+const CHECKS: [(&str, Check); 19] = [
     ("the_rows_sit_left_with_their_controls_in_one_column", rows),
     ("every_control_asks_for_its_call", calls),
     (
@@ -64,6 +64,10 @@ const CHECKS: [(&str, Check); 18] = [
     ),
     ("the_page_s_end_with_the_startup_card", configuration_end),
     ("keyboard_focus_shows_on_every_kind_of_control", focus_rings),
+    (
+        "omarchy_s_own_fallbacks_and_a_given_pressed_colour_and_state_widths",
+        fallbacks_configuration,
+    ),
     ("the_page_saved_as_a_picture", picture_file),
 ];
 
@@ -1026,6 +1030,139 @@ fn descendant<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
 /// `fg` at `alpha` over `bg`, as the renderer blends it.
 fn over(fg: Rgb, bg: Rgb, alpha: f64) -> Rgb {
     odc_app::theme::blend(fg, bg, alpha)
+}
+
+// What Omarchy's shell reads in `shell.toml` and how it falls back (design, D64, S-15; D70), in the
+// third made-up Omarchy-like theme, on the Configuration page with two GPUs, each ±2 per channel:
+// (3) an unchosen Rotation toggle in GTK's pressed state is filled with the theme's
+// `pressed-color` at `pressed-fill-alpha` over the card, half way between its label and its top;
+// (4) one in the hover state has no outline, its border's pixels the hover fill over the card,
+// and with keyboard focus shown on it none either, its border's pixels the focus fill over the
+// card, with D69's ring 2 px outside; (5) the open list's card has a 2 px border in the accent,
+// the list's own fallback at the normal width, and its background 2 px inside. Saved for a person
+// to look at: the page, and the open list, which GTK draws on a surface of its own.
+fn fallbacks_configuration(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let root = window.widget().clone();
+    let look = Look::Fallbacks;
+    let t = look.tokens();
+    let (shell, colours) = (common::FALLBACK_SHELL, common::FAINT_DARK_COLORS);
+    let card = common::given(colours, "lighter_background");
+    look.show(&window, two_gpus());
+    WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+    window.config_page().scroller().vadjustment().set_value(0.0);
+    run_for(Duration::from_millis(300));
+    let place = |widget: &gtk::Widget| widget.compute_bounds(&root).expect("a place");
+    let between = |picture: &Picture, toggle: &gtk::Widget| {
+        let (box_at, label) = (
+            place(toggle),
+            place(&toggle.first_child().expect("its label")),
+        );
+        picture.at(
+            (box_at.x() + box_at.width() / 2.0) as i32,
+            ((box_at.y() + label.y()) / 2.0) as i32,
+        )
+    };
+    let border_rows = |picture: &Picture, toggle: &gtk::Widget| {
+        let b = place(toggle);
+        [0, 1].map(|dy| picture.at((b.x() + b.width() / 2.0) as i32, b.y() as i32 + dy))
+    };
+    let draw = || {
+        run_for(Duration::from_millis(150));
+        let renderer = Renderer::new();
+        Picture::of(&renderer.0, &root)
+    };
+    // (3) Pressed.
+    let pressed = find::<gtk::Widget>(&window, "Rotation 90°");
+    pressed.set_state_flags(gtk::StateFlags::ACTIVE, false);
+    let want = over(
+        common::given(shell, "pressed-color"),
+        card,
+        common::given_alpha(shell, "pressed-fill-alpha"),
+    );
+    let px = between(&draw(), &pressed);
+    assert!(
+        near(px, want),
+        "(3): the pressed toggle is {px:?}, not `pressed-color` at its alpha over the card, {want:?}"
+    );
+    pressed.unset_state_flags(gtk::StateFlags::ACTIVE);
+    // (4) Hovered, then focused with focus shown.
+    let other = find::<gtk::Widget>(&window, "Rotation 180°");
+    other.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+    let hover = over(
+        common::given(shell, "hover-cursor-color"),
+        card,
+        common::given_alpha(shell, "hover-cursor-fill-alpha"),
+    );
+    for (row, px) in border_rows(&draw(), &other).into_iter().enumerate() {
+        assert!(
+            near(px, hover),
+            "(4): the hovered toggle's border, row {row}, is {px:?}, not its fill {hover:?}"
+        );
+    }
+    other.unset_state_flags(gtk::StateFlags::PRELIGHT);
+    common::ring_alone(&window, &other, t.accent, "(4): the focused toggle");
+    let focus = over(
+        common::given(shell, "focus-color"),
+        card,
+        common::given_alpha(shell, "focus-fill-alpha"),
+    );
+    let renderer = Renderer::new();
+    let picture = Picture::of(&renderer.0, &root);
+    for (row, px) in border_rows(&picture, &other).into_iter().enumerate() {
+        assert!(
+            near(px, focus),
+            "(4): the focused toggle's border, row {row}, is {px:?}, not its fill {focus:?}"
+        );
+    }
+    print!(
+        "{}; ",
+        save_png(&renderer.0, &root, "omarchy-fallbacks-configuration").display()
+    );
+    drop(renderer);
+    root.set_focus_visible(false);
+    // (5) The open list.
+    let dropdown = window.config_page().gpu().widget().clone();
+    dropdown.emit_by_name::<()>("activate", &[]);
+    run_for(Duration::from_millis(400));
+    let popover = descendant::<gtk::Popover>(dropdown.upcast_ref()).expect("a popover");
+    assert!(popover.is_mapped(), "the list opened");
+    let renderer = Renderer::new();
+    let picture = Picture::of(&renderer.0, &popover);
+    let contents = part(popover.upcast_ref(), "contents", &popover);
+    let x = (contents.x() + contents.width() / 2.0) as i32;
+    let accent = common::given(colours, "accent");
+    for dy in [0, 1] {
+        let px = picture.at(x, contents.y() as i32 + dy);
+        assert!(
+            near(px, accent),
+            "(5): the list's border, row {dy}, is {px:?}, not the accent {accent:?}"
+        );
+    }
+    let inside = picture.at(x, contents.y() as i32 + 2);
+    let background = given_popups_background();
+    assert!(
+        near(inside, background),
+        "(5): 2 px inside the list's top is {inside:?}, not its background {background:?}"
+    );
+    print!(
+        "{}; ",
+        save_png(&renderer.0, &popover, "omarchy-fallbacks-gpu-list").display()
+    );
+    popover.popdown();
+    run_for(Duration::from_millis(200));
+    drop(renderer);
+    close(window);
+}
+
+/// The third made-up theme's `[popups]` `background`, given in its section (the first
+/// `background` of the file is the tooltip's, alike in that theme).
+fn given_popups_background() -> Rgb {
+    let section = common::FALLBACK_SHELL
+        .split("[popups]")
+        .nth(1)
+        .expect("a [popups] section");
+    common::given(section, "background")
 }
 
 // GTK's own parts in the theme's tokens (design, D58). The open GPU list, its popover drawn on its

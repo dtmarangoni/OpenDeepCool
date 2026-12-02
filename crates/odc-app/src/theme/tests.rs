@@ -100,6 +100,7 @@ const ROOT: &str = "\
   --tip-bg: rgba(42, 44, 42, 0.97);
   --tip-fg: #f0e8d8;
   --tip-border: rgba(228, 220, 203, 0.4);
+  --tip-border-width: 1px;
   --pop-bg: rgba(38, 40, 38, 0.9);
   --pop-fg: #ece4d3;
   --pop-border: rgba(192, 128, 64, 0.6);
@@ -209,8 +210,10 @@ fn each_missing_colour_takes_the_default_s_and_names_its_key() {
 }
 
 /// Each `[controls]` key.
-const CONTROL_KEYS: [&str; 19] = [
+const CONTROL_KEYS: [&str; 21] = [
     "selected-border-width",
+    "hover-cursor-border-width",
+    "focus-border-width",
     "normal-color",
     "normal-fill-alpha",
     "normal-border",
@@ -242,11 +245,16 @@ fn each_missing_control_key_takes_its_default_and_names_it() {
             Some(COLORS),
             Some(&in_section(SHELL, "controls", key, None)),
         );
+        // A state's width takes the width before it in Omarchy's chain (D70); every other key
+        // the default theme's value.
+        let used = match key {
+            "hover-cursor-border-width" => "`normal-border-width`",
+            "focus-border-width" => "`hover-cursor-border-width`",
+            _ => "the default theme's value",
+        };
         assert_eq!(
             got.problems,
-            [format!(
-                "shell.toml: `{key}` is missing; the default theme's value is used"
-            )],
+            [format!("shell.toml: `{key}` is missing; {used} is used")],
             "{key}"
         );
         let c = got.tokens.controls;
@@ -569,6 +577,10 @@ fn the_own_themes_draw_a_tooltip_and_the_open_list_as_a_card() {
             }
         }
         assert!(root.contains("--pop-border-width: 1px;"));
+        // D70 changes nothing in the own themes: the tooltip's width 1 px, the controls as the
+        // palette gives them (the pressed fill in the foreground, the hover and focus borders).
+        assert!(root.contains("--tip-border-width: 1px;"), "dark {dark}");
+        assert_eq!(t.controls, default_controls(p.fg, p), "dark {dark}");
     }
 }
 
@@ -605,9 +617,10 @@ fn an_omarchy_theme_s_tooltip_and_open_list_are_its_own() {
     );
 }
 
-// Each missing key of [tooltip] and [popups] takes what Omarchy's template writes there, in this
-// theme's own colours, and the journal names it (design, D58): the theme's background and
-// foreground, the [hyprland] border the template names, an alpha of 1.0.
+// Each missing key of [tooltip] and [popups] takes what Omarchy's shell falls back to, in this
+// theme's own colours, and the journal names it (design, D58; D70): the theme's background and
+// foreground, for the border the foreground (a tooltip) or the accent (the list), an alpha of
+// 1.0.
 #[test]
 fn each_missing_tooltip_or_list_key_takes_the_template_s_value_and_names_it() {
     type Get = fn(&Tokens) -> Rgba;
@@ -650,8 +663,8 @@ fn each_missing_tooltip_or_list_key_takes_the_template_s_value_and_names_it() {
             "tooltip",
             "border",
             tip_border,
-            rgba(FG.0, gradient * 0.5),
-            "`hyprland.active-border-foreground`",
+            rgba(FG.0, 0.5),
+            "the theme's foreground",
         ),
         (
             "tooltip",
@@ -686,7 +699,7 @@ fn each_missing_tooltip_or_list_key_takes_the_template_s_value_and_names_it() {
             "border",
             pop_border,
             rgba([0xd9, 0xa3, 0x5b], 0.6),
-            "`hyprland.active-border`",
+            "the theme's accent",
         ),
         (
             "popups",
@@ -720,8 +733,7 @@ fn each_missing_tooltip_or_list_key_takes_the_template_s_value_and_names_it() {
     assert_eq!(
         got.problems,
         [
-            "shell.toml: `popups.border` = \"hyprland.nope\" isn't accepted; \
-          `hyprland.active-border` is used"
+            "shell.toml: `popups.border` = \"hyprland.nope\" isn't accepted; the theme's accent is used"
         ]
     );
     let shell = in_section(SHELL, "tooltip", "text", Some("\"white\""));
@@ -741,8 +753,7 @@ fn each_missing_tooltip_or_list_key_takes_the_template_s_value_and_names_it() {
           the theme's foreground is used"
         ]
     );
-    // A missing section: one line, every key its fallback, the list's border the accent's
-    // [hyprland] border.
+    // A missing section: one line, every key its fallback, the list's border the accent.
     for section in ["tooltip", "popups"] {
         let got = theme(Some(COLORS), Some(&without_section(SHELL, section)));
         assert_eq!(
@@ -810,8 +821,170 @@ fn a_tooltip_and_the_open_list_s_card_use_only_their_own_tokens() {
                 "{selectors:?} uses --{name}"
             );
         }
+        // The tooltip's border takes its own width (D70).
+        if selectors.iter().any(|s| s == "tooltip") {
+            assert!(
+                body.contains("border-width: var(--tip-border-width)"),
+                "{selectors:?}: {body}"
+            );
+        }
     }
     assert!(seen >= 3, "the tooltip's and the card's rules: {seen}");
+}
+
+// The pressed fill (design, D70): a given `pressed-color` at `pressed-fill-alpha`, with the
+// colour's own alpha; without one, `normal-color` at the alpha (decisions log D32, until the owner
+// answers Q-UIX-5), never the hover colour, and no problem line, as Omarchy's template writes
+// none. A colour the reader refuses is named and leaves the normal colour.
+#[test]
+fn a_given_pressed_colour_fills_a_pressed_control() {
+    // A hover colour other than the normal one, so the two can't be confused.
+    let shell = in_section(SHELL, "controls", "hover-cursor-color", Some("\"#a0b0c0\""));
+    let got = theme(Some(COLORS), Some(&shell));
+    assert!(got.problems.is_empty(), "{:?}", got.problems);
+    assert!(same(got.tokens.controls.pressed_fill, rgba(FG.0, 0.22)));
+    for (value, want) in [
+        ("\"#c05040\"", rgba([0xc0, 0x50, 0x40], 0.22)),
+        ("\"rgba(c05040cc)\"", rgba([0xc0, 0x50, 0x40], 0.8 * 0.22)),
+    ] {
+        let shell = in_section(&shell, "controls", "pressed-color", Some(value));
+        let got = theme(Some(COLORS), Some(&shell));
+        assert!(got.problems.is_empty(), "{value}: {:?}", got.problems);
+        assert!(
+            same(got.tokens.controls.pressed_fill, want),
+            "{value}: {:?}",
+            got.tokens.controls.pressed_fill
+        );
+    }
+    let refused = in_section(&shell, "controls", "pressed-color", Some("\"white\""));
+    let got = theme(Some(COLORS), Some(&refused));
+    assert!(same(got.tokens.controls.pressed_fill, rgba(FG.0, 0.22)));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `pressed-color` = \"white\" isn't accepted; `normal-color` is used"]
+    );
+}
+
+// A state's width as on or off (design, D70): 0 on every side writes that state's border at
+// alpha 0; a missing focus width takes the hover width and a missing hover width the normal
+// width, Omarchy's chain, each named; any other width changes nothing.
+#[test]
+fn a_hover_or_focus_width_of_0_drops_that_border() {
+    let whole = theme(Some(COLORS), Some(SHELL)).tokens.controls;
+    let gone = |c: Rgba| Rgba { alpha: 0.0, ..c };
+    let shell = in_section(SHELL, "controls", "hover-cursor-border-width", Some("0"));
+    let shell = in_section(&shell, "controls", "focus-border-width", None);
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `focus-border-width` is missing; `hover-cursor-border-width` is used"]
+    );
+    let c = got.tokens.controls;
+    assert!(same(c.hover_border, gone(whole.hover_border)), "{c:?}");
+    assert!(same(c.focus_border, gone(whole.focus_border)), "{c:?}");
+    let shell = in_section(SHELL, "controls", "focus-border-width", Some("0"));
+    let got = theme(Some(COLORS), Some(&shell));
+    assert!(got.problems.is_empty(), "{:?}", got.problems);
+    let c = got.tokens.controls;
+    assert!(same(c.hover_border, whole.hover_border));
+    assert!(same(c.focus_border, gone(whole.focus_border)));
+    for key in ["hover-cursor-border-width", "focus-border-width"] {
+        let shell = in_section(SHELL, "controls", key, Some("\"0 1 0 0\""));
+        let got = theme(Some(COLORS), Some(&shell));
+        assert!(got.problems.is_empty(), "{key}: {:?}", got.problems);
+        assert_eq!(got.tokens.controls, whole, "{key}");
+    }
+    let shell = in_section(SHELL, "controls", "normal-border-width", Some("0"));
+    let shell = in_section(&shell, "controls", "hover-cursor-border-width", None);
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `hover-cursor-border-width` is missing; `normal-border-width` is used"]
+    );
+    let c = got.tokens.controls;
+    assert!(same(c.hover_border, gone(whole.hover_border)));
+    assert!(same(c.focus_border, whole.focus_border));
+}
+
+// The tooltip's border width (design, D70): `[tooltip]` `border-width` as a number, CSS's four
+// sides and a per-side key; without one, the normal width and at least 1 px on each side, as
+// Omarchy's button tooltips; no problem either way, as Omarchy's template writes none.
+#[test]
+fn the_tooltip_s_width_is_the_theme_s_or_the_normal_one() {
+    for (key, value, want) in [
+        ("border-width", "3", "3px"),
+        ("border-width", "\"2 1\"", "2px 1px 2px 1px"),
+        ("border-width-left", "4", "1px 1px 1px 4px"),
+    ] {
+        let got = theme(
+            Some(COLORS),
+            Some(&in_section(SHELL, "tooltip", key, Some(value))),
+        );
+        assert!(got.problems.is_empty(), "{key}: {:?}", got.problems);
+        assert_eq!(token(&got.tokens.root(), "tip-border-width"), want, "{key}");
+    }
+    for (normal, want) in [("1", "1px"), ("2", "2px"), ("0", "1px")] {
+        let shell = in_section(SHELL, "controls", "normal-border-width", Some(normal));
+        let got = theme(Some(COLORS), Some(&shell));
+        assert!(got.problems.is_empty(), "{normal}: {:?}", got.problems);
+        assert_eq!(
+            token(&got.tokens.root(), "tip-border-width"),
+            want,
+            "{normal}"
+        );
+    }
+}
+
+// A list without `border-width` takes the normal width as read, its four sides, as Omarchy's
+// dropdowns (design, D70); no problem.
+#[test]
+fn the_open_list_s_width_falls_back_to_the_normal_one() {
+    for (normal, want) in [
+        ("1", "1px"),
+        ("2", "2px"),
+        ("\"1 2 3 4\"", "1px 2px 3px 4px"),
+    ] {
+        let shell = in_section(SHELL, "controls", "normal-border-width", Some(normal));
+        let got = theme(Some(COLORS), Some(&shell));
+        assert!(got.problems.is_empty(), "{normal}: {:?}", got.problems);
+        let root = got.tokens.root();
+        assert_eq!(token(&root, "pop-border-width"), want, "{normal}");
+        assert_eq!(
+            token(&root, "pop-border-width"),
+            token(&root, "ctl-normal-border-width"),
+            "{normal}"
+        );
+    }
+}
+
+// Without a `border`, the list's is the theme's accent and the tooltip's its foreground, each at
+// its `border-alpha`: Omarchy's shell's own defaults, even where [hyprland] has borders (design,
+// D70). Omarchy's template writes both keys, so each missing one is named.
+#[test]
+fn a_missing_list_or_tooltip_border_is_the_accent_or_the_foreground() {
+    // [hyprland] borders other than the accent and the foreground, so neither can stand in.
+    let shell = in_section(SHELL, "hyprland", "active-border", Some("\"#123456\""));
+    let shell = in_section(
+        &shell,
+        "hyprland",
+        "active-border-foreground",
+        Some("\"#654321\""),
+    );
+    let shell = in_section(&shell, "tooltip", "border", None);
+    let shell = in_section(&shell, "popups", "border", None);
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `tooltip.border` is missing; the theme's foreground is used",
+            "shell.toml: `popups.border` is missing; the theme's accent is used"
+        ]
+    );
+    assert!(same(
+        got.tokens.popups.border,
+        rgba(got.tokens.accent.0, 0.6)
+    ));
+    assert!(same(got.tokens.tooltip.border, rgba(FG.0, 0.5)));
 }
 
 // The chosen state under an Omarchy theme (design, D67): [image-picker]'s selected and

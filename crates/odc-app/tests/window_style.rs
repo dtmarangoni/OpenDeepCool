@@ -16,7 +16,7 @@ use odc_app::theme::Tokens;
 use odc_ipc::{State, WindowCorners, WindowOpacity};
 
 use common::{
-    Check, Look, Picture, Renderer, base, close, distance, find_label, near as colour_near,
+    Check, Look, Picture, Renderer, base, close, distance, find_label, given, near as colour_near,
     nearest, run_for, save_png, shown, strongest,
 };
 use odc_app::theme::{Rgb, Rgba};
@@ -889,21 +889,6 @@ fn omarchy_fallbacks(app: &gtk::Application) {
     );
     drop(renderer);
     close(window);
-}
-
-/// A made-up theme's colour as its `colors.toml` text gives it.
-fn given(colors: &str, key: &str) -> Rgb {
-    let line = colors
-        .lines()
-        .find(|line| line.starts_with(&format!("{key} = ")))
-        .expect(key);
-    let hex = line
-        .split('"')
-        .nth(1)
-        .and_then(|h| h.strip_prefix('#'))
-        .expect("a colour");
-    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex");
-    Rgb([byte(0), byte(2), byte(4)])
 }
 
 /// Whether a text's strongest pixel is `want`, ±3 per channel (design, D64, S-11).

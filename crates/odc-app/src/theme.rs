@@ -364,8 +364,9 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     let read = controls(shell.as_ref(), fg, p, &mut problems);
     let controls = read.controls;
     let own = OwnColours { bg, fg, accent };
-    let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, &mut problems);
-    let popups = flyout(shell.as_ref(), Flyout::Popups, own, &mut problems);
+    let width = controls.normal_border_width;
+    let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, width, &mut problems);
+    let popups = flyout(shell.as_ref(), Flyout::Popups, own, width, &mut problems);
     let (pick_selected, pick_unselected) = picker(shell.as_ref(), own, &mut problems);
     let chosen = Chosen {
         pick_selected,
@@ -457,7 +458,36 @@ fn controls(
     let focus_border = read.colour("focus-border", fg);
     let selected = read.colour("selected-color", fg);
     let selected_border = read.colour("selected-border", fg);
+    // The pressed fill (D70): a given `pressed-color`; without one, `normal-color`, as decisions
+    // log D32 chose, until the owner answers Q-UIX-5. Omarchy's template writes none, so a
+    // missing one is no problem.
+    let pressed = read.optional_colour("pressed-color").unwrap_or(normal);
     let d = defaults;
+    let normal_width = read.widths("normal-border-width", d.normal_border_width);
+    // A state's width, followed as on or off (D70): 0 on every side drops that state's border,
+    // written at alpha 0 and drawn at the normal width, so nothing moves; any other width is the
+    // normal width too. Missing, hover takes the normal width and focus the hover width, Omarchy's
+    // chain (its shell's `Style.qml`).
+    let hover_width = read.widths_or(
+        "hover-cursor-border-width",
+        normal_width,
+        "`normal-border-width`",
+    );
+    let focus_width = read.widths_or(
+        "focus-border-width",
+        hover_width,
+        "`hover-cursor-border-width`",
+    );
+    let unless_off = |border: Rgba, width: Widths| {
+        if width.0.iter().all(|w| *w == 0.0) {
+            Rgba {
+                alpha: 0.0,
+                ..border
+            }
+        } else {
+            border
+        }
+    };
     let normal_border_alpha = read.alpha("normal-border-alpha", d.normal_border.alpha);
     let selected_border =
         selected_border.times(read.alpha("selected-border-alpha", d.selected_border.alpha));
@@ -467,15 +497,20 @@ fn controls(
     let controls = Controls {
         normal_fill: normal.times(read.alpha("normal-fill-alpha", d.normal_fill.alpha)),
         normal_border: normal_border.times(normal_border_alpha),
-        normal_border_width: read.widths("normal-border-width", d.normal_border_width),
+        normal_border_width: normal_width,
         hover_fill: hover.times(read.alpha("hover-cursor-fill-alpha", d.hover_fill.alpha)),
-        hover_border: hover_border
-            .times(read.alpha("hover-cursor-border-alpha", d.hover_border.alpha)),
+        hover_border: unless_off(
+            hover_border.times(read.alpha("hover-cursor-border-alpha", d.hover_border.alpha)),
+            hover_width,
+        ),
         focus_fill: focus.times(read.alpha("focus-fill-alpha", d.focus_fill.alpha)),
-        focus_border: focus_border.times(read.alpha("focus-border-alpha", d.focus_border.alpha)),
+        focus_border: unless_off(
+            focus_border.times(read.alpha("focus-border-alpha", d.focus_border.alpha)),
+            focus_width,
+        ),
         selected_fill: selected.times(read.alpha("selected-fill-alpha", d.selected_fill.alpha)),
         selected_border,
-        pressed_fill: normal.times(read.alpha("pressed-fill-alpha", d.pressed_fill.alpha)),
+        pressed_fill: pressed.times(read.alpha("pressed-fill-alpha", d.pressed_fill.alpha)),
     };
     ReadControls {
         controls,
@@ -566,6 +601,22 @@ impl Reader<'_> {
         }
     }
 
+    /// A colour key Omarchy's template doesn't write (D70): `None`, and no problem, when it is
+    /// missing; `None` with its problem line, `normal-color` standing in, when it isn't a colour.
+    fn optional_colour(&mut self, key: &str) -> Option<Rgba> {
+        let value = self.section.get(key)?;
+        let parsed = value.as_str().and_then(parse_colour);
+        if parsed.is_none() {
+            self.problems.push(missing_or_bad(
+                "shell.toml",
+                key,
+                Some(value),
+                "`normal-color`",
+            ));
+        }
+        parsed
+    }
+
     fn alpha(&mut self, key: &str, default: f64) -> f64 {
         match self.section.get(key) {
             None => {
@@ -581,18 +632,28 @@ impl Reader<'_> {
         }
     }
 
+    /// A border width, the default theme's when it is missing or rejected.
+    fn widths(&mut self, key: &str, default: Widths) -> Widths {
+        self.widths_or(key, default, "the default theme's value")
+    }
+
     /// A border width: one to four widths, CSS's four sides (`N`, `"Y X"`, `"T X B"`,
     /// `"T R B L"`), then the per-side keys `<key>-top` and so on over them, as `shell.toml`'s
-    /// own comment describes.
-    fn widths(&mut self, key: &str, default: Widths) -> Widths {
+    /// own comment describes; `fallback`, named `used` in the problem line, when it is missing or
+    /// rejected.
+    fn widths_or(&mut self, key: &str, fallback: Widths, used: &str) -> Widths {
         let mut widths = match self.section.get(key) {
             None => {
-                self.note_missing(key);
-                default
+                if !self.quiet {
+                    self.problems
+                        .push(missing_or_bad("shell.toml", key, None, used));
+                }
+                fallback
             }
             Some(value) => four_sides(value).unwrap_or_else(|| {
-                self.problems.push(rejected("shell.toml", key, value));
-                default
+                self.problems
+                    .push(missing_or_bad("shell.toml", key, Some(value), used));
+                fallback
             }),
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
@@ -600,7 +661,12 @@ impl Reader<'_> {
             if let Some(value) = self.section.get(&side_key) {
                 match number(value).filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
-                    None => self.problems.push(rejected("shell.toml", &side_key, value)),
+                    None => self.problems.push(missing_or_bad(
+                        "shell.toml",
+                        &side_key,
+                        Some(value),
+                        used,
+                    )),
                 }
             }
         }
@@ -626,41 +692,44 @@ enum Flyout {
 }
 
 /// `shell.toml` `[tooltip]` or `[popups]` as the theme gives it (design, D58, revised on
-/// 2026-12-01). A missing or rejected key takes what Omarchy's template writes there, in this
-/// theme's own colours: its background, its foreground, and for the border the `[hyprland]`
-/// border the template names, or else the foreground (a tooltip) or the accent (the list); an
-/// alpha is 1.0 (the own theme's, decisions log D32) and a width 1 px (D30). The list's
-/// `border-width` is optional: the template leaves it out.
+/// 2026-12-01, and D70). A missing or rejected key takes what Omarchy's shell falls back to, in
+/// this theme's own colours (its `Color.qml`): its background, its foreground, and for the border
+/// its foreground (a tooltip) or its accent (the list); an alpha is 1.0 (the own theme's,
+/// decisions log D32). A value `hyprland.<key>` the theme gives is still read from `[hyprland]`.
+/// The widths, which Omarchy's template doesn't write, are no problem when missing: a tooltip's
+/// is the normal width and at least 1 px on each side, as Omarchy's button tooltips, and the
+/// list's the normal width, as its dropdowns.
 fn flyout(
     shell: Option<&toml::Table>,
     which: Flyout,
     own: OwnColours,
+    normal_width: Widths,
     problems: &mut Vec<String>,
 ) -> Surface {
-    let (name, border_key, border_else, border_else_name) = match which {
+    let (name, border_else, border_else_name, width_else, width_else_name) = match which {
         Flyout::Tooltip => (
             "tooltip",
-            "active-border-foreground",
             own.fg,
             "the theme's foreground",
+            Widths(normal_width.0.map(|w| w.max(1.0))),
+            "the normal width, at least 1 px",
         ),
-        Flyout::Popups => ("popups", "active-border", own.accent, "the theme's accent"),
+        Flyout::Popups => (
+            "popups",
+            own.accent,
+            "the theme's accent",
+            normal_width,
+            "the normal width",
+        ),
     };
     let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
     let mut read = Section::new(shell, name, problems);
-    let (border_fallback, border_used) = match read.hyprland_colour(border_key) {
-        Some(colour) => (colour, format!("`hyprland.{border_key}`")),
-        None => (opaque(border_else), border_else_name.to_owned()),
-    };
     let bg = read.colour("background", opaque(own.bg), "the theme's background");
     let bg_alpha = read.alpha("background-alpha");
     let fg = read.colour("text", opaque(own.fg), "the theme's foreground");
-    let border = read.colour("border", border_fallback, &border_used);
+    let border = read.colour("border", opaque(border_else), border_else_name);
     let border_alpha = read.alpha("border-alpha");
-    let border_width = match which {
-        Flyout::Tooltip => Widths([1.0; 4]),
-        Flyout::Popups => read.widths("border-width"),
-    };
+    let border_width = read.widths("border-width", width_else, width_else_name);
     Surface {
         bg: bg.times(bg_alpha),
         // Text stays opaque: its own alpha is dropped, as a `colors.toml` colour's is.
@@ -779,14 +848,14 @@ impl<'a> Section<'a> {
     }
 
     /// A border width as `[controls]` reads one, CSS's four sides and the per-side keys over them
-    /// (decisions log D30); 1 px, and no problem, when the key is missing.
-    fn widths(&mut self, key: &str) -> Widths {
-        let one = Widths([1.0; 4]);
+    /// (decisions log D30); `fallback`, and no problem, when the key is missing, and `fallback`,
+    /// named `used`, when it is rejected (D70).
+    fn widths(&mut self, key: &str, fallback: Widths, used: &str) -> Widths {
         let mut widths = match self.value(key) {
-            None => one,
+            None => fallback,
             Some(value) => four_sides(value).unwrap_or_else(|| {
-                self.rejected(key, value, "1 px");
-                one
+                self.rejected(key, value, used);
+                fallback
             }),
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
@@ -1017,7 +1086,7 @@ impl Tokens {
         // border at the normal width, a 3 px frame, the picture picker's own width.
         let widest = c.normal_border_width.0.into_iter().fold(0.0, f64::max);
         let ring = (PICKER_FRAME - widest).max(0.0);
-        let tokens: [(&str, String); 46] = [
+        let tokens: [(&str, String); 47] = [
             ("bg", self.bg.css()),
             ("surface", self.surface.css()),
             ("ground", at(self.bg, alpha)),
@@ -1048,6 +1117,7 @@ impl Tokens {
             ("tip-bg", tip.bg.css()),
             ("tip-fg", tip.fg.css()),
             ("tip-border", tip.border.css()),
+            ("tip-border-width", tip.border_width.css()),
             ("pop-bg", pop.bg.css()),
             ("pop-fg", pop.fg.css()),
             ("pop-border", pop.border.css()),
