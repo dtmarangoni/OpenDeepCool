@@ -433,11 +433,10 @@ fn omarchy_chosen(app: &gtk::Application) {
             // The fill, 3 px inside the frame, near the tiles' top-left corner, away from the
             // picture and the caption: the same in both tiles.
             let fill = |b: &gtk::graphene::Rect| picture.at(b.x() as i32 + 5, b.y() as i32 + 5);
+            let (a, b) = (fill(&chosen), fill(&other));
             assert!(
-                distance(fill(&chosen), Rgb(fill(&other))) <= 3,
-                "{look:?}: the chosen tile's fill {:?}, an unchosen one's {:?}",
-                fill(&chosen),
-                fill(&other)
+                a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1),
+                "{look:?}: the chosen tile's fill {a:?}, an unchosen one's {b:?} (±1)"
             );
             assert_eq!(
                 (chosen.width(), chosen.height()),
