@@ -90,6 +90,24 @@ selected-fill-alpha   = 0.18
 selected-border       = "#808080"
 selected-border-alpha = 1.0
 pressed-fill-alpha   = 0.22
+
+[hyprland]
+active-border            = "#808080"
+active-border-foreground = "#808080"
+
+[tooltip]
+background       = "#808080"
+background-alpha = 0.97
+text             = "#808080"
+border           = "hyprland.active-border-foreground"
+border-alpha     = 1.0
+
+[popups]
+background       = "#808080"
+background-alpha = 1.0
+text             = "#808080"
+border           = "hyprland.active-border"
+border-alpha     = 1.0
 "##;
 
 fn rgb(hex: &str) -> Rgb {

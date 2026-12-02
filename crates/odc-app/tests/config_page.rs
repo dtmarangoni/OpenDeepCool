@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use gtk::prelude::*;
+use odc_app::theme::Rgb;
 use odc_app::ui::dropdowns::Dropdown;
 use odc_app::ui::window::Window;
 use odc_app::ui::{Reason, Refused, Request};
@@ -24,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 13] = [
+const CHECKS: [(&str, Check); 14] = [
     ("the_rows_sit_left_with_their_controls_in_one_column", rows),
     ("every_control_asks_for_its_call", calls),
     (
@@ -52,6 +53,7 @@ const CHECKS: [(&str, Check); 13] = [
     ),
     ("the_scales_and_the_switches_share_one_knob", knob_colours),
     ("the_scales_draw_in_the_theme_s_tokens", scale_tokens),
+    ("the_open_list_draws_in_the_theme_s_tokens", gpu_list),
     ("the_page_saved_as_a_picture", picture_file),
 ];
 
@@ -881,6 +883,143 @@ fn scale_tokens(app: &gtk::Application) {
         WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
     }
     close(window);
+}
+
+/// The first descendant of `widget` of type `T`.
+fn descendant<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        if let Ok(found) = next.clone().downcast::<T>() {
+            return Some(found);
+        }
+        if let Some(found) = descendant::<T>(&next) {
+            return Some(found);
+        }
+        child = next.next_sibling();
+    }
+    None
+}
+
+/// `fg` at `alpha` over `bg`, as the renderer blends it.
+fn over(fg: Rgb, bg: Rgb, alpha: f64) -> Rgb {
+    odc_app::theme::blend(fg, bg, alpha)
+}
+
+// GTK's own parts in the theme's tokens (design, D58). The open GPU list, its popover drawn on its
+// own, in Dusk, Snowday and the made-up dark Omarchy-like theme: its card is the theme's
+// (`--surface` in the own themes; the made-up theme's [popups] background, and its border the
+// [hyprland] border the list names), an unchosen row shows the card, and the chosen row is the
+// selected fill over it. The pictures are saved for a person to look at. Then the Configuration
+// page's scrollbar, with GTK's classic scrollbars: its slider is the controls' border colour over
+// the ground.
+fn gpu_list(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    for (look, name) in [
+        (Look::Dusk, "gpu-list-dusk"),
+        (Look::Snowday, "gpu-list-snowday"),
+        (Look::FaintDark, "gpu-list-omarchy-dark"),
+    ] {
+        let t = look.tokens();
+        look.show(&window, with(|_| {}));
+        WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(300));
+        let dropdown = window.config_page().gpu().widget().clone();
+        dropdown.emit_by_name::<()>("activate", &[]);
+        run_for(Duration::from_millis(400));
+        let popover = descendant::<gtk::Popover>(dropdown.upcast_ref()).expect("a popover");
+        assert!(popover.is_mapped(), "{look:?}: the list opened");
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, &popover);
+        let (width, height) = (popover.width(), popover.height());
+        let card = t.popups.bg;
+        assert_eq!(card.alpha, 1.0, "{look:?}: an opaque card");
+        // The card, inside its left border, half way down.
+        let px = picture.at(4, height / 2);
+        assert!(
+            near(px, card.rgb),
+            "{look:?}: the card is {px:?}, not {:?}",
+            card.rgb
+        );
+        let rows = descendant::<gtk::ListView>(popover.upcast_ref()).expect("the list");
+        let row = |index: usize| {
+            let row = std::iter::successors(rows.first_child(), |w| w.next_sibling())
+                .nth(index)
+                .expect("a row");
+            row.compute_bounds(&popover).expect("a place")
+        };
+        // Near each row's right end, away from its words: Automatic is chosen.
+        let at_end = |b: gtk::graphene::Rect| {
+            picture.at(
+                (b.x() + b.width()) as i32 - 6,
+                (b.y() + b.height() / 2.0) as i32,
+            )
+        };
+        let chosen = at_end(row(0));
+        let fill = t.controls.selected_fill;
+        let want = over(fill.rgb, card.rgb, fill.alpha);
+        assert!(
+            near(chosen, want),
+            "{look:?}: the chosen row is {chosen:?}, not {want:?}"
+        );
+        let unchosen = at_end(row(1));
+        assert!(
+            near(unchosen, card.rgb),
+            "{look:?}: an unchosen row is {unchosen:?}, not the card"
+        );
+        // The card's border, at its left edge, half way down, compared premultiplied: a faint
+        // pixel's straight colour is a few levels off.
+        let border = picture.rgba(0, height / 2);
+        let want = t.popups.border;
+        let alpha = f64::from(border[3]) / 255.0;
+        let premultiplied = (0..3).all(|i| {
+            (f64::from(border[i]) * alpha - f64::from(want.rgb.0[i]) * want.alpha).abs() <= 2.0
+        });
+        assert!(
+            premultiplied && (alpha - want.alpha).abs() < 0.02,
+            "{look:?}: the border is {border:?}, not {want:?}"
+        );
+        print!("{}; ", save_png(&renderer.0, &popover, name).display());
+        assert!(width > 300, "{look:?}: the list is {width} px wide");
+        popover.popdown();
+        run_for(Duration::from_millis(200));
+        drop(renderer);
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+    }
+    close(window);
+    // GTK's classic scrollbars, so the slider is drawn without a pointer over it.
+    let settings = gtk::Settings::default().expect("GTK's settings");
+    settings.set_gtk_overlay_scrolling(false);
+    let (window, _) = shown(app);
+    for look in [Look::Dusk, Look::Snowday] {
+        let t = look.tokens();
+        look.show(&window, with(|_| {}));
+        WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(400));
+        let scroller = window.config_page().scroller();
+        assert!(
+            scroller.vadjustment().upper() > scroller.vadjustment().page_size(),
+            "{look:?}: the page scrolls"
+        );
+        let renderer = Renderer::new();
+        let root = window.widget().clone();
+        let picture = Picture::of(&renderer.0, &root);
+        let slider = part(scroller.vscrollbar().upcast_ref(), "slider", &root);
+        let (x, y) = (
+            (slider.x() + slider.width() / 2.0) as i32,
+            (slider.y() + slider.height() / 2.0) as i32,
+        );
+        let px = picture.at(x, y);
+        let border = t.controls.normal_border;
+        let want = over(border.rgb, t.bg, border.alpha);
+        assert!(
+            distance(px, want) <= 9,
+            "{look:?}: the slider's middle is {px:?}, not {want:?} (slider {slider:?})"
+        );
+        drop(renderer);
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+    }
+    close(window);
+    settings.set_gtk_overlay_scrolling(true);
 }
 
 // The whole window on the Configuration page, saved for a person to look at: several GPUs on

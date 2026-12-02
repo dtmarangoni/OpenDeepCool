@@ -53,6 +53,20 @@ pub struct Controls {
     pub pressed_fill: Rgba,
 }
 
+/// A part GTK draws on a surface of its own (design, D58): a tooltip, or the open list's card.
+/// With an Omarchy theme, its `shell.toml` `[tooltip]` or `[popups]` as given; with OpenDeepCool's
+/// own, the card's colour, opaque, its text and the hairline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    pub bg: Rgba,
+    pub fg: Rgb,
+    pub border: Rgba,
+    pub border_width: Widths,
+}
+
+/// The hairline's alpha: the foreground at 0.12 (`--line`).
+const LINE_ALPHA: f64 = 0.12;
+
 /// The design's tokens (Theme, Tokens and where they come from).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -69,6 +83,9 @@ pub struct Tokens {
     /// Selected text's background.
     pub selection: Rgb,
     pub controls: Controls,
+    /// A tooltip, and the open list's card (design, D58).
+    pub tooltip: Surface,
+    pub popups: Surface,
     /// Corner radius in px of a control: 0 with an Omarchy theme, 4 in OpenDeepCool's own.
     pub radius: u8,
     /// The same of what holds controls (cards, the preview's frame, popovers): 0, and 10.
@@ -162,6 +179,8 @@ impl Tokens {
             green: p.green,
             selection: blend(p.accent, p.bg, SELECTION_ALPHA),
             controls: default_controls(p.fg, p),
+            tooltip: Surface::own(p),
+            popups: Surface::own(p),
             radius: 4,
             radius_box: 10,
             opacity: WindowOpacity::Opaque,
@@ -202,6 +221,24 @@ impl Tokens {
             0
         } else {
             9
+        }
+    }
+}
+
+impl Surface {
+    /// OpenDeepCool's own: the card's colour, opaque, the text and a 1 px hairline (D58).
+    fn own(p: &Palette) -> Surface {
+        Surface {
+            bg: Rgba {
+                rgb: p.surface,
+                alpha: 1.0,
+            },
+            fg: p.fg,
+            border: Rgba {
+                rgb: p.fg,
+                alpha: LINE_ALPHA,
+            },
+            border_width: Widths([1.0; 4]),
         }
     }
 }
@@ -288,7 +325,11 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     let green = colour("green", p.green);
     // A missing key takes this theme's own accent over its own background, not the default's.
     let selection = colour("selection", blend(accent, bg, SELECTION_ALPHA));
-    let controls = controls(shell, fg, p, &mut problems);
+    let shell = shell_table(shell, &mut problems);
+    let controls = controls(shell.as_ref(), fg, p, &mut problems);
+    let own = OwnColours { bg, fg, accent };
+    let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, &mut problems);
+    let popups = flyout(shell.as_ref(), Flyout::Popups, own, &mut problems);
     Theme {
         tokens: Tokens {
             dark,
@@ -302,6 +343,8 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
             green,
             selection,
             controls,
+            tooltip,
+            popups,
             radius: 0,
             radius_box: 0,
             opacity: WindowOpacity::Opaque,
@@ -311,24 +354,37 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     }
 }
 
-/// `shell.toml` `[controls]`. A missing or rejected colour key takes the theme's own foreground,
-/// as Omarchy's template writes it, and an alpha or width the default theme's (decisions log
-/// D32).
-fn controls(shell: Option<&str>, fg: Rgb, p: &Palette, problems: &mut Vec<String>) -> Controls {
-    let defaults = default_controls(fg, p);
-    let table = match shell.map(str::parse::<toml::Table>) {
+/// `shell.toml` as a table: `None`, with its one problem line, when it is missing or isn't TOML.
+/// Every section then takes its fallbacks under that one line.
+fn shell_table(shell: Option<&str>, problems: &mut Vec<String>) -> Option<toml::Table> {
+    match shell.map(str::parse::<toml::Table>) {
         None => {
             problems.push("shell.toml: missing; the default controls are used".to_owned());
-            return defaults;
+            None
         }
         Some(Err(error)) => {
             problems.push(format!(
                 "shell.toml: not TOML ({}); the default controls are used",
                 one_line(&error.to_string())
             ));
-            return defaults;
+            None
         }
-        Some(Ok(table)) => table,
+        Some(Ok(table)) => Some(table),
+    }
+}
+
+/// `shell.toml` `[controls]`. A missing or rejected colour key takes the theme's own foreground,
+/// as Omarchy's template writes it, and an alpha or width the default theme's (decisions log
+/// D32).
+fn controls(
+    shell: Option<&toml::Table>,
+    fg: Rgb,
+    p: &Palette,
+    problems: &mut Vec<String>,
+) -> Controls {
+    let defaults = default_controls(fg, p);
+    let Some(table) = shell else {
+        return defaults;
     };
     let empty = toml::Table::new();
     let section = match table.get("controls") {
@@ -437,6 +493,197 @@ impl Reader<'_> {
                 match number(value).filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
                     None => self.problems.push(rejected("shell.toml", &side_key, value)),
+                }
+            }
+        }
+        widths
+    }
+}
+
+/// A theme's own colours, which the fallbacks of Omarchy's template are written in.
+#[derive(Clone, Copy)]
+struct OwnColours {
+    bg: Rgb,
+    fg: Rgb,
+    accent: Rgb,
+}
+
+/// The two sections of `shell.toml` that GTK draws on surfaces of their own (design, D58).
+#[derive(Clone, Copy)]
+enum Flyout {
+    /// `[tooltip]`: hover tooltips.
+    Tooltip,
+    /// `[popups]`: every flyout of Omarchy's bar, its dropdowns included; here, the open list.
+    Popups,
+}
+
+/// `shell.toml` `[tooltip]` or `[popups]` as the theme gives it (design, D58, revised on
+/// 2026-12-01). A missing or rejected key takes what Omarchy's template writes there, in this
+/// theme's own colours: its background, its foreground, and for the border the `[hyprland]`
+/// border the template names, or else the foreground (a tooltip) or the accent (the list); an
+/// alpha is 1.0 (the own theme's, decisions log D32) and a width 1 px (D30). The list's
+/// `border-width` is optional: the template leaves it out.
+fn flyout(
+    shell: Option<&toml::Table>,
+    which: Flyout,
+    own: OwnColours,
+    problems: &mut Vec<String>,
+) -> Surface {
+    let (name, border_key, border_else, border_else_name) = match which {
+        Flyout::Tooltip => (
+            "tooltip",
+            "active-border-foreground",
+            own.fg,
+            "the theme's foreground",
+        ),
+        Flyout::Popups => ("popups", "active-border", own.accent, "the theme's accent"),
+    };
+    let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
+    let mut read = Section::new(shell, name, problems);
+    let (border_fallback, border_used) = match read.hyprland_colour(border_key) {
+        Some(colour) => (colour, format!("`hyprland.{border_key}`")),
+        None => (opaque(border_else), border_else_name.to_owned()),
+    };
+    let bg = read.colour("background", opaque(own.bg), "the theme's background");
+    let bg_alpha = read.alpha("background-alpha");
+    let fg = read.colour("text", opaque(own.fg), "the theme's foreground");
+    let border = read.colour("border", border_fallback, &border_used);
+    let border_alpha = read.alpha("border-alpha");
+    let border_width = match which {
+        Flyout::Tooltip => Widths([1.0; 4]),
+        Flyout::Popups => read.widths("border-width"),
+    };
+    Surface {
+        bg: bg.times(bg_alpha),
+        // Text stays opaque: its own alpha is dropped, as a `colors.toml` colour's is.
+        fg: fg.rgb,
+        border: border.times(border_alpha),
+        border_width,
+    }
+}
+
+/// `key`'s table in `shell`, when it is one.
+fn sub_table<'a>(shell: Option<&'a toml::Table>, key: &str) -> Option<&'a toml::Table> {
+    match shell?.get(key)? {
+        toml::Value::Table(table) => Some(table),
+        _ => None,
+    }
+}
+
+/// Reads a section of `shell.toml` other than `[controls]`, naming each key `<section>.<key>` in
+/// its problem lines. A colour written `hyprland.<key>`, the one reference Omarchy's template
+/// writes, is that key of `[hyprland]`, read once and parsed like any `shell.toml` colour; a key
+/// `[hyprland]` lacks is rejected like a bad colour.
+struct Section<'a> {
+    name: &'static str,
+    table: Option<&'a toml::Table>,
+    hyprland: Option<&'a toml::Table>,
+    problems: &'a mut Vec<String>,
+}
+
+impl<'a> Section<'a> {
+    /// The section `name` of `shell`. Without `shell.toml`, its one line was said; without the
+    /// section, one line says so, and its keys take their fallbacks quietly.
+    fn new(
+        shell: Option<&'a toml::Table>,
+        name: &'static str,
+        problems: &'a mut Vec<String>,
+    ) -> Section<'a> {
+        let table = sub_table(shell, name);
+        if shell.is_some() && table.is_none() {
+            problems.push(format!("shell.toml: no [{name}]; its fallbacks are used"));
+        }
+        Section {
+            name,
+            table,
+            hyprland: sub_table(shell, "hyprland"),
+            problems,
+        }
+    }
+
+    fn value(&self, key: &str) -> Option<&'a toml::Value> {
+        self.table?.get(key)
+    }
+
+    fn missing(&mut self, key: &str, used: &str) {
+        if self.table.is_some() {
+            let key = format!("{}.{key}", self.name);
+            self.problems
+                .push(missing_or_bad("shell.toml", &key, None, used));
+        }
+    }
+
+    fn rejected(&mut self, key: &str, value: &toml::Value, used: &str) {
+        let key = format!("{}.{key}", self.name);
+        self.problems
+            .push(missing_or_bad("shell.toml", &key, Some(value), used));
+    }
+
+    /// `[hyprland]`'s colour `key`, when it has one that parses.
+    fn hyprland_colour(&self, key: &str) -> Option<Rgba> {
+        self.hyprland?.get(key)?.as_str().and_then(parse_colour)
+    }
+
+    /// A colour as `shell.toml` writes one, or the `[hyprland]` key it names.
+    fn resolve(&self, text: &str) -> Option<Rgba> {
+        match text.trim().strip_prefix("hyprland.") {
+            Some(key) => self.hyprland_colour(key),
+            None => parse_colour(text),
+        }
+    }
+
+    /// A colour key, with its own alpha (from `#RRGGBBAA` or `rgba(…)`).
+    fn colour(&mut self, key: &str, fallback: Rgba, used: &str) -> Rgba {
+        match self.value(key) {
+            None => {
+                self.missing(key, used);
+                fallback
+            }
+            Some(value) => match value.as_str().and_then(|text| self.resolve(text)) {
+                Some(colour) => colour,
+                None => {
+                    self.rejected(key, value, used);
+                    fallback
+                }
+            },
+        }
+    }
+
+    fn alpha(&mut self, key: &str) -> f64 {
+        match self.value(key) {
+            None => {
+                self.missing(key, "1.0");
+                1.0
+            }
+            Some(value) => number(value)
+                .filter(|a| (0.0..=1.0).contains(a))
+                .unwrap_or_else(|| {
+                    self.rejected(key, value, "1.0");
+                    1.0
+                }),
+        }
+    }
+
+    /// A border width as `[controls]` reads one, CSS's four sides and the per-side keys over them
+    /// (decisions log D30); 1 px, and no problem, when the key is missing.
+    fn widths(&mut self, key: &str) -> Widths {
+        let one = Widths([1.0; 4]);
+        let mut widths = match self.value(key) {
+            None => one,
+            Some(value) => four_sides(value).unwrap_or_else(|| {
+                self.rejected(key, value, "1 px");
+                one
+            }),
+        };
+        for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
+            let side_key = format!("{key}-{name}");
+            if let Some(value) = self.value(&side_key) {
+                match number(value).filter(|w| width_ok(*w)) {
+                    Some(width) => widths.0[side] = width,
+                    None => {
+                        let used = format!("`{}.{key}`", self.name);
+                        self.rejected(&side_key, value, &used);
+                    }
                 }
             }
         }
@@ -588,6 +835,18 @@ impl Rgba {
     }
 }
 
+impl Widths {
+    /// One width when the four sides are alike, else the four, as CSS writes them.
+    pub fn css(self) -> String {
+        let widths = self.0.map(|w| format!("{}px", decimal(w)));
+        if widths.iter().all(|w| *w == widths[0]) {
+            widths[0].clone()
+        } else {
+            widths.join(" ")
+        }
+    }
+}
+
 /// `n` to three decimals, without trailing zeros.
 fn decimal(n: f64) -> String {
     let text = format!("{:.3}", n);
@@ -621,19 +880,14 @@ impl Tokens {
             }
             .css()
         };
-        let widths = c.normal_border_width.0.map(|w| format!("{}px", decimal(w)));
-        let widths = if widths.iter().all(|w| *w == widths[0]) {
-            widths[0].clone()
-        } else {
-            widths.join(" ")
-        };
+        let (tip, pop) = (&self.tooltip, &self.popups);
         // The window's ground and the cards' plate, and the banners' tints, with the window's
         // alpha (Tasks 45 and 51): solid unless the window is see-through. What must stay solid
         // (the preview's frame, the open list, the notice) uses `surface`.
         let alpha = window_style::alpha(self.opacity);
         let at = |rgb, alpha| Rgba { rgb, alpha }.css();
         let sharp = self.corners == Some(WindowCorners::Sharp);
-        let tokens: [(&str, String); 31] = [
+        let tokens: [(&str, String); 38] = [
             ("bg", self.bg.css()),
             ("surface", self.surface.css()),
             ("ground", at(self.bg, alpha)),
@@ -648,13 +902,21 @@ impl Tokens {
             ("selection", self.selection.css()),
             ("ctl-normal-fill", c.normal_fill.css()),
             ("ctl-normal-border", c.normal_border.css()),
-            ("ctl-normal-border-width", widths),
+            ("ctl-normal-border-width", c.normal_border_width.css()),
             ("ctl-hover-fill", c.hover_fill.css()),
             ("ctl-hover-border", c.hover_border.css()),
             ("ctl-focus-fill", c.focus_fill.css()),
             ("ctl-focus-border", c.focus_border.css()),
             ("ctl-selected-fill", c.selected_fill.css()),
             ("ctl-pressed-fill", c.pressed_fill.css()),
+            // A tooltip and the open list's card (D58).
+            ("tip-bg", tip.bg.css()),
+            ("tip-fg", tip.fg.css()),
+            ("tip-border", tip.border.css()),
+            ("pop-bg", pop.bg.css()),
+            ("pop-fg", pop.fg.css()),
+            ("pop-border", pop.border.css()),
+            ("pop-border-width", pop.border_width.css()),
             ("radius", format!("{}px", self.radius)),
             ("radius-box", format!("{}px", self.radius_box)),
             ("radius-win", format!("{}px", self.radius_win())),
@@ -664,7 +926,7 @@ impl Tokens {
             ("radius-knob", if sharp { "0px" } else { "50%" }.to_owned()),
             // Fixed alphas of the design's mockups (`app.css`), computed here so the
             // stylesheet needs no colour functions.
-            ("line", fg_at(0.12)),
+            ("line", fg_at(LINE_ALPHA)),
             ("banner-error", at(blend(self.red, self.bg, 0.16), alpha)),
             ("banner-warn", at(blend(self.yellow, self.bg, 0.14), alpha)),
             // The one literal the stylesheet needs, written once: the frameless icon buttons'

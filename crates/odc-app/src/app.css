@@ -299,18 +299,64 @@ label selection {
 /* The pages. */
 .card,
 popover > contents {
-  background-color: var(--surface);
   border-radius: var(--radius-box);
-  color: var(--fg);
 }
 
 .card {
   background-color: var(--plate);
+  color: var(--fg);
   padding: 14px 16px;
 }
 
+/* GTK's own parts in the window's tokens (design, D58): its built-in theme takes its light or dark
+   variant from the desktop's preference, which need not be the window's theme. A tooltip and the
+   open list's card are an Omarchy theme's own [tooltip] and [popups], and the design's choice in
+   OpenDeepCool's own theme: the --tip-* and --pop-* tokens (D58, revised on 2026-12-01). */
+tooltip,
+tooltip.background {
+  background-color: var(--tip-bg);
+  background-clip: border-box;
+  color: var(--tip-fg);
+  border: 1px solid var(--tip-border);
+  border-radius: var(--radius-box);
+}
+
 popover > contents {
-  border: 1px solid var(--line);
+  background-color: var(--pop-bg);
+  color: var(--pop-fg);
+  border-style: solid;
+  border-width: var(--pop-border-width);
+  border-color: var(--pop-border);
+}
+
+/* GTK's own theme gives a list view a background and a text colour of its own (found in a
+   render, 2026-12-01), which covered the card: the list shows the card through, in its text. */
+popover listview {
+  background-color: var(--none);
+  color: var(--pop-fg);
+}
+
+popover listview > row:hover {
+  background-color: var(--ctl-hover-fill);
+}
+
+popover listview > row:selected,
+popover listview > row:selected:hover {
+  background-color: var(--ctl-selected-fill);
+  color: var(--pop-fg);
+}
+
+scrollbar {
+  background-color: var(--none);
+}
+
+scrollbar slider {
+  background-color: var(--ctl-normal-border);
+}
+
+scrollbar slider:hover,
+scrollbar slider:active {
+  background-color: var(--fg);
 }
 
 .group-heading,

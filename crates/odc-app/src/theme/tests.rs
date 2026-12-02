@@ -43,6 +43,24 @@ selection-fill-alpha = 0.35
 
 [spacing]
 scale = 1.0
+
+[hyprland]
+active-border            = "#d9a35b"
+active-border-foreground = "rgba(e4dccbcc) rgba(98bf7ccc) 45deg"
+
+[tooltip]
+background       = "#2a2c2a"
+background-alpha = 0.97
+text             = "#f0e8d8"
+border           = "hyprland.active-border-foreground"
+border-alpha     = 0.5
+
+[popups]
+background       = "#262826"
+background-alpha = 0.9
+text             = "#ece4d3"
+border           = "#c08040"
+border-alpha     = 0.6
 "##;
 
 const ROOT: &str = "\
@@ -68,6 +86,13 @@ const ROOT: &str = "\
   --ctl-focus-border: rgba(217, 163, 91, 0.467);
   --ctl-selected-fill: rgba(228, 220, 203, 0.18);
   --ctl-pressed-fill: rgba(228, 220, 203, 0.22);
+  --tip-bg: rgba(42, 44, 42, 0.97);
+  --tip-fg: #f0e8d8;
+  --tip-border: rgba(228, 220, 203, 0.4);
+  --pop-bg: rgba(38, 40, 38, 0.9);
+  --pop-fg: #ece4d3;
+  --pop-border: rgba(192, 128, 64, 0.6);
+  --pop-border-width: 1px;
   --radius: 0px;
   --radius-box: 0px;
   --radius-win: 0px;
@@ -427,6 +452,348 @@ fn border_widths_take_css_s_four_sides_and_the_per_side_keys() {
     assert!(got.problems[0].starts_with("shell.toml: `normal-border-width-top` = 99"));
 }
 
+/// `text` with `key` of `[section]` set to `value` (in place, or at the section's end), or removed
+/// when `value` is `None`.
+fn in_section(text: &str, section: &str, key: &str, value: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut done = value.is_none();
+    let set = |out: &mut Vec<String>, done: &mut bool| {
+        if let Some(value) = value
+            && !*done
+        {
+            out.push(format!("{key} = {value}"));
+            *done = true;
+        }
+    };
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if current == section {
+                set(&mut out, &mut done);
+            }
+            current = trimmed[1..trimmed.len() - 1].to_owned();
+        } else if current == section && line.split('=').next().map(str::trim) == Some(key) {
+            set(&mut out, &mut done);
+            continue;
+        }
+        out.push(line.to_owned());
+    }
+    if current == section {
+        set(&mut out, &mut done);
+    }
+    out.join("\n") + "\n"
+}
+
+/// `text` without its `[section]`, the header and every key under it.
+fn without_section(text: &str, section: &str) -> String {
+    let mut out = Vec::new();
+    let mut skipping = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            skipping = trimmed == format!("[{section}]");
+        }
+        if !skipping {
+            out.push(line);
+        }
+    }
+    out.join("\n") + "\n"
+}
+
+/// The fixture's theme colours, as `COLORS` and `SHELL` give them.
+const BG: Rgb = Rgb([0x1f, 0x21, 0x20]);
+const FG: Rgb = Rgb([0xe4, 0xdc, 0xcb]);
+
+fn rgba(rgb: [u8; 3], alpha: f64) -> Rgba {
+    Rgba {
+        rgb: Rgb(rgb),
+        alpha,
+    }
+}
+
+fn same(a: Rgba, b: Rgba) -> bool {
+    a.rgb == b.rgb && (a.alpha - b.alpha).abs() < 1e-9
+}
+
+// A tooltip and the open list's card in OpenDeepCool's own themes (design, D58): the card's
+// colour, opaque, the text, and the 1 px hairline.
+#[test]
+fn the_own_themes_draw_a_tooltip_and_the_open_list_as_a_card() {
+    for dark in [true, false] {
+        let t = Tokens::default_theme(dark);
+        let p = Palette::of(dark);
+        let own = Surface {
+            bg: Rgba {
+                rgb: p.surface,
+                alpha: 1.0,
+            },
+            fg: p.fg,
+            border: Rgba {
+                rgb: p.fg,
+                alpha: 0.12,
+            },
+            border_width: Widths([1.0; 4]),
+        };
+        assert_eq!((t.tooltip, t.popups), (own, own), "dark {dark}");
+        let root = t.root();
+        let [r, g, b] = p.surface.0;
+        let [fr, fg, fb] = p.fg.0;
+        for prefix in ["tip", "pop"] {
+            for want in [
+                format!("--{prefix}-bg: rgba({r}, {g}, {b}, 1);"),
+                format!("--{prefix}-fg: {};", p.fg.css()),
+                format!("--{prefix}-border: rgba({fr}, {fg}, {fb}, 0.12);"),
+            ] {
+                assert!(root.contains(&want), "dark {dark}: {want}\n{root}");
+            }
+        }
+        assert!(root.contains("--pop-border-width: 1px;"));
+    }
+}
+
+// An Omarchy theme's [tooltip] and [popups] as given (design, D58, revised on 2026-12-01): each
+// value, a border written `hyprland.<key>` read from [hyprland] (a gradient's first colour, its
+// own alpha times the section's border-alpha), the list's border width read as [controls]' are,
+// and no problem.
+#[test]
+fn an_omarchy_theme_s_tooltip_and_open_list_are_its_own() {
+    let got = theme(Some(COLORS), Some(SHELL));
+    assert!(got.problems.is_empty(), "{:?}", got.problems);
+    let (tip, pop) = (got.tokens.tooltip, got.tokens.popups);
+    assert!(same(tip.bg, rgba([0x2a, 0x2c, 0x2a], 0.97)));
+    assert_eq!(tip.fg, Rgb([0xf0, 0xe8, 0xd8]));
+    assert!(
+        same(tip.border, rgba(FG.0, 204.0 / 255.0 * 0.5)),
+        "{:?}",
+        tip.border
+    );
+    assert_eq!(tip.border_width, Widths([1.0; 4]));
+    assert!(same(pop.bg, rgba([0x26, 0x28, 0x26], 0.9)));
+    assert_eq!(pop.fg, Rgb([0xec, 0xe4, 0xd3]));
+    assert!(same(pop.border, rgba([0xc0, 0x80, 0x40], 0.6)));
+    assert_eq!(pop.border_width, Widths([1.0; 4]));
+    let shell = in_section(SHELL, "popups", "border-width", Some("\"2 1\""));
+    let shell = in_section(&shell, "popups", "border-width-left", Some("3"));
+    let got = theme(Some(COLORS), Some(&shell));
+    assert!(got.problems.is_empty(), "{:?}", got.problems);
+    assert_eq!(got.tokens.popups.border_width, Widths([2.0, 1.0, 2.0, 3.0]));
+    assert!(
+        got.tokens
+            .root()
+            .contains("  --pop-border-width: 2px 1px 2px 3px;\n")
+    );
+}
+
+// Each missing key of [tooltip] and [popups] takes what Omarchy's template writes there, in this
+// theme's own colours, and the journal names it (design, D58): the theme's background and
+// foreground, the [hyprland] border the template names, an alpha of 1.0.
+#[test]
+fn each_missing_tooltip_or_list_key_takes_the_template_s_value_and_names_it() {
+    type Get = fn(&Tokens) -> Rgba;
+    let tip_bg: Get = |t| t.tooltip.bg;
+    let tip_fg: Get = |t| Rgba {
+        rgb: t.tooltip.fg,
+        alpha: 1.0,
+    };
+    let tip_border: Get = |t| t.tooltip.border;
+    let pop_bg: Get = |t| t.popups.bg;
+    let pop_fg: Get = |t| Rgba {
+        rgb: t.popups.fg,
+        alpha: 1.0,
+    };
+    let pop_border: Get = |t| t.popups.border;
+    let gradient = 204.0 / 255.0;
+    let cases = [
+        (
+            "tooltip",
+            "background",
+            tip_bg,
+            rgba(BG.0, 0.97),
+            "the theme's background",
+        ),
+        (
+            "tooltip",
+            "background-alpha",
+            tip_bg,
+            rgba([0x2a, 0x2c, 0x2a], 1.0),
+            "1.0",
+        ),
+        (
+            "tooltip",
+            "text",
+            tip_fg,
+            rgba(FG.0, 1.0),
+            "the theme's foreground",
+        ),
+        (
+            "tooltip",
+            "border",
+            tip_border,
+            rgba(FG.0, gradient * 0.5),
+            "`hyprland.active-border-foreground`",
+        ),
+        (
+            "tooltip",
+            "border-alpha",
+            tip_border,
+            rgba(FG.0, gradient),
+            "1.0",
+        ),
+        (
+            "popups",
+            "background",
+            pop_bg,
+            rgba(BG.0, 0.9),
+            "the theme's background",
+        ),
+        (
+            "popups",
+            "background-alpha",
+            pop_bg,
+            rgba([0x26, 0x28, 0x26], 1.0),
+            "1.0",
+        ),
+        (
+            "popups",
+            "text",
+            pop_fg,
+            rgba(FG.0, 1.0),
+            "the theme's foreground",
+        ),
+        (
+            "popups",
+            "border",
+            pop_border,
+            rgba([0xd9, 0xa3, 0x5b], 0.6),
+            "`hyprland.active-border`",
+        ),
+        (
+            "popups",
+            "border-alpha",
+            pop_border,
+            rgba([0xc0, 0x80, 0x40], 1.0),
+            "1.0",
+        ),
+    ];
+    for (section, key, get, want, used) in cases {
+        let got = theme(Some(COLORS), Some(&in_section(SHELL, section, key, None)));
+        assert!(
+            same(get(&got.tokens), want),
+            "{section}.{key}: {:?}",
+            get(&got.tokens)
+        );
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `{section}.{key}` is missing; {used} is used"
+            )]
+        );
+    }
+    // A reference to a key [hyprland] lacks, and a bad colour, fall back with a line.
+    let shell = in_section(SHELL, "popups", "border", Some("\"hyprland.nope\""));
+    let got = theme(Some(COLORS), Some(&shell));
+    assert!(same(
+        got.tokens.popups.border,
+        rgba([0xd9, 0xa3, 0x5b], 0.6)
+    ));
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `popups.border` = \"hyprland.nope\" isn't accepted; \
+          `hyprland.active-border` is used"
+        ]
+    );
+    let shell = in_section(SHELL, "tooltip", "text", Some("\"white\""));
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(got.tokens.tooltip.fg, FG);
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `tooltip.text` = \"white\" isn't accepted; the theme's foreground is used"]
+    );
+    // Without [hyprland], the tooltip's reference is rejected and its border is the foreground.
+    let got = theme(Some(COLORS), Some(&without_section(SHELL, "hyprland")));
+    assert!(same(got.tokens.tooltip.border, rgba(FG.0, 0.5)));
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `tooltip.border` = \"hyprland.active-border-foreground\" isn't accepted; \
+          the theme's foreground is used"
+        ]
+    );
+    // A missing section: one line, every key its fallback, the list's border the accent's
+    // [hyprland] border.
+    for section in ["tooltip", "popups"] {
+        let got = theme(Some(COLORS), Some(&without_section(SHELL, section)));
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: no [{section}]; its fallbacks are used"
+            )]
+        );
+    }
+    let got = theme(Some(COLORS), Some(&without_section(SHELL, "popups"))).tokens;
+    assert!(same(got.popups.bg, rgba(BG.0, 1.0)));
+    assert!(same(got.popups.border, rgba([0xd9, 0xa3, 0x5b], 1.0)));
+    // Without shell.toml, its one line, and the template's values: no [hyprland], so the
+    // tooltip's border is the foreground and the list's the accent.
+    let got = theme(Some(COLORS), None);
+    assert_eq!(got.problems.len(), 1);
+    assert!(same(got.tokens.tooltip.border, rgba(FG.0, 1.0)));
+    assert!(same(
+        got.tokens.popups.border,
+        rgba(got.tokens.accent.0, 1.0)
+    ));
+}
+
+/// Each rule of `css` (comments removed): its selectors, then its body.
+fn rules(css: &str) -> Vec<(Vec<String>, String)> {
+    let css = strip_comments(css);
+    css.split('}')
+        .filter_map(|rule| {
+            let (head, body) = rule.split_once('{')?;
+            let selectors = head.split(',').map(|s| s.trim().to_owned()).collect();
+            Some((selectors, body.to_owned()))
+        })
+        .collect()
+}
+
+/// The names of the custom properties `body` uses.
+fn vars(body: &str) -> Vec<&str> {
+    body.match_indices("var(--")
+        .map(|(i, _)| {
+            let name = &body[i + 6..];
+            &name[..name.find(')').expect("var's end")]
+        })
+        .collect()
+}
+
+// A tooltip and the open list's card are drawn only from their own tokens and the boxes' radius
+// (design, D58), so a theme change reaches them with nothing kept from GTK's built-in variant.
+#[test]
+fn a_tooltip_and_the_open_list_s_card_use_only_their_own_tokens() {
+    let mut seen = 0;
+    for (selectors, body) in rules(STYLESHEET) {
+        let theirs = selectors.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "tooltip" | "tooltip.background" | "popover > contents"
+            )
+        });
+        if !theirs {
+            continue;
+        }
+        seen += 1;
+        for name in vars(&body) {
+            assert!(
+                name.starts_with("tip-") || name.starts_with("pop-") || name == "radius-box",
+                "{selectors:?} uses --{name}"
+            );
+        }
+    }
+    assert!(seen >= 3, "the tooltip's and the card's rules: {seen}");
+}
+
 #[test]
 fn a_light_theme_takes_the_light_defaults_and_gtk_s_light_scheme() {
     let colors = with(COLORS, "mode", "\"light\"");
@@ -472,16 +839,23 @@ fn without_colors_toml_the_whole_default_dark_theme() {
 #[test]
 fn without_shell_toml_or_its_controls_the_default_controls_in_the_theme_s_foreground() {
     let fg = Rgb([0xe4, 0xdc, 0xcb]);
-    for (shell, problem) in [
-        (None, "shell.toml: missing; the default controls are used"),
+    for (shell, problems) in [
+        (
+            None,
+            &["shell.toml: missing; the default controls are used"][..],
+        ),
         (
             Some("[spacing]\nscale = 1.0\n"),
-            "shell.toml: no [controls]; the default controls are used",
+            &[
+                "shell.toml: no [controls]; the default controls are used",
+                "shell.toml: no [tooltip]; its fallbacks are used",
+                "shell.toml: no [popups]; its fallbacks are used",
+            ][..],
         ),
     ] {
         let got = theme(Some(COLORS), shell);
         assert_eq!(got.tokens.controls, default_controls(fg, &DARK));
-        assert_eq!(got.problems, [problem]);
+        assert_eq!(got.problems, problems);
         assert_eq!(got.tokens.radius, 0);
     }
     let got = theme(Some(COLORS), Some("[controls"));
