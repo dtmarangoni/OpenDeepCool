@@ -18,6 +18,9 @@
   /* sample shell.toml [popups], as Omarchy's template writes it: the theme's background, at 1.0, and its Hyprland
      active border, which is the accent for a theme without one (design, D58, revised on 2026-12-01) */
   --pop-bg: var(--bg); --pop-border: var(--accent);
+  /* sample shell.toml [image-picker], as Omarchy's template writes it: a chosen picture's frame the accent at 1.0, the others'
+     border the foreground at 0.28 (design, D67) */
+  --pick-selected: var(--accent); --a-pick-unselected: 28%;
 }
 :root[data-theme="dark"] {
   /* OpenDeepCool's own theme, dark (design, OpenDeepCool's own theme, Cool Blue Forest): Dusk. Charcoal (the owner's swatch 5), Slate shade, Snowlight, Icy grey (swatch 1) and Steel (swatch 3 lifted), a winter forest at dusk. Status: Rowan, Larch, Lichen */
@@ -145,6 +148,20 @@ button { font: inherit; color: inherit; }
   background: color-mix(in srgb, var(--ctl) var(--a-normal-fill), transparent); border-color: transparent; box-shadow: none; }
 :root[data-theme="light"] .card .seg.on { box-shadow: inset 0 0 0 1px var(--accent); }
 :root[data-theme="light"] .card .seg.on:disabled { box-shadow: none; }
+
+/* An Omarchy theme draws each kind as Omarchy does (design, D67; the owner, 2026-12-01). In the app these are the rules under the
+   window class omarchy, set only while an Omarchy theme is followed. A tile is a picture in a picker ([image-picker]): at rest the
+   picker's unselected border; chosen, the normal fill and a 2 px frame in its selected border (the border and a 1 px inset ring,
+   so nothing moves). A chosen toggle is a control ([controls]): the selected fill and no border (selected-border-width 0 in
+   Omarchy's template), the fill reaching its edge. Hover keeps the control's hover border; a disabled one keeps D55's look, the
+   saved value's 1 px --disabled frame included. OpenDeepCool's own themes keep the rules above. */
+:root[data-theme="omarchy"] .tile:not(:disabled) { border-color: color-mix(in srgb, var(--ctl) var(--a-pick-unselected), transparent); }
+:root[data-theme="omarchy"] .tile:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ctl) var(--a-hover-border), transparent); }
+:root[data-theme="omarchy"] .tile.on:not(:disabled), :root[data-theme="omarchy"] .tile.on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ctl) var(--a-normal-fill), transparent); border-color: var(--pick-selected);
+  box-shadow: inset 0 0 0 1px var(--pick-selected); }
+:root[data-theme="omarchy"] .seg.on:not(:disabled), :root[data-theme="omarchy"] .seg.on:hover:not(:disabled) {
+  border-color: transparent; background-clip: border-box; }
 
 /* The header (design, Window): nothing at the start, the title in the middle (two equal 1fr columns keep it
    centred), a gear and a close icon at the end. */
