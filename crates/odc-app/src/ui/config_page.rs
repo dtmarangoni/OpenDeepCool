@@ -428,7 +428,7 @@ impl ConfigPage {
         let rotation_saved = Rc::clone(&confirmed);
         let (toggles, rotation_buttons) = toggle_group(
             names,
-            None,
+            Some("Rotation"),
             &ROTATIONS,
             &send,
             &applying,
@@ -444,7 +444,7 @@ impl ConfigPage {
         let unit_saved = Rc::clone(&confirmed);
         let (unit_toggles, unit_buttons) = toggle_group(
             names,
-            None,
+            Some("Temperature unit"),
             &UNITS,
             &send,
             &applying,
@@ -722,6 +722,11 @@ impl ConfigPage {
         self.use_system.set_active(card.use_system);
         self.use_system.set_state(card.use_system);
         self.use_system.set_sensitive(card.use_system_sensitive);
+        // A dimmed switch says why: the warning under it (Accessible names; D61).
+        names.describe(
+            &self.use_system,
+            (!card.use_system_sensitive).then(|| card.line.text()),
+        );
         if card.dark {
             self.dark.set_active(true);
         } else {

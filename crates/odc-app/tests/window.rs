@@ -1038,6 +1038,9 @@ fn names(app: &gtk::Application) {
         ("Theme status", R::Group),
         ("Display settings", R::Group),
         ("Music settings", R::Group),
+        // The Rotation and unit toggles' groups (D61).
+        ("Rotation", R::Group),
+        ("Temperature unit", R::Group),
         ("Rotation 0°", R::ToggleButton),
         ("Rotation 90°", R::ToggleButton),
         ("Rotation 180°", R::ToggleButton),
@@ -1075,6 +1078,14 @@ fn names(app: &gtk::Application) {
             .description("Cooler display preview")
             .as_deref(),
         Some("Load · CPU")
+    );
+    // No Omarchy theme and no portal here: no system theme is found, and the dimmed Use system
+    // theme switch says why (D61).
+    let switch = window.names().find("Use system theme").expect("the switch");
+    assert!(!switch.is_sensitive());
+    assert_eq!(
+        window.names().description("Use system theme").as_deref(),
+        Some("OpenDeepCool can't find the system's theme and is using its own.")
     );
     close(window);
 }

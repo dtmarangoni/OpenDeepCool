@@ -79,6 +79,12 @@ pub(super) fn first_start(run: &mut Run) -> Result<String> {
     // switch off and dimmed, Dark pressed and both buttons usable, and the warning.
     run.check_state("switch", "Use system theme", State::Checked, false)?;
     run.check_state("switch", "Use system theme", State::Sensitive, false)?;
+    // The dimmed switch says why (D61).
+    run.expect_description(
+        "switch",
+        "Use system theme",
+        "OpenDeepCool can't find the system's theme and is using its own.",
+    )?;
     run.check_state("toggle button", "Dark theme", State::Pressed, true)?;
     run.check_state("toggle button", "Light theme", State::Pressed, false)?;
     run.check_state("toggle button", "Dark theme", State::Sensitive, true)?;
@@ -148,6 +154,9 @@ pub(super) fn names(run: &mut Run) -> Result<String> {
         ("group", "Theme status"),
         ("group", "Display settings"),
         ("group", "Music settings"),
+        // The Rotation and unit toggles' groups (D61).
+        ("group", "Rotation"),
+        ("group", "Temperature unit"),
         ("toggle button", "Rotation 0°"),
         ("toggle button", "Rotation 90°"),
         ("toggle button", "Rotation 180°"),
