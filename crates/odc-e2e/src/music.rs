@@ -795,6 +795,7 @@ mod tests {
         fs::remove_file(&dev).expect("gone");
         fs::create_dir(&dev).expect("a folder");
         assert_eq!(helper_program(&both), Ok(packaged));
+        fs::remove_dir_all(&dir).expect("cleaned");
     }
 
     #[test]

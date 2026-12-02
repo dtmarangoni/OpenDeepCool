@@ -333,6 +333,8 @@ mod tests {
         );
         assert_eq!(snapshot["/etc/up"].kind, 'l');
         assert_eq!(parse(&render(&snapshot)).unwrap(), snapshot);
+        // The links go with their folder: removing a folder never follows them (std::fs).
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -343,6 +345,7 @@ mod tests {
             sha256(&root.join("f")).unwrap(),
             "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
         );
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
