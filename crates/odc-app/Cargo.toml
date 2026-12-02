@@ -74,6 +74,12 @@ name = "live_tiles"
 harness = false
 required-features = ["weston-tests"]
 
+# The client against the test kit's fake service and fake systemd and logind (code review CRV-03).
+[[test]]
+name = "client"
+harness = false
+required-features = ["weston-tests"]
+
 [dev-dependencies]
 odc-testkit = { path = "../odc-testkit" }
 proptest.workspace = true

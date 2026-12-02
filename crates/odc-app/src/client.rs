@@ -12,6 +12,13 @@
 //! time and never polling. Frames are watched while the window is mapped. The Start at boot
 //! switch reads systemd at the same moments ([`crate::startup`]), on the same system bus and on
 //! the user's own manager's.
+//!
+//! The loop that takes the service's signals never waits for a reply (code review CRV-03): zbus
+//! stops reading a connection while one of its streams holds the most messages it keeps (64) and
+//! nobody takes them, so a loop that waited for `GetState()` while frames came ahead of the answer
+//! would wait for good. The reads run beside it, and a `StateChanged` that comes during one is
+//! kept and merged after the state it reads, in its order, so a change newer than that state is
+//! never lost under it.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -72,6 +79,8 @@ pub struct Client {
     /// A connect runs; another was asked meanwhile.
     connecting: Cell<bool>,
     again: Cell<bool>,
+    /// What `StateChanged` brought while a connect ran, merged after the state it reads.
+    waiting: RefCell<Waiting>,
     /// `--frame-log`: each frame the service sends is added to it (decisions log D84).
     frame_log: RefCell<Option<File>>,
     /// The Start at boot switch's side.
@@ -87,6 +96,42 @@ fn read_state(mut dict: HashMap<String, OwnedVariant>) -> Result<(State, bool), 
             State::from_dict(&dict).map(|state| (state, true))
         }
         other => other.map(|state| (state, false)),
+    }
+}
+
+/// The keys of the `StateChanged` signals that came while a connect ran, each later one over the
+/// earlier (CRV-03). Merging them into the state the connect read gives what merging each in its
+/// order would, and it keeps one state's worth however long the connect waits.
+#[derive(Default)]
+struct Waiting {
+    changes: State,
+    /// The last `CoolerState` among them was one this app doesn't know (decisions log D33).
+    unknown_cooler: bool,
+}
+
+impl Waiting {
+    /// One more signal's keys, after those kept.
+    fn add(&mut self, changes: State, unknown_cooler: bool) {
+        if unknown_cooler {
+            self.changes.cooler_state = None;
+            self.unknown_cooler = true;
+        } else if changes.cooler_state.is_some() {
+            self.unknown_cooler = false;
+        }
+        self.changes.merge(changes);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.changes.is_empty() && !self.unknown_cooler
+    }
+}
+
+/// Merges a `StateChanged`'s keys into `state`, a `CoolerState` this app doesn't know left out
+/// (D33).
+fn merge_into(state: &mut State, changes: State, unknown_cooler: bool) {
+    state.merge(changes);
+    if unknown_cooler {
+        state.cooler_state = None;
     }
 }
 
@@ -214,8 +259,7 @@ impl Client {
                 glib::spawn_future_local(async move { client.watch_frames().await });
             }
             Request::Reconnect => {
-                let client = Rc::clone(self);
-                glib::spawn_future_local(async move { client.connect().await });
+                self.spawn_connect();
                 if let Some(startup) = self.startup.get() {
                     startup.spawn_read();
                 }
@@ -368,7 +412,8 @@ impl Client {
         // from).
         startup.owner(owned);
         let _ = self.startup.set(startup);
-        self.connect().await;
+        // Beside the loop, which takes every signal meanwhile (CRV-03).
+        self.spawn_connect();
         loop {
             let event = {
                 let (mut state, mut frame, mut level, mut owner) = (
@@ -398,12 +443,14 @@ impl Client {
                 })
                 .await
             };
+            // No event waits for the service: a reply could come only behind messages that the
+            // loop alone takes (CRV-03).
             match event {
                 Event::State(message) => self.state_changed(&message),
                 Event::Frame(message) => self.frame(&message),
                 Event::Levels(message) => self.levels(&message),
-                Event::Owner(message) => self.owner_changed(&message).await,
-                Event::Session(message) => self.session_changed(&message).await,
+                Event::Owner(message) => self.owner_changed(&message),
+                Event::Session(message) => self.session_changed(&message),
                 Event::Closed => return Err(zbus::Error::Failure("the bus closed".into())),
             }
         }
@@ -432,7 +479,17 @@ impl Client {
         header.sender().map(|s| s.as_str()) == self.owner.borrow().as_deref()
     }
 
-    /// `Watch()`, then `GetState()`, then the frames when wanted; one at a time.
+    /// Runs [`Client::connect`] on GLib's main loop beside the loop that takes the signals, which
+    /// never waits for it (CRV-03).
+    fn spawn_connect(self: &Rc<Self>) {
+        let client = Rc::clone(self);
+        glib::spawn_future_local(async move { client.connect().await });
+    }
+
+    /// `Watch()`, then `GetState()`, then the frames when wanted; one at a time. A `StateChanged`
+    /// that comes meanwhile waits, and is merged after the state read, in its order: one the
+    /// service sent after reading that state is newer than it, and one sent before holds, for
+    /// every key no later signal changed, what that state holds (CRV-03).
     async fn connect(self: &Rc<Self>) {
         if self.connecting.replace(true) {
             self.again.set(true);
@@ -446,6 +503,10 @@ impl Client {
             }
         }
         self.connecting.set(false);
+        let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
+        if !waiting.is_empty() {
+            self.apply(waiting.changes, waiting.unknown_cooler);
+        }
     }
 
     async fn connect_once(self: &Rc<Self>) {
@@ -508,7 +569,8 @@ impl Client {
         }
     }
 
-    /// A `StateChanged` from the service, merged in the order they arrive.
+    /// A `StateChanged` from the service, merged in the order they arrive; while a connect runs,
+    /// kept until the state it reads is in (CRV-03).
     fn state_changed(&self, message: &Message) {
         if !self.sent_by_owner(message) {
             return;
@@ -526,16 +588,24 @@ impl Client {
                 return;
             }
         };
-        let mut state = self.state.borrow_mut();
-        let Some(state) = state.as_mut() else {
-            return;
-        };
-        state.merge(changes);
-        if unknown_cooler {
-            state.cooler_state = None;
+        if self.connecting.get() {
+            self.waiting.borrow_mut().add(changes, unknown_cooler);
+        } else {
+            self.apply(changes, unknown_cooler);
         }
-        let state = state.clone();
-        self.window().state(state);
+    }
+
+    /// Merges a `StateChanged`'s keys into the state and shows it; nothing before a state is read.
+    fn apply(&self, changes: State, unknown_cooler: bool) {
+        let shown = {
+            let mut state = self.state.borrow_mut();
+            let Some(state) = state.as_mut() else {
+                return;
+            };
+            merge_into(state, changes, unknown_cooler);
+            state.clone()
+        };
+        self.window().state(shown);
     }
 
     fn frame(&self, message: &Message) {
@@ -569,8 +639,9 @@ impl Client {
         }
     }
 
-    /// The service's name changed owner: connect to the new one, or show it's gone.
-    async fn owner_changed(self: &Rc<Self>, message: &Message) {
+    /// The service's name changed owner: connect to the new one, or show it's gone. What the old
+    /// owner said during a connect is dropped: the next connect reads the new one's state.
+    fn owner_changed(self: &Rc<Self>, message: &Message) {
         let header = message.header();
         if header.sender().map(|s| s.as_str()) != Some(BUS_DRIVER) {
             return;
@@ -584,15 +655,16 @@ impl Client {
         }
         let owned = !new_owner.is_empty();
         *self.owner.borrow_mut() = owned.then_some(new_owner);
+        *self.waiting.borrow_mut() = Waiting::default();
         if let Some(startup) = self.startup.get() {
             startup.owner(owned);
         }
-        self.connect().await;
+        self.spawn_connect();
     }
 
     /// The session's `Active` turned true: connect again. A change of `Active` or `Remote` reads
     /// systemd and the session again, for the off screen's switch (Who may flip it).
-    async fn session_changed(self: &Rc<Self>, message: &Message) {
+    fn session_changed(self: &Rc<Self>, message: &Message) {
         let Ok((interface, changed, _)) =
             message
                 .body()
@@ -613,7 +685,7 @@ impl Client {
             startup.spawn_read();
         }
         if active == Some(true) {
-            self.connect().await;
+            self.spawn_connect();
         }
     }
 }
@@ -652,6 +724,70 @@ mod tests {
         assert_eq!(state.cooler_state, Some(odc_ipc::CoolerState::NoAccess));
         let dict = HashMap::from([("TemperatureUnit".to_owned(), variant("kelvin"))]);
         assert!(read_state(dict).is_err());
+    }
+
+    // What waited during a connect (code review CRV-03), merged at once, gives what merging each
+    // signal in its order gives, a `CoolerState` this app doesn't know included (D33), after any
+    // number of signals.
+    #[test]
+    fn what_waited_merges_as_each_signal_would_in_its_order() {
+        use odc_ipc::CoolerState;
+        let base = State {
+            mode: Some(1),
+            rotation: Some(0),
+            cooler_state: Some(CoolerState::Connected),
+            ..State::default()
+        };
+        let signals = [
+            (
+                State {
+                    mode: Some(2),
+                    ..State::default()
+                },
+                false,
+            ),
+            (
+                State {
+                    rotation: Some(1),
+                    ..State::default()
+                },
+                true,
+            ),
+            (
+                State {
+                    mode: Some(3),
+                    ..State::default()
+                },
+                false,
+            ),
+            (
+                State {
+                    cooler_state: Some(CoolerState::NoAccess),
+                    ..State::default()
+                },
+                false,
+            ),
+            (
+                State {
+                    rotation: Some(2),
+                    ..State::default()
+                },
+                true,
+            ),
+        ];
+        for count in 0..=signals.len() {
+            let mut each = base.clone();
+            let mut waiting = Waiting::default();
+            for (changes, unknown) in signals[..count].iter().cloned() {
+                merge_into(&mut each, changes.clone(), unknown);
+                waiting.add(changes, unknown);
+            }
+            let mut at_once = base.clone();
+            if !waiting.is_empty() {
+                merge_into(&mut at_once, waiting.changes, waiting.unknown_cooler);
+            }
+            assert_eq!(at_once, each, "after {count} signals");
+        }
     }
 
     #[test]
