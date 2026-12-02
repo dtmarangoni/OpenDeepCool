@@ -26,6 +26,18 @@ pub fn alpha(opacity: WindowOpacity) -> f64 {
     }
 }
 
+/// The same while the window isn't the active one, with an Omarchy theme (design, D66): Omarchy's
+/// own for its see-through windows, `transparent_window`'s `0.985 0.96` (active, then inactive;
+/// `default/hypr/helpers.lua`, read 2026-12-01), so Transparent is 0.96; Opaque and Glassy have one
+/// value for both states. OpenDeepCool's own theme keeps [`alpha`] in both.
+pub fn inactive_alpha(opacity: WindowOpacity) -> f64 {
+    match opacity {
+        WindowOpacity::Opaque => 1.0,
+        WindowOpacity::Transparent => 0.96,
+        WindowOpacity::Glassy => 0.75,
+    }
+}
+
 /// Omarchy's toggle files for Hyprland, in its state folder.
 pub(crate) fn toggles_dir(state: &Path) -> PathBuf {
     state.join("toggles").join("hypr")

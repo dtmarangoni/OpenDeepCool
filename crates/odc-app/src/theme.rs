@@ -152,10 +152,14 @@ const LIGHT: Palette = Palette {
     alphas: [0.04, 0.62, 0.07, 0.78, 0.14, 0.20],
 };
 
-/// The selection's accent over the background, as Omarchy's own `selection-fill-alpha` default
-/// (decisions log D31), lowered from 0.35 to 0.25 with OpenDeepCool's own light-toned accent
-/// (Phase 11a Task 11), so text on it keeps its contrast.
+/// OpenDeepCool's own theme's selection: its accent over its background at 0.25, Omarchy's own
+/// `selection-fill-alpha` default (decisions log D31) lowered from 0.35 with the own theme's
+/// light-toned accent (Phase 11a Task 11), so text on it keeps its contrast.
 const SELECTION_ALPHA: f64 = 0.25;
+
+/// An Omarchy theme without a `selection` key: its own accent over its own background at Omarchy's
+/// own `selection-fill-alpha`, 0.35 (its `shell.toml` template; design, D66).
+const OMARCHY_SELECTION_ALPHA: f64 = 0.35;
 
 impl Palette {
     fn of(dark: bool) -> &'static Palette {
@@ -323,8 +327,9 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     let red = colour("red", p.red);
     let yellow = colour("yellow", p.yellow);
     let green = colour("green", p.green);
-    // A missing key takes this theme's own accent over its own background, not the default's.
-    let selection = colour("selection", blend(accent, bg, SELECTION_ALPHA));
+    // A missing key takes this theme's own accent over its own background, at Omarchy's own
+    // alpha, not the default theme's (D66).
+    let selection = colour("selection", blend(accent, bg, OMARCHY_SELECTION_ALPHA));
     let shell = shell_table(shell, &mut problems);
     let controls = controls(shell.as_ref(), fg, p, &mut problems);
     let own = OwnColours { bg, fg, accent };
@@ -886,9 +891,20 @@ impl Tokens {
         // alpha (Tasks 45 and 51): solid unless the window is see-through. What must stay solid
         // (the preview's frame, the open list, the notice) uses `surface`.
         let alpha = window_style::alpha(self.opacity);
+        // While the window isn't the active one: Omarchy's own alpha with an Omarchy theme, the
+        // active one with OpenDeepCool's own (D66).
+        let inactive = if self.corners.is_none() {
+            window_style::inactive_alpha(self.opacity)
+        } else {
+            alpha
+        };
         let at = |rgb, alpha| Rgba { rgb, alpha }.css();
+        let (banner_error, banner_warn) = (
+            blend(self.red, self.bg, 0.16),
+            blend(self.yellow, self.bg, 0.14),
+        );
         let sharp = self.corners == Some(WindowCorners::Sharp);
-        let tokens: [(&str, String); 38] = [
+        let tokens: [(&str, String); 42] = [
             ("bg", self.bg.css()),
             ("surface", self.surface.css()),
             ("ground", at(self.bg, alpha)),
@@ -928,8 +944,13 @@ impl Tokens {
             // Fixed alphas of the design's mockups (`app.css`), computed here so the
             // stylesheet needs no colour functions.
             ("line", fg_at(LINE_ALPHA)),
-            ("banner-error", at(blend(self.red, self.bg, 0.16), alpha)),
-            ("banner-warn", at(blend(self.yellow, self.bg, 0.14), alpha)),
+            ("banner-error", at(banner_error, alpha)),
+            ("banner-warn", at(banner_warn, alpha)),
+            // The same surfaces while the window isn't the active one (D66).
+            ("ground-backdrop", at(self.bg, inactive)),
+            ("plate-backdrop", at(self.surface, inactive)),
+            ("banner-error-backdrop", at(banner_error, inactive)),
+            ("banner-warn-backdrop", at(banner_warn, inactive)),
             // The one literal the stylesheet needs, written once: the frameless icon buttons'
             // fill at rest, which a see-through window's ground shows through.
             ("none", "transparent".to_owned()),

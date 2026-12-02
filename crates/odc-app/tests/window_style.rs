@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 7] = [
+const CHECKS: [(&str, Check); 8] = [
     (
         "no_style_gives_a_css_problem_and_the_glass_rule_is_accepted",
         css_clean,
@@ -48,6 +48,7 @@ const CHECKS: [(&str, Check); 7] = [
         "a_row_of_linked_toggles_rounds_only_its_outer_corners",
         linked_corners,
     ),
+    ("an_inactive_window_takes_omarchy_s_own_alpha", backdrop),
 ];
 
 const OPACITIES: [WindowOpacity; 3] = [
@@ -339,6 +340,68 @@ fn own_light_tiles(app: &gtk::Application) {
     });
     run_for(Duration::from_millis(300));
     assert!(!w.has_css_class("own-light"), "a light Omarchy theme");
+    close(window);
+}
+
+// While the window isn't the active one (design, D66; S-14): with the made-up dark Omarchy-like
+// theme in Omarchy's Transparent the ground's alpha is 0.96, Omarchy's own for an inactive
+// see-through window, and 0.985 once active again; with OpenDeepCool's own theme in Transparent,
+// 0.985 in both. A headless weston has no seat, so no window there is ever focused: a second
+// toplevel leaves both windows inactive and neither in GTK's backdrop state (measured, 2026-12-02).
+// So the test sets the backdrop state on the window as GTK does when its toplevel loses focus
+// (`ensure_state_flag_backdrop`, GTK 4.24.1's `gtkwindow.c`).
+fn backdrop(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let w = window.widget().clone();
+    let ground = |w: &gtk::ApplicationWindow| {
+        let renderer = Renderer::new();
+        let px = Picture::of(&renderer.0, w).rgba(20, w.height() - 20);
+        f64::from(px[3]) / 255.0
+    };
+    for (what, omarchy, inactive) in [
+        ("the Omarchy-like theme", true, 0.96),
+        ("the own theme", false, 0.985),
+    ] {
+        if omarchy {
+            window.omarchy_theme(Some(Tokens {
+                opacity: WindowOpacity::Transparent,
+                ..common::faint(true)
+            }));
+            window.state(State {
+                use_system_theme: Some(true),
+                ..base()
+            });
+        } else {
+            window.state(own(WindowOpacity::Transparent, WindowCorners::Rounded));
+        }
+        run_for(Duration::from_millis(300));
+        let alpha = ground(&w);
+        assert!(
+            (alpha - 0.985).abs() <= 0.004,
+            "{what}, active: the ground's alpha is {alpha}"
+        );
+        w.set_state_flags(gtk::StateFlags::BACKDROP, false);
+        run_for(Duration::from_millis(150));
+        let alpha = ground(&w);
+        assert!(
+            (alpha - inactive).abs() <= 0.004,
+            "{what}, inactive: the ground's alpha is {alpha}, want {inactive}"
+        );
+        if omarchy {
+            let renderer = Renderer::new();
+            print!(
+                "{}; ",
+                save_png(&renderer.0, &w, "backdrop-transparent-omarchy").display()
+            );
+        }
+        w.unset_state_flags(gtk::StateFlags::BACKDROP);
+        run_for(Duration::from_millis(150));
+        let alpha = ground(&w);
+        assert!(
+            (alpha - 0.985).abs() <= 0.004,
+            "{what}, active again: the ground's alpha is {alpha}"
+        );
+    }
     close(window);
 }
 

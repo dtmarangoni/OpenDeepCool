@@ -260,6 +260,26 @@ button.icon-button:disabled {
   color: var(--yellow);
 }
 
+/* While the window isn't the active one, an Omarchy theme's Transparent is 0.96, Omarchy's own for
+   its see-through windows (design, D66); the four tokens equal the active ones in every other case.
+   The rules hang from the window's own :backdrop state, so they need nothing from its children. */
+window:backdrop,
+window.background:backdrop {
+  background-color: var(--ground-backdrop);
+}
+
+window:backdrop .card {
+  background-color: var(--plate-backdrop);
+}
+
+window:backdrop .banner.error {
+  background-color: var(--banner-error-backdrop);
+}
+
+window:backdrop .banner.warn {
+  background-color: var(--banner-warn-backdrop);
+}
+
 label selection {
   background-color: var(--selection);
   color: var(--fg);

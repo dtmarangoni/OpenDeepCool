@@ -102,6 +102,10 @@ const ROOT: &str = "\
   --line: rgba(228, 220, 203, 0.12);
   --banner-error: rgba(62, 47, 44, 1);
   --banner-warn: rgba(57, 54, 40, 1);
+  --ground-backdrop: rgba(31, 33, 32, 1);
+  --plate-backdrop: rgba(42, 44, 42, 1);
+  --banner-error-backdrop: rgba(62, 47, 44, 1);
+  --banner-warn-backdrop: rgba(57, 54, 40, 1);
   --none: transparent;
 }
 ";
@@ -166,9 +170,9 @@ fn each_missing_colour_takes_the_default_s_and_names_its_key() {
     let whole = theme(Some(COLORS), Some(SHELL)).tokens;
     for (key, get, default) in colour_keys() {
         // A missing selection is the theme's own accent over its own background (Phase 11a
-        // Task 11), not the default theme's.
+        // Task 11), not the default theme's, at Omarchy's own 0.35 (D66).
         let default = if key == "selection" {
-            blend(whole.accent, whole.bg, SELECTION_ALPHA)
+            blend(whole.accent, whole.bg, 0.35)
         } else {
             default
         };
@@ -794,6 +798,27 @@ fn a_tooltip_and_the_open_list_s_card_use_only_their_own_tokens() {
     assert!(seen >= 3, "the tooltip's and the card's rules: {seen}");
 }
 
+// While the window isn't the active one (design, D66): four rules on the window's own :backdrop
+// state draw the ground, the cards and the two banners from the four backdrop tokens alone.
+#[test]
+fn the_inactive_window_draws_from_the_backdrop_tokens() {
+    let rules = rules(STYLESHEET);
+    for (selector, token) in [
+        ("window:backdrop", "ground-backdrop"),
+        ("window.background:backdrop", "ground-backdrop"),
+        ("window:backdrop .card", "plate-backdrop"),
+        ("window:backdrop .banner.error", "banner-error-backdrop"),
+        ("window:backdrop .banner.warn", "banner-warn-backdrop"),
+    ] {
+        let (_, body) = rules
+            .iter()
+            .find(|(selectors, _)| selectors.iter().any(|s| s == selector))
+            .unwrap_or_else(|| panic!("no rule for {selector}"));
+        assert_eq!(vars(body), [token], "{selector}");
+        assert!(body.contains("background-color:"), "{selector}");
+    }
+}
+
 #[test]
 fn a_light_theme_takes_the_light_defaults_and_gtk_s_light_scheme() {
     let colors = with(COLORS, "mode", "\"light\"");
@@ -997,7 +1022,13 @@ fn the_window_style_follows_the_design_s_tables() {
                 let root = t.root();
                 let has = |token: &str| root.contains(token);
                 let p = Palette::of(dark);
-                for (name, rgb) in [("ground", p.bg), ("plate", p.surface)] {
+                // The own theme's inactive window keeps the active alpha (D66).
+                for (name, rgb) in [
+                    ("ground", p.bg),
+                    ("plate", p.surface),
+                    ("ground-backdrop", p.bg),
+                    ("plate-backdrop", p.surface),
+                ] {
                     let [r, g, b] = rgb.0;
                     assert!(
                         has(&format!("--{name}: rgba({r}, {g}, {b}, {alpha});")),
@@ -1042,16 +1073,23 @@ fn the_window_style_follows_the_design_s_tables() {
     ] {
         assert!(root.contains(want), "{want}\n{root}");
     }
-    for (opacity, alpha) in [
-        (O::Opaque, "1"),
-        (O::Transparent, "0.985"),
-        (O::Glassy, "0.75"),
+    // Its inactive window takes Omarchy's own alpha: 0.96 in Transparent, one value in the other
+    // two modes (D66).
+    for (opacity, alpha, inactive) in [
+        (O::Opaque, "1", "1"),
+        (O::Transparent, "0.985", "0.96"),
+        (O::Glassy, "0.75", "0.75"),
     ] {
-        let t = Tokens { opacity, ..omarchy };
-        assert!(
-            t.root()
-                .contains(&format!("--ground: rgba(31, 33, 32, {alpha});"))
-        );
+        let root = Tokens { opacity, ..omarchy }.root();
+        for want in [
+            format!("--ground: rgba(31, 33, 32, {alpha});"),
+            format!("--ground-backdrop: rgba(31, 33, 32, {inactive});"),
+            format!("--plate-backdrop: rgba(42, 44, 42, {inactive});"),
+            format!("--banner-error-backdrop: rgba(62, 47, 44, {inactive});"),
+            format!("--banner-warn-backdrop: rgba(57, 54, 40, {inactive});"),
+        ] {
+            assert!(root.contains(&want), "{opacity:?}: {want}\n{root}");
+        }
     }
     // The blur is a class of the window: the rule is in the stylesheet, applied by the class.
     assert!(STYLESHEET.contains("window.glassy {\n  backdrop-filter: blur(20px);\n}"));
