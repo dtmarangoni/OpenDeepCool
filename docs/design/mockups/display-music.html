@@ -125,8 +125,8 @@ button { font: inherit; color: inherit; }
    tile's picture is the dashes of the reading the service can't give (design, Display page, Live tiles). */
 :disabled { cursor: default; }
 .seg:disabled, .dd-btn:disabled, .tile:disabled { opacity: 1; color: var(--disabled); border-color: var(--line); }
-/* position and z-index keep the saved value's frame whole: the toggles of a group overlap by 1 px, and the next toggle's hairline would cover its right edge */
-.seg.on:disabled { background: color-mix(in srgb, var(--ctl) var(--a-normal-fill), transparent); border-color: var(--disabled); position: relative; z-index: 1; }
+/* The saved value's frame is whole: the toggles of a group don't overlap and each keeps its four borders (design, D59) */
+.seg.on:disabled { background: color-mix(in srgb, var(--ctl) var(--a-normal-fill), transparent); border-color: var(--disabled); }
 .switch:disabled { opacity: 1; border-color: var(--line); }
 .switch.on:disabled, .switch.state-on:disabled { background: var(--disabled); border-color: var(--disabled); }
 
@@ -166,8 +166,10 @@ button { font: inherit; color: inherit; }
   background: color-mix(in srgb, var(--ctl) var(--a-selected-fill), transparent); color: var(--accent); }
 .ibtn:disabled { opacity: 1; color: var(--disabled); cursor: default; }
 .segs { display: inline-flex; }
-.segs .seg { padding: 5px 14px; border-radius: 0; margin-left: -1px; }
-.segs .seg:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+/* A row of linked toggles rounds only its two outer corners; the toggles sit side by side, each with its four borders, so the
+   divider is two borders and a chosen toggle's frame is whole, as the app draws them (design, D59) */
+.segs .seg { padding: 5px 14px; border-radius: 0; }
+.segs .seg:first-child { border-radius: var(--radius) 0 0 var(--radius); }
 .segs .seg:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 
 .banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-bottom: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); }
