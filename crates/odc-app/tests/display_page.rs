@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 8] = [
+const CHECKS: [(&str, Check); 9] = [
     ("each_tile_shows_odc_render_s_picture", pictures),
     ("a_change_redraws_only_the_tiles_it_changes", redraws),
     (
@@ -63,6 +63,10 @@ const CHECKS: [(&str, Check); 8] = [
     (
         "a_long_reason_wraps_and_keeps_its_group_s_width",
         long_reason,
+    ),
+    (
+        "unavailable_and_lost_readings_after_the_first_answer",
+        display_states,
     ),
 ];
 
@@ -436,6 +440,86 @@ fn tiles_follow_unit(app: &gtk::Application) {
         asked.borrow().iter().all(|r| *r != Request::Refresh),
         "the service's own change asks for nothing"
     );
+    close(window);
+}
+
+// The Display page after the service's first answer, the GPU's load and temperature gone and mode
+// 9 saved (design, D64, S-1), in Dusk and Snowday: an unavailable tile draws its reading's dashes,
+// not the first paint's numbers, every lit dot in the disabled colour; the saved tile, whose
+// reading is lost, draws its dashes in the foreground; the groups' reasons and the preview's line
+// show. Saved for a person to look at.
+fn display_states(app: &gtk::Application) {
+    let (window, _) = shown_at_rest(app);
+    for (look, name) in [
+        (Look::Dusk, "display-states-dusk"),
+        (Look::Snowday, "display-states-snowday"),
+    ] {
+        let t = look.tokens();
+        let (readings, _) = common::gpu_gone();
+        look.show(&window, with(common::gpu_gone_in));
+        run_until("the tiles draw", || draws(&window).iter().all(|d| *d > 0));
+        run_for(Duration::from_millis(200));
+        let renderer = Renderer::new();
+        let values = odc_app::live::values_from(Some(&readings));
+        for (mode, colour, what) in [
+            (2, t.disabled(), "Load: GPU, unavailable"),
+            (9, t.fg, "the saved tile, its reading lost"),
+        ] {
+            let tile = tiles_of(&window)
+                .iter()
+                .find(|tile| tile.mode.number() == mode)
+                .expect("a tile");
+            let want = *Live::new(Unit::Celsius, MusicSettings::default(), values.clone())
+                .frame(tile.mode);
+            assert_eq!(tile.frame(), want, "{look:?}, {what}: the dashes");
+            assert_ne!(
+                want,
+                at_rest(tile.mode, Unit::Celsius, true),
+                "{what}: dashes, not the first paint's numbers"
+            );
+            let colours = dots_of(&renderer.0, tile.picture_widget(), tiles::PITCH);
+            let mut lit = 0;
+            for row in 0..Frame::SIZE {
+                for col in 0..Frame::SIZE {
+                    if want.get(row + 1, col + 1) {
+                        let [r, g, b, _] = colours[row * Frame::SIZE + col];
+                        assert!(
+                            near([r, g, b], colour),
+                            "{look:?}, {what}: dot {row},{col} is {r},{g},{b}, not {colour:?}"
+                        );
+                        lit += 1;
+                    }
+                }
+            }
+            assert!(lit > 0, "{what}: lit dots");
+        }
+        let reasons_of = |group: &str| {
+            window
+                .names()
+                .find(group)
+                .filter(|g| g.is_visible())
+                .and_then(|g| g.first_child())
+                .and_then(|w| w.downcast::<gtk::Label>().ok())
+                .map(|l| l.text().to_string())
+        };
+        assert_eq!(
+            reasons_of("Load unavailable reasons").as_deref(),
+            Some("GPU load: no device found")
+        );
+        assert_eq!(
+            reasons_of("Temperature unavailable reasons").as_deref(),
+            Some("GPU temperature: no device found")
+        );
+        assert_eq!(
+            window.column_words()[1],
+            "GPU temperature: no device found. The cooler shows dashes until it's back."
+        );
+        print!(
+            "{}; ",
+            save_png(&renderer.0, window.widget(), name).display()
+        );
+        drop(renderer);
+    }
     close(window);
 }
 

@@ -224,6 +224,42 @@ pub fn label_texts(widget: &gtk::Widget, out: &mut Vec<String>) {
 }
 
 /// The design's sample values as the service's `Readings` would give them.
+/// The sample readings without the GPU's load and temperature, and the modes that leaves
+/// unavailable, each with the service's reason (design, D64, S-1).
+pub fn gpu_gone() -> (HashMap<String, (i64, u64)>, HashMap<u32, String>) {
+    let mut readings = sample_readings();
+    readings.remove("Gpu usage");
+    readings.remove("Gpu temperature");
+    let reasons = [
+        (2, "Gpu usage"),
+        (4, "Gpu usage"),
+        (6, "Gpu usage"),
+        (21, "Gpu usage"),
+        (8, "Gpu temperature"),
+        (9, "Gpu temperature"),
+        (19, "Gpu temperature"),
+    ]
+    .into_iter()
+    .map(|(m, metric)| (m, format!("{metric}: no device found")))
+    .collect();
+    (readings, reasons)
+}
+
+/// Puts `state` in S-1's state (design, D64, S-1 and S-11): [`gpu_gone`]'s readings, the modes
+/// they leave unavailable listed with their reasons, every other mode available, mode 9 saved.
+pub fn gpu_gone_in(state: &mut State) {
+    let (readings, reasons) = gpu_gone();
+    state.mode = Some(9);
+    state.readings = Some(readings);
+    state.available_modes = Some(
+        odc_render::Mode::all()
+            .map(|m| u32::from(m.number()))
+            .filter(|m| !reasons.contains_key(m))
+            .collect(),
+    );
+    state.unavailable_reasons = Some(reasons);
+}
+
 pub fn sample_readings() -> HashMap<String, (i64, u64)> {
     let values = odc_app::live::sample_values();
     odc_metrics::Metric::ALL

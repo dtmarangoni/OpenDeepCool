@@ -16,16 +16,18 @@ use odc_app::theme::Tokens;
 use odc_ipc::{State, WindowCorners, WindowOpacity};
 
 use common::{
-    Check, Look, Picture, Renderer, base, close, distance, near as colour_near, nearest, run_for,
-    save_png, shown, strongest,
+    Check, Look, Picture, Renderer, base, close, distance, find_label, near as colour_near,
+    nearest, run_for, save_png, shown, strongest,
 };
 use odc_app::theme::{Rgb, Rgba};
+use odc_app::ui::preview;
+use odc_protocol::Frame;
 
 fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 9] = [
+const CHECKS: [(&str, Check); 11] = [
     (
         "no_style_gives_a_css_problem_and_the_glass_rule_is_accepted",
         css_clean,
@@ -52,6 +54,14 @@ const CHECKS: [(&str, Check); 9] = [
     (
         "under_an_omarchy_theme_the_chosen_state_is_omarchy_s",
         omarchy_chosen,
+    ),
+    (
+        "an_omarchy_theme_s_keys_and_alphas_are_shown_as_given",
+        omarchy_values,
+    ),
+    (
+        "a_theme_switch_leaves_no_old_colour_and_moves_nothing",
+        theme_switch,
     ),
 ];
 
@@ -378,8 +388,8 @@ fn tile_box(window: &odc_app::ui::window::Window, mode: u16) -> gtk::graphene::R
 // accent. The Configuration page: the chosen Rotation toggle is the selected fill to its edge,
 // with no outline; the next one keeps the controls' border and fill; the group is as wide as in
 // Dusk; the focus ring is the accent; the disabled Default Theme keeps D55's frame. Dusk and
-// Snowday keep their accent frames, and only an Omarchy theme sets the class `omarchy`. Pictures
-// are saved for a person to look at (S-11).
+// Snowday keep their accent frames, and only an Omarchy theme sets the class `omarchy`. S-11's
+// pictures, which show these, are saved by `omarchy_values`.
 fn omarchy_chosen(app: &gtk::Application) {
     let (window, _) = shown(app);
     let w = window.widget().clone();
@@ -470,11 +480,6 @@ fn omarchy_chosen(app: &gtk::Application) {
                 colour_near(px, t.chosen.pick_selected.rgb),
                 "{look:?}: focused frame"
             );
-            let name = match look {
-                Look::FaintDark => "omarchy-faint-dark-display",
-                _ => "omarchy-faint-light-display",
-            };
-            print!("{}; ", save_png(&renderer.0, &w, name).display());
         }
         w.set_focus_visible(false);
         // The Configuration page: Rotation, 0° chosen.
@@ -566,13 +571,6 @@ fn omarchy_chosen(app: &gtk::Application) {
             colour_near(ring, t.accent),
             "{look:?}: the toggle's focus ring is {ring:?}, not the accent"
         );
-        if omarchy {
-            let name = match look {
-                Look::FaintDark => "omarchy-faint-dark-configuration",
-                _ => "omarchy-faint-light-configuration",
-            };
-            print!("{}; ", save_png(&renderer.0, &w, name).display());
-        }
         w.set_focus_visible(false);
         WidgetExt::activate_action(&w, "win.back", None).expect("back");
         drop(renderer);
@@ -812,4 +810,391 @@ fn default_theme_disabled(app: &gtk::Application) {
         }
         close(window);
     }
+}
+
+/// A made-up theme's colour as its `colors.toml` text gives it.
+fn given(colors: &str, key: &str) -> Rgb {
+    let line = colors
+        .lines()
+        .find(|line| line.starts_with(&format!("{key} = ")))
+        .expect(key);
+    let hex = line
+        .split('"')
+        .nth(1)
+        .and_then(|h| h.strip_prefix('#'))
+        .expect("a colour");
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex");
+    Rgb([byte(0), byte(2), byte(4)])
+}
+
+/// Whether a text's strongest pixel is `want`, ±3 per channel (design, D64, S-11).
+fn text_is(px: [u8; 3], want: Rgb) -> bool {
+    px.iter()
+        .zip(want.0)
+        .all(|(g, w)| (i16::from(*g) - i16::from(w)).abs() <= 3)
+}
+
+/// The first mapped widget under `widget`, itself included, whose CSS name or one of whose
+/// classes is `name`.
+fn shown_named(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if widget.is_mapped() && (widget.css_name().as_str() == name || widget.has_css_class(name)) {
+        return Some(widget.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(found) = shown_named(&c, name) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// The card `widget` sits in.
+fn card_of(widget: &gtk::Widget) -> gtk::Widget {
+    let mut at = widget.parent();
+    while let Some(w) = at {
+        if w.has_css_class("card") {
+            return w;
+        }
+        at = w.parent();
+    }
+    panic!("{} isn't in a card", widget.type_().name());
+}
+
+/// Scrolls the Configuration page to its end, where the Music card is.
+fn to_page_end(window: &odc_app::ui::window::Window) {
+    let adjustment = window.config_page().scroller().vadjustment();
+    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    run_for(Duration::from_millis(150));
+}
+
+// Every value of an Omarchy theme as the theme gives it (design, D64, S-11; D65), in the two
+// made-up Omarchy-like themes, whose `muted`, `yellow` and `accent` are as faint on the card as
+// some stock themes': the window's colours are the file's own, none moved toward a contrast floor.
+// The Display page in S-1's state, focus shown on the chosen tile: the preview's reason line is the
+// theme's `yellow`. The Configuration page, focus shown on the chosen Rotation toggle: the Default
+// Theme section's heading is `foreground` over `lighter_background` at 40 per cent (dark) or 55
+// (light); at the page's end the Peak dots' hint and a scale's "Moderate" mark are `muted`. A text
+// is read at its strongest pixel, ±3 per channel. The focus ring, the chosen toggle's fill and a
+// control's border are `omarchy_chosen`'s checks, in the same themes. Saved for a person to look
+// at.
+fn omarchy_values(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let w = window.widget().clone();
+    for (look, colors, share, name) in [
+        (
+            Look::FaintDark,
+            common::FAINT_DARK_COLORS,
+            0.40,
+            "omarchy-faint-dark",
+        ),
+        (
+            Look::FaintLight,
+            common::FAINT_LIGHT_COLORS,
+            0.55,
+            "omarchy-faint-light",
+        ),
+    ] {
+        let t = look.tokens();
+        let key = |k: &str| given(colors, k);
+        assert_eq!(
+            (t.bg, t.surface, t.fg, t.muted, t.accent, t.yellow),
+            (
+                key("background"),
+                key("lighter_background"),
+                key("foreground"),
+                key("muted"),
+                key("accent"),
+                key("yellow")
+            ),
+            "{look:?}: the window's colours are the theme's keys"
+        );
+        let mut state = base();
+        common::gpu_gone_in(&mut state);
+        look.show(&window, state);
+        run_for(Duration::from_millis(400));
+        w.set_focus_visible(true);
+        window
+            .display_page()
+            .tiles()
+            .iter()
+            .find(|tile| tile.mode.number() == 9)
+            .expect("the chosen tile")
+            .child
+            .grab_focus();
+        run_for(Duration::from_millis(150));
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, &w);
+        let reason = find_label(
+            w.upcast_ref(),
+            "GPU temperature: no device found. The cooler shows dashes until it's back.",
+        )
+        .expect("the preview's reason line");
+        let px = strongest(
+            &picture,
+            reason.upcast_ref(),
+            w.upcast_ref(),
+            0,
+            key("background"),
+        );
+        assert!(
+            text_is(px, key("yellow")),
+            "{look:?}: the reason line's strongest pixel is {px:?}, not the theme's yellow {:?}",
+            key("yellow")
+        );
+        print!(
+            "{}; ",
+            save_png(&renderer.0, &w, &format!("{name}-display")).display()
+        );
+        // The Configuration page at its top (the last look left it at its end), focus shown on
+        // the chosen Rotation toggle.
+        WidgetExt::activate_action(&w, "win.configuration", None).expect("the page");
+        window.config_page().scroller().vadjustment().set_value(0.0);
+        run_for(Duration::from_millis(300));
+        window
+            .names()
+            .find("Rotation 0°")
+            .expect("the toggle")
+            .grab_focus();
+        run_for(Duration::from_millis(150));
+        let picture = Picture::of(&renderer.0, &w);
+        let heading = window
+            .names()
+            .find("Appearance")
+            .and_then(|group| group.parent())
+            .and_then(|row| row.parent())
+            .and_then(|section| section.first_child())
+            .expect("the Default Theme heading");
+        let disabled = odc_app::theme::blend(key("foreground"), key("lighter_background"), share);
+        let px = strongest(
+            &picture,
+            &heading,
+            w.upcast_ref(),
+            0,
+            key("lighter_background"),
+        );
+        assert!(
+            text_is(px, disabled),
+            "{look:?}: the Default Theme heading's strongest pixel is {px:?}, not {disabled:?}"
+        );
+        print!(
+            "{}; ",
+            save_png(&renderer.0, &w, &format!("{name}-configuration")).display()
+        );
+        w.set_focus_visible(false);
+        // At the page's end: a hint and a scale's mark.
+        to_page_end(&window);
+        let picture = Picture::of(&renderer.0, &w);
+        let hint = find_label(w.upcast_ref(), "A dot above each bar that falls slowly")
+            .expect("the Peak dots' hint");
+        let scale = window.names().find("Bar fall").expect("a scale");
+        let mark = find_label(&scale, "Moderate").expect("its Moderate mark");
+        for (what, label) in [("the Peak dots' hint", hint), ("the Moderate mark", mark)] {
+            let px = strongest(
+                &picture,
+                label.upcast_ref(),
+                w.upcast_ref(),
+                0,
+                key("lighter_background"),
+            );
+            assert!(
+                text_is(px, key("muted")),
+                "{look:?}: {what}'s strongest pixel is {px:?}, not the theme's muted {:?}",
+                key("muted")
+            );
+        }
+        WidgetExt::activate_action(&w, "win.back", None).expect("back");
+        drop(renderer);
+    }
+    close(window);
+}
+
+// A theme switch repaints everything and moves nothing (design, D64, S-10): Dusk, Snowday, the
+// made-up dark Omarchy-like theme and Dusk again. After each switch, on the Display page: the
+// ground, the page title's strongest pixel, a tile's fill, the preview's frame and a lit and an
+// unlit dot; on the Configuration page, at its end: a card, the Peak dots trough, a scale's bar and
+// the page title. Each is the new theme's value, which differs from the last theme's, so nothing
+// keeps an old colour. In the Omarchy-like theme each is its key as given, or `[controls]`' alpha
+// over what is under it: the ground its `background`, the bar its `accent`, a tile's fill its
+// `foreground` at `normal-fill-alpha` over the ground, and the tile's border, drawn as Omarchy's
+// picture picker draws an unchosen picture (D67), its `[image-picker]` unselected border over that
+// fill. The page titles, a tile, the preview, the switch and the scale keep their places. Saved for
+// a person to look at: the Display page after each switch.
+fn theme_switch(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let w = window.widget().clone();
+    // A frame in the preview, so it has lit and unlit dots.
+    window.state(base());
+    run_for(Duration::from_millis(300));
+    let frame = window.display_page().tiles()[0].frame();
+    window.frame(frame);
+    run_for(Duration::from_millis(200));
+    let all = Frame::SIZE * Frame::SIZE;
+    let is_lit = |i: usize| frame.get(i / Frame::SIZE + 1, i % Frame::SIZE + 1);
+    let lit = (0..all).find(|i| is_lit(*i)).expect("a lit dot");
+    let unlit = (0..all).find(|i| !is_lit(*i)).expect("an unlit dot");
+    let mut first: Option<Vec<gtk::graphene::Rect>> = None;
+    let mut last: Option<Vec<(&str, Rgb)>> = None;
+    for (step, look) in [Look::Dusk, Look::Snowday, Look::FaintDark, Look::Dusk]
+        .into_iter()
+        .enumerate()
+    {
+        let t = look.tokens();
+        look.show(&window, base());
+        run_for(Duration::from_millis(400));
+        assert_eq!(window.preview().frame(), Some(frame), "{look:?}: the frame");
+        let place = |widget: &gtk::Widget| widget.compute_bounds(&w).expect("a place");
+        let middle = |b: &gtk::graphene::Rect| (b.y() + b.height() / 2.0) as i32;
+        // The Display page.
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, &w);
+        let title = shown_named(w.upcast_ref(), "page-title").expect("the Display page's title");
+        let title_at = place(&title);
+        let tile = tile_box(&window, 7);
+        let preview = window.preview().widget().parent().expect("the frame");
+        assert!(preview.has_css_class("preview"), "the preview's frame");
+        let preview_at = place(&preview);
+        let tile_fill = if matches!(look, Look::Snowday) {
+            // OpenDeepCool's light theme draws its tiles as cards (Task 61).
+            t.surface
+        } else {
+            over(t.controls.normal_fill, t.bg)
+        };
+        let dots = common::dots_of(&renderer.0, window.preview().widget(), preview::PITCH);
+        let dot = |i: usize| {
+            let [r, g, b, _] = dots[i];
+            [r, g, b]
+        };
+        // (what, the pixel, the theme's value, whether it is a text's strongest pixel)
+        let mut seen = vec![
+            (
+                "the ground",
+                picture.at(title_at.x() as i32 - 20, middle(&title_at)),
+                t.bg,
+                false,
+            ),
+            (
+                "the Display title",
+                strongest(&picture, &title, w.upcast_ref(), 0, t.bg),
+                t.fg,
+                true,
+            ),
+            (
+                "a tile's fill",
+                picture.at(tile.x() as i32 + 5, tile.y() as i32 + 5),
+                tile_fill,
+                false,
+            ),
+            (
+                "the preview's frame",
+                picture.at(preview_at.x() as i32 + 3, middle(&preview_at)),
+                t.surface,
+                false,
+            ),
+            ("a lit dot", dot(lit), t.fg, false),
+            ("an unlit dot", dot(unlit), t.unlit(), false),
+        ];
+        if matches!(look, Look::FaintDark) {
+            seen.push((
+                "a tile's border",
+                top_middle(&picture, &tile, 0),
+                over(t.chosen.pick_unselected, tile_fill),
+                false,
+            ));
+        }
+        print!(
+            "{}; ",
+            save_png(&renderer.0, &w, &format!("theme-switch-{}", step + 1)).display()
+        );
+        // The Configuration page, at its end.
+        WidgetExt::activate_action(&w, "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(300));
+        to_page_end(&window);
+        let picture = Picture::of(&renderer.0, &w);
+        let config_title =
+            shown_named(w.upcast_ref(), "page-title").expect("the Configuration page's title");
+        let switch = window
+            .names()
+            .find("Peak dots")
+            .expect("the Peak dots switch");
+        assert_eq!(switch.css_name().as_str(), "switch");
+        let switch_at = place(&switch);
+        let card_at = place(&card_of(&switch));
+        let scale = window.names().find("Bar fall").expect("a scale");
+        let trough = shown_named(&scale, "trough").expect("its trough");
+        let knob = shown_named(&trough, "slider").expect("its knob");
+        let (trough_at, knob_at) = (place(&trough), place(&knob));
+        let bar_x = ((trough_at.x() + knob_at.x() + knob_at.width() / 2.0) / 2.0) as i32;
+        let peaks_on = switch
+            .downcast_ref::<gtk::Switch>()
+            .expect("a switch")
+            .is_active();
+        assert!(peaks_on, "base() has the peak dots on");
+        seen.extend([
+            (
+                "the Configuration title",
+                strongest(&picture, &config_title, w.upcast_ref(), 0, t.bg),
+                t.fg,
+                true,
+            ),
+            (
+                "a card",
+                picture.at(card_at.x() as i32 + 4, middle(&card_at)),
+                t.surface,
+                false,
+            ),
+            (
+                "the Peak dots trough",
+                picture.at(switch_at.x() as i32 + 7, middle(&switch_at)),
+                t.accent,
+                false,
+            ),
+            (
+                "a scale's bar",
+                picture.at(bar_x, middle(&trough_at)),
+                t.accent,
+                false,
+            ),
+        ]);
+        for (what, px, want, text) in &seen {
+            let shown = if *text {
+                text_is(*px, *want)
+            } else {
+                colour_near(*px, *want)
+            };
+            assert!(
+                shown,
+                "{look:?}, after switch {step}: {what} is {px:?}, not {want:?}"
+            );
+            if let Some(before) = &last
+                && let Some((_, old)) = before.iter().find(|(name, _)| name == what)
+            {
+                assert!(
+                    distance(old.0, *want) > 6,
+                    "{look:?}: {what} is {want:?}, too near the last theme's {old:?} to tell"
+                );
+            }
+        }
+        last = Some(
+            seen.iter()
+                .map(|(what, _, want, _)| (*what, *want))
+                .collect(),
+        );
+        let places = vec![
+            title_at,
+            tile,
+            preview_at,
+            place(&config_title),
+            switch_at,
+            place(&scale),
+        ];
+        match &first {
+            None => first = Some(places),
+            Some(at_first) => assert_eq!(&places, at_first, "{look:?}: the places"),
+        }
+        WidgetExt::activate_action(&w, "win.back", None).expect("back");
+        drop(renderer);
+    }
+    close(window);
 }

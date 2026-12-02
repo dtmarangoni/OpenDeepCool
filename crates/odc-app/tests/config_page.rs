@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use odc_app::theme::Rgb;
+use odc_app::theme::{Rgb, Tokens};
 use odc_app::ui::dropdowns::Dropdown;
 use odc_app::ui::window::Window;
 use odc_app::ui::{Reason, Refused, Request};
@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 16] = [
+const CHECKS: [(&str, Check); 18] = [
     ("the_rows_sit_left_with_their_controls_in_one_column", rows),
     ("every_control_asks_for_its_call", calls),
     (
@@ -62,6 +62,8 @@ const CHECKS: [(&str, Check); 16] = [
         "a_title_lines_up_with_the_text_of_its_buttons_or_dropdown",
         titles_on_text,
     ),
+    ("the_page_s_end_with_the_startup_card", configuration_end),
+    ("keyboard_focus_shows_on_every_kind_of_control", focus_rings),
     ("the_page_saved_as_a_picture", picture_file),
 ];
 
@@ -817,40 +819,7 @@ fn scale_tokens(app: &gtk::Application) {
         let t = look.tokens();
         let renderer = Renderer::new();
         let picture = Picture::of(&renderer.0, &root);
-        for name in ["Bar fall", "Peak fall"] {
-            let scale = find::<gtk::Scale>(&window, name);
-            let (trough, knob) = (
-                part(scale.upcast_ref(), "trough", &root),
-                part(scale.upcast_ref(), "slider", &root),
-            );
-            // Half way between the trough's left end and the knob, every row of the bar: GTK's
-            // highlight has a 1 px border of its own colour at the top and the bottom.
-            let knob_x = knob.x() + knob.width() / 2.0;
-            let bar_x = ((trough.x() + knob_x) / 2.0) as i32;
-            for bar_y in (trough.y() as i32)..((trough.y() + trough.height()) as i32) {
-                let bar = picture.at(bar_x, bar_y);
-                assert!(
-                    near(bar, t.accent),
-                    "{look:?}, {name}: the bar at {bar_x},{bar_y} is {bar:?}, not the accent {:?} \
-                     (trough {trough:?}, knob {knob:?})",
-                    t.accent
-                );
-            }
-            let moderate = find_label(scale.upcast_ref(), "Moderate").expect("the Moderate mark");
-            let mark = strongest(
-                &picture,
-                moderate.upcast_ref(),
-                root.upcast_ref(),
-                0,
-                t.surface,
-            );
-            let texts = [("fg", t.fg), ("muted", t.muted), ("disabled", t.disabled())];
-            assert_eq!(
-                nearest(mark, &texts),
-                "muted",
-                "{look:?}, {name}: the Moderate mark's strongest pixel is {mark:?}"
-            );
-        }
+        scales_drawn(&window, look, &picture);
         drop(renderer);
         // A focused scale, focus shown as after a key: the app's 2 px ring, 2 px outside the box,
         // and nothing above the trough but the card where GTK's own ring would be.
@@ -861,32 +830,184 @@ fn scale_tokens(app: &gtk::Application) {
             run_for(Duration::from_millis(150));
             let renderer = Renderer::new();
             let picture = Picture::of(&renderer.0, &root);
-            let place = scale.compute_bounds(&root).expect("a place");
-            let (left, top) = (place.x() as i32, place.y() as i32);
-            let middle = left + place.width() as i32 / 2;
-            let ring = picture.at(middle, top - 3);
-            assert!(
-                near(ring, t.accent),
-                "{look:?}, {name}: the ring 2 px outside the box is {ring:?}, not the accent"
+            one_ring(
+                &picture,
+                scale.upcast_ref(),
+                &root,
+                t,
+                &format!("{look:?}, {name}"),
             );
-            // GTK's own ring would stand 10 px out from the trough (GTK's theme source), inside
-            // the scale's 12 px padding: every row there, away from the knob, is the card.
-            let trough_top = part(scale.upcast_ref(), "trough", &root).y() as i32;
-            let free = left + place.width() as i32 * 3 / 4;
-            for y in (trough_top - 14)..(trough_top - 4) {
-                if (top - 4..top).contains(&y) {
-                    // The app's ring and the 2 px between it and the box.
-                    continue;
-                }
-                let px = picture.at(free, y);
-                assert!(
-                    distance(px, t.surface) <= 6,
-                    "{look:?}, {name}: {px:?} at {free},{y}, above the trough, isn't the card: a \
-                     second ring"
-                );
-            }
             drop(renderer);
         }
+        root.set_focus_visible(false);
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+    }
+    close(window);
+}
+
+/// A focused scale has the app's ring, the accent 2 px outside its box half way along its top, and
+/// nothing above its trough but the card where GTK's own ring would stand, 10 px out from the
+/// trough inside the scale's 12 px padding (D57).
+fn one_ring(
+    picture: &Picture,
+    scale: &gtk::Widget,
+    root: &gtk::ApplicationWindow,
+    t: Tokens,
+    what: &str,
+) {
+    let place = scale.compute_bounds(root).expect("a place");
+    let (left, top) = (place.x() as i32, place.y() as i32);
+    let ring = picture.at(left + place.width() as i32 / 2, top - 3);
+    assert!(
+        near(ring, t.accent),
+        "{what}: the ring 2 px outside the box is {ring:?}, not the accent"
+    );
+    let trough_top = part(scale, "trough", root).y() as i32;
+    let free = left + place.width() as i32 * 3 / 4;
+    for y in (trough_top - 14)..(trough_top - 4) {
+        if (top - 4..top).contains(&y) {
+            // The app's ring and the 2 px between it and the box.
+            continue;
+        }
+        let px = picture.at(free, y);
+        assert!(
+            distance(px, t.surface) <= 6,
+            "{what}: {px:?} at {free},{y}, above the trough, isn't the card: a second ring"
+        );
+    }
+}
+
+/// The scales of the page in `look`'s tokens (D57): every row of each filled bar is the accent,
+/// half way between the trough's left end and the knob; the "Moderate" mark is the theme's muted.
+fn scales_drawn(window: &Window, look: Look, picture: &Picture) {
+    let t = look.tokens();
+    let root = window.widget().clone();
+    for name in ["Bar fall", "Peak fall"] {
+        let scale = find::<gtk::Scale>(window, name);
+        let (trough, knob) = (
+            part(scale.upcast_ref(), "trough", &root),
+            part(scale.upcast_ref(), "slider", &root),
+        );
+        // Half way between the trough's left end and the knob, every row of the bar: GTK's
+        // highlight has a 1 px border of its own colour at the top and the bottom.
+        let knob_x = knob.x() + knob.width() / 2.0;
+        let bar_x = ((trough.x() + knob_x) / 2.0) as i32;
+        for bar_y in (trough.y() as i32)..((trough.y() + trough.height()) as i32) {
+            let bar = picture.at(bar_x, bar_y);
+            assert!(
+                near(bar, t.accent),
+                "{look:?}, {name}: the bar at {bar_x},{bar_y} is {bar:?}, not the accent {:?} \
+                 (trough {trough:?}, knob {knob:?})",
+                t.accent
+            );
+        }
+        let moderate = find_label(scale.upcast_ref(), "Moderate").expect("the Moderate mark");
+        let mark = strongest(
+            picture,
+            moderate.upcast_ref(),
+            root.upcast_ref(),
+            0,
+            t.surface,
+        );
+        let texts = [("fg", t.fg), ("muted", t.muted), ("disabled", t.disabled())];
+        assert_eq!(
+            nearest(mark, &texts),
+            "muted",
+            "{look:?}, {name}: the Moderate mark's strongest pixel is {mark:?}"
+        );
+    }
+}
+
+// The page's end (design, D64, S-3), in Dusk and Snowday: the Music card's scales drawn in the
+// theme's tokens (D57) and the Startup card with its "Not fully on" note. Saved for a person to
+// look at.
+fn configuration_end(app: &gtk::Application) {
+    use odc_app::boot::{Boot, Facts, Known, Run, UnitFile};
+    let (window, _) = shown(app);
+    for (look, name) in [
+        (Look::Dusk, "configuration-end-dusk"),
+        (Look::Snowday, "configuration-end-snowday"),
+    ] {
+        window.boot(Boot {
+            known: Known::Facts(Facts {
+                service_file: UnitFile::Disabled,
+                service: Run::Running,
+                sound_file: UnitFile::Disabled,
+                sound: false,
+            }),
+            ..Boot::default()
+        });
+        at_page_end(&window, look);
+        assert_eq!(
+            window.startup().note().as_deref(),
+            Some(
+                "Not fully on: the display service runs now, but doesn't start at boot, and the \
+                 sound for Music is off. Turn it on to finish."
+            )
+        );
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, window.widget());
+        scales_drawn(&window, look, &picture);
+        print!(
+            "{}; ",
+            save_png(&renderer.0, window.widget(), name).display()
+        );
+        drop(renderer);
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+    }
+    close(window);
+}
+
+// Keyboard focus shows (design, D64, S-9), in Dusk and Snowday, as after a key: a tile, a toggle,
+// the Peak dots switch and a scale each have the app's ring, the accent 2 px outside the box, and
+// the scale no second ring. Saved for a person to look at, the tile focused and then the scale.
+fn focus_rings(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let root = window.widget().clone();
+    for look in [Look::Dusk, Look::Snowday] {
+        let t = look.tokens();
+        let suffix = if matches!(look, Look::Dusk) {
+            "dusk"
+        } else {
+            "snowday"
+        };
+        look.show(&window, with(|_| {}));
+        run_for(Duration::from_millis(300));
+        root.set_focus_visible(true);
+        let ring_at = |widget: &gtk::Widget, what: &str| {
+            widget.grab_focus();
+            run_for(Duration::from_millis(150));
+            let renderer = Renderer::new();
+            let picture = Picture::of(&renderer.0, &root);
+            let b = widget.compute_bounds(&root).expect("a place");
+            let ring = picture.at((b.x() + b.width() / 2.0) as i32, b.y() as i32 - 3);
+            assert!(
+                near(ring, t.accent),
+                "{look:?}, {what}: the ring 2 px outside the box is {ring:?}, not the accent"
+            );
+            (renderer, picture)
+        };
+        let tile = find::<gtk::Widget>(&window, "Load: GPU");
+        let (renderer, _) = ring_at(&tile, "a tile");
+        print!(
+            "{}; ",
+            save_png(&renderer.0, &root, &format!("focus-display-{suffix}")).display()
+        );
+        drop(renderer);
+        WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(300));
+        for name in ["Rotation 90°", "Peak dots"] {
+            let widget = find::<gtk::Widget>(&window, name);
+            drop(ring_at(&widget, name));
+        }
+        let scale = find::<gtk::Widget>(&window, "Bar fall");
+        let (renderer, picture) = ring_at(&scale, "Bar fall");
+        one_ring(&picture, &scale, &root, t, &format!("{look:?}, Bar fall"));
+        print!(
+            "{}; ",
+            save_png(&renderer.0, &root, &format!("focus-configuration-{suffix}")).display()
+        );
+        drop(renderer);
         root.set_focus_visible(false);
         WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
     }
@@ -1153,6 +1274,31 @@ fn titles_on_text(app: &gtk::Application) {
                     "{look:?}, {what}: their ink ends at {a} and {b}"
                 );
             }
+            // The page's top (design, D64, S-2): the GPU row with its "Using …" line, the chosen
+            // toggle framed in the accent, as OpenDeepCool's own themes draw it (D67), and no
+            // class `omarchy`. Saved for a person to look at.
+            assert_eq!(
+                window.config_page().gpu_row(),
+                Some((
+                    Some("Using Dedicated · contosogpu · 0000:0a:00.0.".to_owned()),
+                    None
+                ))
+            );
+            let zero = find::<gtk::Widget>(&window, "Rotation 0°")
+                .compute_bounds(&root)
+                .expect("a place");
+            let edge = picture.at((zero.x() + zero.width() / 2.0) as i32, zero.y() as i32);
+            let t = look.tokens();
+            assert!(
+                distance(edge, t.accent) <= 6,
+                "{look:?}: the chosen toggle's border is {edge:?}, not the accent"
+            );
+            assert!(!root.has_css_class("omarchy"), "{look:?}: no class omarchy");
+            let name = match look {
+                Look::Dusk => "configuration-top-dusk",
+                _ => "configuration-top-snowday",
+            };
+            print!("{}; ", save_png(&renderer.0, &root, name).display());
             drop(renderer);
         }
         // The switch and scale rows keep D28: the title's top on the control's.

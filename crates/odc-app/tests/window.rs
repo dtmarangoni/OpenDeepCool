@@ -31,7 +31,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 16] = [
+const CHECKS: [(&str, Check); 20] = [
     ("the_preview_shows_every_expected_frame", preview_pixels),
     ("an_unchanged_frame_draws_nothing", no_redraw),
     ("banners_and_states_follow_the_design", banners_and_states),
@@ -40,6 +40,10 @@ const CHECKS: [(&str, Check); 16] = [
     ("the_feedback_label", feedback),
     ("status_messages_are_announced_once", status_messages),
     ("a_long_refusal_gives_a_compact_notice", long_feedback),
+    ("the_off_screens_in_both_own_themes", off_screens),
+    ("the_not_available_message_alone", not_available_pictures),
+    ("the_cooler_banners_take_their_tints", banner_pictures),
+    ("the_header_with_the_gear_pressed", header_pictures),
     ("the_status_items_stand_36_px_under_the_caption", status_gap),
     (
         "each_page_s_content_starts_24_px_under_its_title",
@@ -478,6 +482,19 @@ fn start_at_boot(app: &gtk::Application) {
     assert_no_terminal(&window);
     WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
     run_for(Duration::from_millis(100));
+    // Scrolled to its end, so the picture shows the Startup card it is named after (D64).
+    let adjustment = window.config_page().scroller().vadjustment();
+    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    run_for(Duration::from_millis(150));
+    let card = startup
+        .card()
+        .compute_bounds(window.config_page().widget())
+        .expect("the card's place");
+    assert!(
+        card.y() >= 0.0
+            && card.y() + card.height() <= window.config_page().widget().height() as f32,
+        "the Startup card is in the picture: {card:?}"
+    );
     let page = save_png(
         &renderer.0,
         window.config_page().widget(),
@@ -744,6 +761,195 @@ fn feedback(app: &gtk::Application) {
         ],
         "screen readers get the same words (D60: Refreshed too)"
     );
+    close(window);
+}
+
+/// The classes of the dot of the status item named `name`.
+fn dot_classes(window: &Window, name: &str) -> Vec<String> {
+    window
+        .names()
+        .find(name)
+        .and_then(|row| row.first_child())
+        .expect("the dot")
+        .css_classes()
+        .iter()
+        .map(|c| c.to_string())
+        .collect()
+}
+
+// The off screen in both own themes (design, D64, S-4): "is off" in Snowday, its service dot
+// hollow; "isn't running" in Dusk, with the failed note, its service dot red. Saved for a person
+// to look at.
+fn off_screens(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let renderer = Renderer::new();
+    for (look, boot, heading, dot, name) in [
+        (
+            common::Look::Snowday,
+            new_install(),
+            "OpenDeepCool is off",
+            "off",
+            "off-screen-snowday",
+        ),
+        (
+            common::Look::Dusk,
+            read(UnitFile::Enabled, Run::Failed, UnitFile::Enabled, true),
+            "OpenDeepCool isn't running",
+            "bad",
+            "off-screen-not-running-dusk",
+        ),
+    ] {
+        look.show(&window, base());
+        window.down();
+        window.boot(boot);
+        run_for(Duration::from_millis(200));
+        assert_eq!(window.off_heading().as_deref(), Some(heading), "{look:?}");
+        let classes = dot_classes(&window, "Service status");
+        assert!(classes.iter().any(|c| c == dot), "{look:?}: {classes:?}");
+        if dot == "bad" {
+            assert!(
+                window
+                    .startup()
+                    .note()
+                    .is_some_and(|n| n.starts_with("Not fully on: the display service failed.")),
+                "{look:?}: the failed note {:?}",
+                window.startup().note()
+            );
+        }
+        print!(
+            "{}; ",
+            save_png(&renderer.0, window.widget(), name).display()
+        );
+        window.boot(all_on());
+    }
+    drop(renderer);
+    close(window);
+}
+
+// Not available in this session (design, D64, S-5), in both own themes: only the message shows,
+// with the title and the close icon. Saved for a person to look at.
+fn not_available_pictures(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let renderer = Renderer::new();
+    for (look, name) in [
+        (common::Look::Dusk, "not-available-dusk"),
+        (common::Look::Snowday, "not-available-snowday"),
+    ] {
+        look.show(&window, base());
+        window.refused();
+        run_for(Duration::from_millis(200));
+        assert_eq!(window.screen().0, "not-available", "{look:?}");
+        assert!(window.not_available().is_visible());
+        assert_eq!(window.header(), [(false, false), (true, true)], "{look:?}");
+        print!(
+            "{}; ",
+            save_png(&renderer.0, window.widget(), name).display()
+        );
+    }
+    drop(renderer);
+    close(window);
+}
+
+// The cooler banners in both own themes (design, D64, S-6): the not-connected banner's tint is the
+// warning tint (--banner-warn), the no-access one's the error tint (--banner-error), read near the
+// banner's top-right corner, away from its icon and words. Saved for a person to look at.
+fn banner_pictures(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let renderer = Renderer::new();
+    for look in [common::Look::Dusk, common::Look::Snowday] {
+        let t = look.tokens();
+        let suffix = if matches!(look, common::Look::Dusk) {
+            "dusk"
+        } else {
+            "snowday"
+        };
+        for (cooler, tint, kind) in [
+            (
+                CoolerState::NotFound,
+                odc_app::theme::blend(t.yellow, t.bg, 0.14),
+                "not-connected",
+            ),
+            (
+                CoolerState::NoAccess,
+                odc_app::theme::blend(t.red, t.bg, 0.16),
+                "no-access",
+            ),
+        ] {
+            let mut state = base();
+            state.cooler_state = Some(cooler);
+            look.show(&window, state);
+            run_for(Duration::from_millis(200));
+            let banner = window.names().find("Cooler banner").expect("the banner");
+            let b = banner.compute_bounds(window.widget()).expect("a place");
+            print!(
+                "{}; ",
+                save_png(
+                    &renderer.0,
+                    window.widget(),
+                    &format!("banner-{kind}-{suffix}")
+                )
+                .display()
+            );
+            // In the banner's 10 px bottom padding, above its 1 px line: at its left end, inside
+            // the 14 px side padding, and half way along, clear of the window's rounded corners,
+            // the icon and the words.
+            let picture = common::Picture::of(&renderer.0, window.widget());
+            let low = (b.y() + b.height()) as i32 - 4;
+            for x in [b.x() as i32 + 6, (b.x() + b.width() / 2.0) as i32] {
+                let px = picture.at(x, low);
+                assert!(
+                    near(px, tint),
+                    "{look:?}, {kind}: the banner's tint at {x},{low} is {px:?}, not {tint:?} \
+                     (the banner {b:?})"
+                );
+            }
+        }
+    }
+    drop(renderer);
+    close(window);
+}
+
+// The header bar with the gear pressed (design, D64, S-7), in both own themes: the Configuration
+// page shown. The design asks for the bar alone where GTK maps it in the headless session, and
+// otherwise for a record that it isn't drawn there and a check of the gear's state. These checks'
+// weston has the kiosk shell, which fullscreens every window, and GTK hides a fullscreen window's
+// header bar (`odc_testkit::weston`; GTK 4.24.1's `update_csd_visibility`), so here the record and
+// the gear's state are what run.
+fn header_pictures(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let renderer = Renderer::new();
+    for (look, name) in [
+        (common::Look::Dusk, "header-dusk"),
+        (common::Look::Snowday, "header-snowday"),
+    ] {
+        look.show(&window, base());
+        WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(200));
+        // The gear: shown, usable and pressed, with the close icon beside it.
+        assert!(window.gear_pressed(), "{look:?}: the gear is pressed");
+        assert_eq!(window.header(), [(true, true), (true, true)], "{look:?}");
+        assert_eq!(window.screen().1, "config", "{look:?}");
+        let bar = window
+            .gear()
+            .ancestor(gtk::HeaderBar::static_type())
+            .expect("the header bar");
+        if bar.is_mapped() && bar.width() > 0 && bar.height() > 0 {
+            print!("{}; ", save_png(&renderer.0, &bar, name).display());
+        } else {
+            assert!(
+                window.widget().is_fullscreen() && !bar.is_child_visible(),
+                "{look:?}: the header bar isn't drawn, and not because the window is fullscreen"
+            );
+            print!(
+                "{name}: not drawn here, the kiosk shell fullscreens the window and GTK hides its \
+                 header bar; the gear's state checked instead; "
+            );
+        }
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+        run_for(Duration::from_millis(100));
+        assert!(!window.gear_pressed(), "{look:?}: the gear is up again");
+    }
+    drop(renderer);
     close(window);
 }
 
