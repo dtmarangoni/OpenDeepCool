@@ -20,6 +20,10 @@
 //! frame = "0110…"   # when set: 196 dots, row by row, sent as `Frame` to each frame watcher
 //! levels = [0.1, …] # when set: sent as `Levels` to each frame watcher when it changes, whatever
 //!                   # it holds (a test of the app's refusals sends 13 values, or `nan`)
+//! delay_ms = 0      # `GetState()` answers after this long, with the state as it was when the
+//!                   # call came, as a slow polkit check would leave it (code review CRV-03)
+//! burst = 0         # `Watch()` sends each frame watcher this many `Frame`s, `frame` or a blank
+//!                   # one, before it answers: frames that come ahead of a reply (CRV-03)
 //!
 //! [state]           # the contract's keys, each as its signature's TOML form
 //! Mode = 1
@@ -49,6 +53,8 @@ use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 use zbus::wire::{OwnedFd, OwnedVariant, Variant};
 use zbus::{Connection, connection};
+
+use crate::bus::sleep;
 
 /// The file the test writes, and the log the fake writes, in the fake's folder.
 pub const STATE_FILE: &str = "state.toml";
@@ -84,6 +90,10 @@ struct Behaviour {
     /// The levels, sent as `Levels` to each frame watcher when they change; as given, so a test
     /// can send what the contract forbids.
     levels: Option<Vec<f64>>,
+    /// How long `GetState()` waits before it answers, with the state taken when the call came.
+    delay: Duration,
+    /// How many `Frame`s `Watch()` sends each frame watcher before it answers.
+    burst: u64,
 }
 
 #[derive(Default)]
@@ -246,14 +256,44 @@ impl Main {
         self.shared.change(format!("SetWindowCorners({corners:?})"))
     }
 
+    /// The state as it is when the call comes, answered after `delay_ms`.
     #[zbus(out_args("state"))]
     async fn get_state(&self) -> Result<Dict, Error> {
-        Ok(clone(&self.shared.read("GetState()")?.state))
+        let (state, delay) = {
+            let inner = self.shared.read("GetState()")?;
+            (clone(&inner.state), inner.behaviour.delay)
+        };
+        if !delay.is_zero() {
+            sleep(delay).await;
+        }
+        Ok(state)
     }
 
-    async fn watch(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
+    /// With `burst` set, each frame watcher is sent that many frames first, which the bus
+    /// delivers ahead of this answer.
+    async fn watch(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
         let sender = sender(&header)?;
-        self.shared.read("Watch()")?.watchers.insert(sender);
+        let (burst, frame, frame_watchers) = {
+            let mut inner = self.shared.read("Watch()")?;
+            inner.watchers.insert(sender);
+            let blank = || vec![0; odc_ipc::FRAME_PIXELS];
+            let frame = inner.behaviour.frame.clone().unwrap_or_else(blank);
+            (inner.behaviour.burst, frame, inner.frame_watchers.clone())
+        };
+        for _ in 0..burst {
+            for to in &frame_watchers {
+                if let (Ok(to), Ok(emitter)) = (
+                    BusName::try_from(to.clone()),
+                    SignalEmitter::new(conn, OBJECT_PATH),
+                ) {
+                    let _ = Main::frame(&emitter.set_destination(to), frame.clone()).await;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -572,6 +612,11 @@ fn parse(text: &str) -> Result<(Behaviour, Dict), String> {
             Some(list(value, number).ok_or("[fake] levels isn't a list of numbers".to_owned())?)
         }
     };
+    // 0 when absent.
+    let count = |key: &str| match fake.get(key) {
+        None => Ok(0),
+        Some(value) => int::<u64>(value).ok_or(format!("[fake] {key} isn't a number")),
+    };
     let behaviour = Behaviour {
         serial,
         on_bus: flag("on_bus")?,
@@ -579,6 +624,8 @@ fn parse(text: &str) -> Result<(Behaviour, Dict), String> {
         refuse,
         frame,
         levels,
+        delay: Duration::from_millis(count("delay_ms")?),
+        burst: count("burst")?,
     };
     let given = table
         .get("state")
@@ -721,6 +768,16 @@ mod tests {
                 "",
                 "[fake] frame isn't 196 dots, each 0 or 1",
             ),
+            (
+                "serial = 1\non_bus = true\nreads = true\ndelay_ms = -5",
+                "",
+                "[fake] delay_ms isn't a number",
+            ),
+            (
+                "serial = 1\non_bus = true\nreads = true\nburst = \"many\"",
+                "",
+                "[fake] burst isn't a number",
+            ),
         ] {
             let text = format!("[fake]\n{fake}\n[state]\n{state}");
             assert_eq!(parse(&text).map(|_| ()), Err(why.to_owned()), "{text}");
@@ -755,6 +812,8 @@ MusicBarFall = "faster""#
                 refuse: Some(("NotAuthorized".to_owned(), "no".to_owned())),
                 frame: None,
                 levels: None,
+                delay: Duration::ZERO,
+                burst: 0,
             }
         );
         for (key, signature) in STATE_KEYS {

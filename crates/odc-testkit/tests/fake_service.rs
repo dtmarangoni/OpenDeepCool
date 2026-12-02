@@ -526,3 +526,68 @@ fn new_levels_go_to_frame_watchers_once_as_given() {
         );
     });
 }
+
+// The two knobs that keep a client waiting for a reply (code review CRV-03): `delay_ms` answers
+// `GetState()` late, with the state as it was when the call came, and `burst` sends each frame
+// watcher that many frames ahead of `Watch()`'s answer.
+#[test]
+fn a_late_state_and_frames_ahead_of_an_answer_come_as_the_file_asks() {
+    let dir = dir("knobs");
+    let bus = PrivateBus::start(&dir.join("bus")).expect("the bus");
+    let _fake = FakeService::start(bus.address(), &dir).expect("the fake");
+    write(&dir, &format!("{ON}\ndelay_ms = 600"), &state(3));
+    logged(&dir, "state 1");
+    // Once the call has come, the state changes; the answer still holds the state it came to.
+    let changer = {
+        let dir = dir.clone();
+        thread::spawn(move || {
+            logged(&dir, "GetState()");
+            write(&dir, "serial = 2\non_bus = true\nreads = true", &state(4));
+            logged(&dir, "state 2");
+        })
+    };
+    zbus::block_on(async {
+        let conn = connect(&bus).await;
+        let proxy = OpenDeepCoolProxy::new(&conn).await.expect("the proxy");
+        let asked = Instant::now();
+        let read = State::from_dict(&proxy.get_state().await.expect("the state")).expect("a state");
+        assert!(
+            asked.elapsed() >= Duration::from_millis(600),
+            "answered late"
+        );
+        assert_eq!(read.mode, Some(3), "the state the call came to");
+        changer.join().expect("the change");
+        let read = State::from_dict(&proxy.get_state().await.expect("the state")).expect("a state");
+        assert_eq!(read.mode, Some(4), "no delay once the file sets none");
+
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .member("Frame")
+            .build()
+            .expect("a rule");
+        let mut frames = MessageStream::for_match_rule(rule, &conn, None)
+            .await
+            .expect("subscribed");
+        proxy.watch_frames().await.expect("watching frames");
+        write(
+            &dir,
+            "serial = 3\non_bus = true\nreads = true\nburst = 5",
+            &state(4),
+        );
+        logged(&dir, "state 3");
+        proxy.watch().await.expect("watching");
+        // Every frame was there before the answer: none needs any wait.
+        for n in 1..=5 {
+            assert_eq!(
+                next_frame(&mut frames, Duration::ZERO).await,
+                Some(vec![0; 196]),
+                "frame {n} ahead of the answer"
+            );
+        }
+        assert_eq!(
+            next_frame(&mut frames, Duration::from_millis(300)).await,
+            None,
+            "the burst's five, no more"
+        );
+    });
+}
