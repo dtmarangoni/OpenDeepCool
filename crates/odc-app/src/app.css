@@ -387,11 +387,6 @@ scrollbar slider:active {
   font-size: 0.83em;
 }
 
-/* A saved input that isn't found: a warning border. */
-dropdown.warn > button {
-  border-color: var(--yellow);
-}
-
 /* The scales in the theme's tokens (design, D57). GTK's own highlight has a 1 px border in its
    selection colour, which the 4 px trough leaves as the whole bar, so the border takes the accent
    too; GTK's own focus ring on the trough is off, so a focused scale has the app's ring alone. */
