@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenDeepCool mockup: First start</title>
 <style>
-/* Theme tokens. In the app these come from colors.toml + shell.toml [controls] (Omarchy)
-   or from OpenDeepCool's default theme. Every value below is a labelled sample. */
+/* Theme tokens. In the app these come from colors.toml + shell.toml [controls] and [popups] (Omarchy), as the
+   theme gives them (design, D65), or from OpenDeepCool's default theme. Every value below is a labelled sample. */
 :root, :root[data-theme="omarchy"] {
   /* Sample Omarchy theme: made-up colours, not any real theme */
   --bg: #1f2120; --surface: #2a2c2a; --fg: #e4dccb; --muted: #9c9585; --accent: #d9a35b;
@@ -15,6 +15,9 @@
   --ctl: var(--fg); --a-normal-fill: 4%; --a-normal-border: 40%; --w-normal-border: 1px;
   --a-hover-fill: 8%; --a-hover-border: 25%; --a-selected-fill: 18%; --a-pressed-fill: 22%; --a-disabled: 40%;
   --radius: 0px; --unlit-alpha: 0.12;
+  /* sample shell.toml [popups], as Omarchy's template writes it: the theme's background, at 1.0, and its Hyprland
+     active border, which is the accent for a theme without one (design, D58, revised on 2026-12-01) */
+  --pop-bg: var(--bg); --pop-border: var(--accent);
 }
 :root[data-theme="dark"] {
   /* OpenDeepCool's own theme, dark (design, OpenDeepCool's own theme, Cool Blue Forest): Dusk. Charcoal (the owner's swatch 5), Slate shade, Snowlight, Icy grey (swatch 1) and Steel (swatch 3 lifted), a winter forest at dusk. Status: Rowan, Larch, Lichen */
@@ -23,6 +26,7 @@
   --ctl: var(--fg); --a-normal-fill: 5%; --a-normal-border: 52%; --w-normal-border: 1px;
   --a-hover-fill: 9%; --a-hover-border: 68%; --a-selected-fill: 16%; --a-pressed-fill: 24%; --a-disabled: 40%;
   --radius: 4px; --radius-box: 10px; --radius-win: 12px; --unlit-alpha: 0.12;
+  --pop-bg: var(--surface); --pop-border: var(--line); /* the open list's card in the own theme (design, D58) */
 }
 :root[data-theme="light"] {
   /* OpenDeepCool's own theme, light (design, OpenDeepCool's own theme, Cool Blue Forest): Snowday. Hoarfrost (the owner's swatch 2 lightened by 44 per cent and given 1.5 times a plain mix's chroma, darker since Task 62), Powder snow (swatch 2 at about 74 per cent white, no longer a near-white card: Task 62), Charcoal (swatch 5 as the ink), Ash (swatch 5, 25 per cent of the way to swatch 1) and Deep slate (swatch 4), the same forest in daylight. Status: Holly, Resin, Spruce */
@@ -31,6 +35,7 @@
   --ctl: var(--fg); --a-normal-fill: 4%; --a-normal-border: 62%; --w-normal-border: 1px;
   --a-hover-fill: 7%; --a-hover-border: 78%; --a-selected-fill: 14%; --a-pressed-fill: 20%; --a-disabled: 55%;
   --radius: 4px; --radius-box: 10px; --radius-win: 12px; --unlit-alpha: 0.12;
+  --pop-bg: var(--surface); --pop-border: var(--line); /* the open list's card in the own theme (design, D58) */
 }
 /* The type scale and the radii (design, OpenDeepCool's own theme, Type, and Window opacity and corners). One base size stands in
    for the user's system font size, which the app takes from GTK: every size is a multiple of it (83, 100, 120, 144 and 173 per cent,
@@ -241,9 +246,11 @@ button { font: inherit; color: inherit; }
 .dd-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 320px; padding: 6px 10px; text-align: left; }
 /* The open list is as wide as its longest entry with its note (about 470 px), wider than the 320 px button. GTK's popover
    opens at the button's left edge and slides back inside the screen when it would leave it; the mockup's window clips, so
-   the list is anchored by its right end, 10 px short of the window's edge (the button's right end is 114 px from it). */
-.dd-pop { position: absolute; left: auto; right: -104px; top: calc(100% + 4px); z-index: 5; min-width: 320px; width: max-content; max-width: 600px; background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--fg) 25%, transparent); border-radius: var(--radius-box); padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+   the list is anchored by its right end, 10 px short of the window's edge (the button's right end is 114 px from it).
+   Its card is the theme's (design, D58, revised on 2026-12-01): the own theme's --surface with the hairline, the sample
+   Omarchy theme's [popups] (--pop-bg, --pop-border, set by each theme block). No shadow: the app's stylesheet draws none. */
+.dd-pop { position: absolute; left: auto; right: -104px; top: calc(100% + 4px); z-index: 5; min-width: 320px; width: max-content; max-width: 600px; background: var(--pop-bg);
+  border: 1px solid var(--pop-border); border-radius: var(--radius-box); padding: 4px; box-shadow: none; }
 .dd-item { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; padding: 6px 8px; cursor: pointer; border-radius: var(--radius); }
 .dd-item:hover { background: color-mix(in srgb, var(--ctl) var(--a-hover-fill), transparent); }
 .dd-item.on { background: color-mix(in srgb, var(--ctl) var(--a-selected-fill), transparent); }
