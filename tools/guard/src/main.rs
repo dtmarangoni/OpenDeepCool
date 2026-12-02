@@ -15,7 +15,7 @@ use std::process::{Command, ExitCode};
 
 use checks::{
     Sensitive, check_file, check_identity, check_message, check_recorded, check_ref,
-    runs_rust_checks,
+    removal_runs_rust_checks, runs_rust_checks,
 };
 use git::{binary_paths, git, git_text, nul_fields};
 
@@ -24,7 +24,8 @@ const USAGE: &str = "usage: odc-guard <hook>
   pre-commit                 the staged files, the identity git will record, and the
                              Rust checks when code, packaging, the design, the guard, CI or
                              a document the tests read (the frames, the contract, music.md,
-                             the parity checklist, the README) change
+                             the parity checklist, the README) change or go, or a spec
+                             file goes
   commit-msg <file>          the commit message
   pre-push <remote> <url>    every commit and tag the push adds (refs on standard input)
   history                    CI: every commit's identity, and no binary file in the tree
@@ -116,7 +117,18 @@ fn pre_commit() -> Result<Vec<String>, String> {
             &sensitive,
         ));
     }
-    if repo.join("Cargo.toml").is_file() && staged.iter().any(|p| runs_rust_checks(p)) {
+    // What the commit removes needs no file check, but the code or a test may need it.
+    let removed = nul_fields(&git(&[
+        "diff",
+        "--cached",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=D",
+        "-z",
+    ])?);
+    let checks_wanted = staged.iter().any(|p| runs_rust_checks(p))
+        || removed.iter().any(|p| removal_runs_rust_checks(p));
+    if repo.join("Cargo.toml").is_file() && checks_wanted {
         problems.extend(rust_checks(&repo));
     } else {
         println!(

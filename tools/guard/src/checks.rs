@@ -221,6 +221,14 @@ pub fn runs_rust_checks(path: &str) -> bool {
     FILES.contains(&path) || FOLDERS.iter().any(|f| path.starts_with(f))
 }
 
+/// Whether a commit that removes `path` runs the Rust checks: when changing it would, since the
+/// code or a test may need what went, and for any spec file, whose existence the parity
+/// checklist's test needs for each `replaced:` row that links to one (Phase 12 architecture
+/// review, ARC-02; code review, CRV-02).
+pub fn removal_runs_rust_checks(path: &str) -> bool {
+    runs_rust_checks(path) || path.starts_with("docs/spec/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +370,31 @@ mod tests {
             "crates",
         ] {
             assert!(!runs_rust_checks(path), "{path}");
+        }
+    }
+
+    // Removing what would run the checks runs them, and so does removing any spec file, which a
+    // checklist row may link to; removing another document doesn't.
+    #[test]
+    fn a_removed_spec_file_runs_the_rust_checks_as_removed_code_does() {
+        for path in [
+            "crates/odc-render/src/value.rs",
+            "docs/spec/frames/mode-001.txt",
+            "docs/spec/settings.md",
+            "README.md",
+        ] {
+            assert!(removal_runs_rust_checks(path), "{path}");
+        }
+        assert!(
+            !runs_rust_checks("docs/spec/settings.md"),
+            "an edit of it doesn't"
+        );
+        for path in [
+            "AGENTS.md",
+            "docs/prp/plans/x.plan.md",
+            "docs/research/x.md",
+        ] {
+            assert!(!removal_runs_rust_checks(path), "{path}");
         }
     }
 }

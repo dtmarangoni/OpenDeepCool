@@ -268,6 +268,58 @@ fn a_file_replaced_by_a_link_is_checked_at_commit_and_at_push() {
     );
 }
 
+// A commit that only removes files runs the Rust checks when a change of one of them would, since
+// the code or a test may need what went, and so does one that removes a spec file, whose existence
+// a parity checklist row may need (Phase 12 code review, CRV-02; architecture review, ARC-02).
+// Before, the guard listed only the paths a commit adds or changes, so such a commit ran none.
+// Here `cargo` and `udevadm` are coreutils' `true`, so the checks run and pass at once.
+#[test]
+fn a_commit_that_only_removes_files_runs_the_rust_checks_when_one_matters() {
+    let repo = Repo::new("removal");
+    let stand_ins = repo.dir.parent().expect("the test's folder").join("bin");
+    fs::create_dir_all(&stand_ins).expect("a folder");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let truth = std::env::split_paths(&path)
+        .map(|dir| dir.join("true"))
+        .find(|program| program.is_file())
+        .expect("coreutils' true");
+    for program in ["cargo", "udevadm"] {
+        std::os::unix::fs::symlink(&truth, stand_ins.join(program)).expect("a stand-in");
+    }
+    let mut dirs = vec![stand_ins];
+    dirs.extend(std::env::split_paths(&path));
+    let path = std::env::join_paths(dirs).expect("a PATH");
+    let path = path.to_str().expect("UTF-8");
+    // The guard runs the Rust checks in a Cargo workspace only.
+    let files = [
+        "Cargo.toml",
+        "crates/x/src/lib.rs",
+        "docs/spec/settings.md",
+        "docs/notes.md",
+    ];
+    for file in files {
+        repo.write(file, "x\n");
+        repo.ok(&["add", file]);
+    }
+    let out = repo.git(&["commit", "-q", "--no-verify", "-m", "files"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    for (file, checks) in [
+        ("docs/notes.md", false),
+        ("crates/x/src/lib.rs", true),
+        ("docs/spec/settings.md", true),
+    ] {
+        repo.ok(&["rm", "-q", file]);
+        let out = repo.git(&["commit", "-q", "-m", "a removal"], &[("PATH", path)]);
+        assert!(out.status.success(), "{file}: {}", said(&out));
+        assert_eq!(
+            said(&out).contains("odc-guard: Rust checks: fmt, clippy, test, udev rules"),
+            checks,
+            "{file}: {}",
+            said(&out)
+        );
+    }
+}
+
 #[test]
 fn a_listed_value_in_the_message_is_refused_at_commit() {
     let repo = Repo::new("message");
