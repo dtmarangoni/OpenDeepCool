@@ -2,9 +2,11 @@
 //! waits they need without an async library: `dbus-daemon` with its configuration in a test
 //! directory, its socket in a short folder of its own, and a minimal policy that lets every
 //! connection own any name and call any other,
-//! with no eavesdropping, as on the system bus. Started without root; stopped when dropped. The
-//! same daemon, with the AT-SPI registry on it, is the settings app's accessibility bus in its
-//! end-to-end run (Phase 10 plan, Task 8).
+//! with no eavesdropping, as on the system bus. Started without root; stopped when dropped, or
+//! when the thread that started it ends, so a test that dies without dropping it, a crash
+//! included, leaves no daemon behind (code review CRV-12). The same daemon, with the AT-SPI
+//! registry on it, is the settings app's accessibility bus in its end-to-end run (Phase 10 plan,
+//! Task 8).
 
 use std::fs;
 use std::future::{Future, poll_fn};
@@ -92,15 +94,26 @@ fn socket_dir() -> io::Result<PathBuf> {
     }
 }
 
+/// `dbus-daemon` through util-linux's `setpriv --pdeathsig KILL`, as the headless weston runs:
+/// it gets SIGKILL when the thread that starts it ends (prctl(2), `PR_SET_PDEATHSIG`), so a
+/// test program that dies without dropping its bus doesn't leave the daemon running (code review
+/// CRV-12). A bus is started on the thread that keeps it.
+fn daemon() -> Command {
+    let mut daemon = Command::new("setpriv");
+    daemon.args(["--pdeathsig", "KILL", "--", "dbus-daemon"]);
+    daemon
+}
+
 impl PrivateBus {
     /// Starts a daemon whose configuration lives in `dir`, with its socket in a short folder of
-    /// its own, removed with the bus; returns once it listens.
+    /// its own, removed with the bus; returns once it listens. The daemon ends with the thread
+    /// that starts it.
     ///
     /// # Errors
     ///
-    /// When `dbus-daemon` can't start, or prints no address.
+    /// When `setpriv` or `dbus-daemon` can't start, or the daemon prints no address.
     pub fn start(dir: &Path) -> io::Result<PrivateBus> {
-        PrivateBus::start_with(dir, Command::new("dbus-daemon"))
+        PrivateBus::start_with(dir, daemon())
     }
 
     /// An accessibility bus for the settings app's end-to-end run (Phase 10 plan, Task 8), which
@@ -131,8 +144,7 @@ impl PrivateBus {
                 .env("XDG_RUNTIME_DIR", runtime)
                 .env("GSETTINGS_BACKEND", "memory");
         };
-        let mut daemon = Command::new("setpriv");
-        daemon.args(["--pdeathsig", "KILL", "--", "dbus-daemon"]);
+        let mut daemon = daemon();
         own(&mut daemon);
         let mut bus = PrivateBus::start_with(dir, daemon)?;
         let mut registry = Command::new("setpriv");
@@ -174,7 +186,7 @@ impl PrivateBus {
             services.join("org.freedesktop.portal.Desktop.service"),
             "[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=/bin/true\n",
         )?;
-        PrivateBus::start_configured(dir, Command::new("dbus-daemon"), Some(&services))
+        PrivateBus::start_configured(dir, daemon(), Some(&services))
     }
 
     fn start_with(dir: &Path, daemon: Command) -> io::Result<PrivateBus> {
