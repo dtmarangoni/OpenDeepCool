@@ -863,8 +863,9 @@ pub const UNLIT_ALPHA: f64 = 0.12;
 
 /// The share of the foreground in the disabled colour, over the card: 0.40 in a dark theme and
 /// 0.55 in a light one, which puts it at about the middle of the theme's own lightness range, so
-/// it is weaker than any `muted` and still text (`docs/design/settings-app.md`, Answers decided
-/// on 2026-11-24, Task 63, D55).
+/// it is weaker than the live text and still text, and in OpenDeepCool's own themes weaker than
+/// `muted` too; an Omarchy theme's `muted` is its own and may be fainter
+/// (`docs/design/settings-app.md`, Answers decided on 2026-11-24, Task 63, D55; D65).
 const DISABLED_ALPHA_DARK: f64 = 0.40;
 /// See [`DISABLED_ALPHA_DARK`].
 const DISABLED_ALPHA_LIGHT: f64 = 0.55;

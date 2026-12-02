@@ -1059,7 +1059,8 @@ fn the_window_style_follows_the_design_s_tables() {
 
 // The disabled colour (design, D55, Task 63): the foreground over the card, opaque, by 0.40
 // in a dark theme and 0.55 in a light one; the same derivation gives an Omarchy theme its
-// own, from its foreground and card. It is weaker than the theme's muted and still text.
+// own, from its foreground and card. In OpenDeepCool's own themes, which this test checks, it
+// is weaker than muted and still text; an Omarchy theme's muted is its own (design, D65).
 #[test]
 fn the_disabled_colour_is_the_foreground_over_the_card() {
     for (dark, want) in [(true, [0x79, 0x84, 0x91]), (false, [0x80, 0x84, 0x8c])] {

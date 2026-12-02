@@ -55,7 +55,9 @@ label.muted,
 
 /* The disabled colour (design, D55, Task 63): a disabled control's text, and the heading and
    titles of a section that is off (the Default Theme while the system theme is followed). It is
-   derived from --fg over --surface, so it is weaker than any theme's --muted. */
+   derived from --fg over --surface, so it is weaker than the live text in every theme, and weaker
+   than --muted in OpenDeepCool's own; an Omarchy theme's --muted is its own (design, D65) and may
+   be the fainter. */
 label.disabled,
 .disabled {
   color: var(--disabled);
