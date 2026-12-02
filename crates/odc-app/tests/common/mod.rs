@@ -1,7 +1,8 @@
 //! The layer 3 tests' harness (Phase 10 plan, Tasks 4–7). GTK runs on the main thread, so each
 //! test has a harness of its own: it starts weston, then runs itself again inside it, with an
 //! environment that reaches nothing of the user's session (decisions log D52): weston's socket,
-//! the Cairo renderer, GTK's test accessibility backend, no session bus, and settings and
+//! the Cairo renderer, GTK's test accessibility backend (or its AT-SPI backend on a private
+//! accessibility bus, [`run_with_accessibility`]), no session bus, and settings and
 //! configuration of its own. And the helpers the checks share: the main loop, a window shown
 //! against a fake client, a made-up state, and the dots a drawing shows.
 
@@ -36,7 +37,15 @@ pub fn run(checks: &[(&str, Check)]) -> ExitCode {
 
 /// The same, on an output of `size` px.
 pub fn run_at(checks: &[(&str, Check)], size: (u32, u32)) -> ExitCode {
-    run_with(checks, size, None)
+    run_with(checks, size, None, false)
+}
+
+/// The same, with GTK's AT-SPI backend in place of its test backend, as a desktop session has
+/// it (code review CRV-11): a private accessibility bus with at-spi2-core's registry on it, as
+/// the end-to-end run gives the real app, whose address the checks read in
+/// `AT_SPI_BUS_ADDRESS`. Nothing reaches the user's own accessibility bus.
+pub fn run_with_accessibility(checks: &[(&str, Check)]) -> ExitCode {
+    run_with(checks, odc_testkit::weston::SIZE, None, true)
 }
 
 /// The same, with the XDG desktop portal's fake on a private session bus, preferring `scheme`
@@ -49,7 +58,7 @@ pub fn run_with_portal(
     size: (u32, u32),
     scheme: Option<u32>,
 ) -> ExitCode {
-    run_with(checks, size, scheme)
+    run_with(checks, size, scheme, false)
 }
 
 /// Changes the fake portal's preference from a check, so GTK's property changes live.
@@ -58,7 +67,12 @@ pub fn flip_portal(scheme: u32) {
     odc_testkit::portal::set_over(&address, scheme).expect("the portal answers");
 }
 
-fn run_with(checks: &[(&str, Check)], size: (u32, u32), portal: Option<u32>) -> ExitCode {
+fn run_with(
+    checks: &[(&str, Check)],
+    size: (u32, u32),
+    portal: Option<u32>,
+    accessibility: bool,
+) -> ExitCode {
     if std::env::args().any(|a| a == IN_WESTON) {
         return in_weston(checks);
     }
@@ -81,15 +95,30 @@ fn run_with(checks: &[(&str, Check)], size: (u32, u32), portal: Option<u32>) -> 
             .expect("a folder of the test's own");
         path
     };
-    let status = Command::new(std::env::current_exe().expect("this test"))
+    let runtime = own("runtime");
+    // The accessibility bus and its registry live in this process, until the checks end.
+    let a11y = accessibility.then(|| {
+        odc_testkit::bus::PrivateBus::accessibility(&dir.join("a11y"), &runtime)
+            .expect("an accessibility bus with the registry")
+    });
+    let mut child = Command::new(std::env::current_exe().expect("this test"));
+    match &a11y {
+        // No `GTK_A11Y`, as in a desktop session: GTK takes AT-SPI, at the bus named here.
+        Some(bus) => child
+            .env_remove("GTK_A11Y")
+            .env("AT_SPI_BUS_ADDRESS", bus.address()),
+        None => child
+            .env("GTK_A11Y", "test")
+            .env_remove("AT_SPI_BUS_ADDRESS"),
+    };
+    let status = child
         .arg(IN_WESTON)
         .args(std::env::args().skip(1))
         .env("WAYLAND_DISPLAY", weston.display())
         .env("GDK_BACKEND", "wayland")
         .env("GSK_RENDERER", "cairo")
-        .env("GTK_A11Y", "test")
         .env("GSETTINGS_BACKEND", "memory")
-        .env("XDG_RUNTIME_DIR", own("runtime"))
+        .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_CONFIG_HOME", own("config"))
         .env("XDG_CACHE_HOME", own("cache"))
         .env("XDG_STATE_HOME", own("state"))

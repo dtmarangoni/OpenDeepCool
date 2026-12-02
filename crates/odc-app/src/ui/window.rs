@@ -77,6 +77,23 @@ const ACTION_NAMES: [&str; 3] = ["configuration", "back", "refresh"];
 /// Says a text to screen readers.
 type Announcer = Box<dyn Fn(&str)>;
 
+/// Whether GTK's `announce` reaches an accessibility backend (code review CRV-11). GTK 4.24
+/// falls back to its test backend's context when no accessibility bus answers (no session bus,
+/// or its launcher fails) or when `GTK_A11Y` names a backend this GTK doesn't have, and then
+/// calls an `announce` that context doesn't have: the process dies (decisions log D49).
+/// AT-SPI's context has one, and so has AccessKit's. `GTK_A11Y=none` gives no context, which
+/// GTK's `announce` skips and the Rust binding of `gtk_accessible_get_at_context` doesn't allow
+/// for, so the context isn't asked for then; GTK gives none otherwise only for a widget being
+/// destroyed, which a window just made isn't. Asked once, as the window is made: GTK reads
+/// `GTK_A11Y` once, and keeps the display's bus address and the window's context.
+fn gtk_announces(window: &gtk::ApplicationWindow) -> bool {
+    if std::env::var_os("GTK_A11Y").is_some_and(|value| value.eq_ignore_ascii_case("none")) {
+        return false;
+    }
+    let context = window.at_context();
+    !glib::Type::from_name("GtkTestATContext").is_some_and(|test| context.type_().is_a(test))
+}
+
 /// What the view is made from.
 struct Inputs {
     service: Service,
@@ -161,8 +178,9 @@ struct Inner {
     sending_timer: RefCell<Option<glib::SourceId>>,
     /// The not-available state was announced since it was entered.
     announced: Cell<bool>,
-    /// Says a text to screen readers: GTK's `announce`, or a test's recorder (decisions log
-    /// D49: GTK's test accessibility backend crashes on it).
+    /// Says a text to screen readers: GTK's `announce` where it reaches a backend
+    /// ([`gtk_announces`]), or a test's recorder (decisions log D49: GTK's test accessibility
+    /// backend crashes on it).
     announcer: RefCell<Announcer>,
     /// What lives as long as the window, such as the theme it follows.
     kept: RefCell<Vec<Box<dyn std::any::Any>>>,
@@ -518,7 +536,11 @@ impl Window {
             actions,
         });
         let weak = Rc::downgrade(&inner);
+        let speaks = gtk_announces(&inner.window);
         *inner.announcer.borrow_mut() = Box::new(move |text| {
+            if !speaks {
+                return;
+            }
             if let Some(inner) = weak.upgrade() {
                 inner
                     .window

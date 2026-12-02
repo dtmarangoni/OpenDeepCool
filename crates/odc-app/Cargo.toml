@@ -80,9 +80,24 @@ name = "client"
 harness = false
 required-features = ["weston-tests"]
 
+# GTK's own announcements under its test accessibility backend, and through AT-SPI on a private
+# accessibility bus (code review CRV-11).
+[[test]]
+name = "announce"
+harness = false
+required-features = ["weston-tests"]
+
+[[test]]
+name = "announce_atspi"
+harness = false
+required-features = ["weston-tests"]
+
 [dev-dependencies]
 odc-testkit = { path = "../odc-testkit" }
 proptest.workspace = true
+# The announcement test turns its core dump off, as the service's panic test does (owner,
+# 2026-11-04); already in the tree.
+rustix = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true
