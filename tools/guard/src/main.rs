@@ -89,12 +89,14 @@ fn pre_commit() -> Result<Vec<String>, String> {
         let ident = git_text(&["var", var])?;
         problems.extend(check_identity(who, ident.trim_end(), &sensitive));
     }
+    // Every path the commit adds or changes, a change of type among them (`T`: a file replaced by
+    // a symbolic link, whose target the repository keeps); not those it removes.
     let staged = nul_fields(&git(&[
         "diff",
         "--cached",
         "--name-only",
         "--no-renames",
-        "--diff-filter=ACMR",
+        "--diff-filter=ACMRT",
         "-z",
     ])?);
     let binary = binary_paths(&git(&[
@@ -102,7 +104,7 @@ fn pre_commit() -> Result<Vec<String>, String> {
         "--cached",
         "--numstat",
         "--no-renames",
-        "--diff-filter=ACMR",
+        "--diff-filter=ACMRT",
         "-z",
     ])?);
     for path in &staged {
@@ -274,7 +276,8 @@ fn check_commit(commit: &str, sensitive: &Sensitive) -> Result<Vec<String>, Stri
         "--first-parent",
         "--no-commit-id",
     ];
-    let filter = ["--no-renames", "--diff-filter=ACMR", "-z"];
+    // As at commit: what the commit adds or changes, a change of type included.
+    let filter = ["--no-renames", "--diff-filter=ACMRT", "-z"];
     let names = nul_fields(&git(
         &[&diff[..], &filter[..], &["--name-only", commit]].concat()
     )?);

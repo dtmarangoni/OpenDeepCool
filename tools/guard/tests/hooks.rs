@@ -244,6 +244,30 @@ fn a_listed_value_in_a_file_name_or_a_pushed_ref_name_is_refused() {
     repo.ok(&["push", "-q", "origin", "main"]);
 }
 
+// A tracked file replaced by a symbolic link is a change of type, which git lists apart from a
+// change of content (git-diff(1), `--diff-filter`, `T`); the link's target is what the repository
+// keeps and publishes, so it is checked like a file's text at commit and at push (Phase 12 code
+// review, CRV-01). Before, both checks left type changes out, and the remote got the link.
+#[test]
+fn a_file_replaced_by_a_link_is_checked_at_commit_and_at_push() {
+    let repo = Repo::new("type-change");
+    assert!(repo.commit("notes.txt", "x\n", &[], &[]).status.success());
+    let path = repo.dir.join("notes.txt");
+    fs::remove_file(&path).expect("the file gone");
+    std::os::unix::fs::symlink(format!("/home/{LISTED}/notes.txt"), &path).expect("a link");
+    repo.ok(&["add", "notes.txt"]);
+    refused(
+        &repo.git(&["commit", "-q", "-m", "a change"], &[]),
+        "notes.txt contains a sensitive value",
+    );
+    let out = repo.git(&["commit", "-q", "--no-verify", "-m", "a change"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    refused(
+        &repo.git(&["push", "-q", "origin", "main"], &[]),
+        "notes.txt contains a sensitive value",
+    );
+}
+
 #[test]
 fn a_listed_value_in_the_message_is_refused_at_commit() {
     let repo = Repo::new("message");
