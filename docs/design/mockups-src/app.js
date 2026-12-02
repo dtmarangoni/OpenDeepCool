@@ -488,7 +488,8 @@ function themeCard() {
   const dl = (isDark, text, name) => seg(t.dark === isDark, text, name, `darkTo(${isDark})`);
   const op = (v, text, name) => seg(opacity === v, text, name, `windowOpacityTo('${v}')`);
   const co = (v, text, name) => seg(corners === v, text, name, `windowCornersTo('${v}')`);
-  const row = (id, title, buttons) => `<div class="row"><div class="row-l"><span id="${id}">${title}</span></div>
+  // A button group's title lines up with its text (design, D68): the row's class text.
+  const row = (id, title, buttons) => `<div class="row text"><div class="row-l"><span id="${id}">${title}</span></div>
         <div class="row-r"><div class="segs" role="radiogroup" aria-labelledby="${id}">${buttons}</div></div></div>`;
   return `<section class="card" aria-label="Theme settings"><h3>Theme</h3>
       <div class="stack2"><div class="row"><div class="row-l"><span id="sys-l">Use system theme</span></div><div class="row-r">${sys}</div></div>
@@ -630,7 +631,7 @@ function configPage() {
     const val = auto ? "Automatic" : esc(gpuLabel(S.gpus[S.gpu]));
     const desc = [auto && inUse ? `Using ${gpuLabel(inUse)}` : "", inUse && inUse.norule ? "no readings" : "",
                   !auto && S.gpus[S.gpu].queryFailed ? "driver couldn't be asked" : ""].filter(Boolean).join("; ");
-    gpuRow = `<div class="row"><div class="row-l"><span>GPU</span><span class="muted small">Where the display's GPU values come from</span></div>
+    gpuRow = `<div class="row text"><div class="row-l"><span>GPU</span><span class="muted small">Where the display's GPU values come from</span></div>
       <div class="row-r">${dropdown("gpu", "GPU", val, items, { desc })}
       ${auto && inUse ? `<div class="hint muted" aria-label="GPU in use"><span>Using ${esc(gpuLabel(inUse))}.</span></div>` : ""}
       ${inUse && inUse.norule ? `<div class="hint muted">${ICON.info}<span>No reading for this GPU's driver: the GPU options are unavailable.</span></div>` : ""}</div></div>`;
@@ -646,9 +647,9 @@ function configPage() {
   return pageBar("config") + `<div class="page-scroll"><div class="page config">
     ${themeCard()}
     <section class="card" aria-label="Display settings"><h3>Display</h3>
-      <div class="row"><div class="row-l"><span id="rot-l">Rotation</span></div>
+      <div class="row text"><div class="row-l"><span id="rot-l">Rotation</span></div>
         <div class="row-r"><div class="segs" role="radiogroup" aria-labelledby="rot-l">${rot}</div></div></div>
-      <div class="row"><div class="row-l"><span id="unit-l">Temperature unit</span></div>
+      <div class="row text"><div class="row-l"><span id="unit-l">Temperature unit</span></div>
         <div class="row-r"><div class="segs" role="radiogroup" aria-labelledby="unit-l">${unitBtn("C", "°C", "Celsius")}${unitBtn("F", "°F", "Fahrenheit")}</div></div></div>
       ${gpuRow}
     </section>

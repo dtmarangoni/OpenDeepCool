@@ -254,9 +254,15 @@ button { font: inherit; color: inherit; }
    GtkSizeGroup (28 characters of hint, about 176 px here), so the controls start in one column. Every control hangs
    from the row's top, level with the title (Task 34). */
 .row { display: flex; justify-content: flex-start; align-items: flex-start; gap: 24px; }
+/* Beside a button group or the dropdown the title lines up with the control's text (design, D68; the owner, 2026-12-01): the
+   mockups align the two first baselines; the app pairs the title with the control in a vertical GtkSizeGroup and centres its
+   line, the same line for a 1 em title and under a pixel apart for the Default Theme's smaller ones. Switches and scales stay
+   top-aligned (D28). */
+.row.text { align-items: baseline; }
 .row-l { display: flex; flex-direction: column; flex: none; width: 176px; }
 .row-r { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-/* Every control hangs from its row's top, level with the label block's top (Task 34); there is no centred variant. */
+/* Every control hangs from its row's top, level with the label block's top (Task 34); there is no centred variant. Beside a button
+   group or the dropdown the title lines up with the control's text instead (.row.text, above: D68). */
 /* The Startup card on the off screen is outside the page's size group: its block takes its own width */
 .off-screen .row-l { width: auto; }
 .hint { display: flex; gap: 6px; font-size: var(--fs-small); margin: 0; max-width: 520px; }
@@ -844,7 +850,8 @@ function themeCard() {
   const dl = (isDark, text, name) => seg(t.dark === isDark, text, name, `darkTo(${isDark})`);
   const op = (v, text, name) => seg(opacity === v, text, name, `windowOpacityTo('${v}')`);
   const co = (v, text, name) => seg(corners === v, text, name, `windowCornersTo('${v}')`);
-  const row = (id, title, buttons) => `<div class="row"><div class="row-l"><span id="${id}">${title}</span></div>
+  // A button group's title lines up with its text (design, D68): the row's class text.
+  const row = (id, title, buttons) => `<div class="row text"><div class="row-l"><span id="${id}">${title}</span></div>
         <div class="row-r"><div class="segs" role="radiogroup" aria-labelledby="${id}">${buttons}</div></div></div>`;
   return `<section class="card" aria-label="Theme settings"><h3>Theme</h3>
       <div class="stack2"><div class="row"><div class="row-l"><span id="sys-l">Use system theme</span></div><div class="row-r">${sys}</div></div>
@@ -986,7 +993,7 @@ function configPage() {
     const val = auto ? "Automatic" : esc(gpuLabel(S.gpus[S.gpu]));
     const desc = [auto && inUse ? `Using ${gpuLabel(inUse)}` : "", inUse && inUse.norule ? "no readings" : "",
                   !auto && S.gpus[S.gpu].queryFailed ? "driver couldn't be asked" : ""].filter(Boolean).join("; ");
-    gpuRow = `<div class="row"><div class="row-l"><span>GPU</span><span class="muted small">Where the display's GPU values come from</span></div>
+    gpuRow = `<div class="row text"><div class="row-l"><span>GPU</span><span class="muted small">Where the display's GPU values come from</span></div>
       <div class="row-r">${dropdown("gpu", "GPU", val, items, { desc })}
       ${auto && inUse ? `<div class="hint muted" aria-label="GPU in use"><span>Using ${esc(gpuLabel(inUse))}.</span></div>` : ""}
       ${inUse && inUse.norule ? `<div class="hint muted">${ICON.info}<span>No reading for this GPU's driver: the GPU options are unavailable.</span></div>` : ""}</div></div>`;
@@ -1002,9 +1009,9 @@ function configPage() {
   return pageBar("config") + `<div class="page-scroll"><div class="page config">
     ${themeCard()}
     <section class="card" aria-label="Display settings"><h3>Display</h3>
-      <div class="row"><div class="row-l"><span id="rot-l">Rotation</span></div>
+      <div class="row text"><div class="row-l"><span id="rot-l">Rotation</span></div>
         <div class="row-r"><div class="segs" role="radiogroup" aria-labelledby="rot-l">${rot}</div></div></div>
-      <div class="row"><div class="row-l"><span id="unit-l">Temperature unit</span></div>
+      <div class="row text"><div class="row-l"><span id="unit-l">Temperature unit</span></div>
         <div class="row-r"><div class="segs" role="radiogroup" aria-labelledby="unit-l">${unitBtn("C", "°C", "Celsius")}${unitBtn("F", "°F", "Fahrenheit")}</div></div></div>
       ${gpuRow}
     </section>
