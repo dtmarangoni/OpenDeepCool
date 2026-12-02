@@ -31,7 +31,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 15] = [
+const CHECKS: [(&str, Check); 16] = [
     ("the_preview_shows_every_expected_frame", preview_pixels),
     ("an_unchanged_frame_draws_nothing", no_redraw),
     ("banners_and_states_follow_the_design", banners_and_states),
@@ -39,6 +39,7 @@ const CHECKS: [(&str, Check); 15] = [
     ("sending_fails_shows_after_2_s", sending_fails),
     ("the_feedback_label", feedback),
     ("status_messages_are_announced_once", status_messages),
+    ("a_long_refusal_gives_a_compact_notice", long_feedback),
     ("the_status_items_stand_36_px_under_the_caption", status_gap),
     (
         "each_page_s_content_starts_24_px_under_its_title",
@@ -743,6 +744,40 @@ fn feedback(app: &gtk::Application) {
         ],
         "screen readers get the same words (D60: Refreshed too)"
     );
+    close(window);
+}
+
+// Text never widens a control (design, D62): a refusal with a made-up reason of 200 characters
+// gives a notice that wraps, no wider than the right panel less 36 px. Saved for a person to look
+// at.
+fn long_feedback(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    common::Look::Dusk.show(&window, base());
+    run_for(Duration::from_millis(200));
+    let reason: String = "The service couldn't save the setting: its folder refused the write, \
+                          and it keeps the setting it had until the next change. "
+        .chars()
+        .cycle()
+        .take(200)
+        .collect();
+    window.refusal(Refused::Change, &Reason::Message(reason));
+    run_for(Duration::from_millis(150));
+    let notice = window.names().find("Change feedback").expect("the notice");
+    let panel = notice.parent().expect("the pages' overlay");
+    let place = |w: &gtk::Widget| w.compute_bounds(window.widget()).expect("a place");
+    let (notice_at, panel_at) = (place(&notice), place(&panel));
+    assert!(
+        notice_at.width() <= panel_at.width() - 36.0,
+        "the notice is {} px wide in a {} px panel",
+        notice_at.width(),
+        panel_at.width()
+    );
+    let renderer = Renderer::new();
+    print!(
+        "{}; ",
+        save_png(&renderer.0, window.widget(), "feedback-long-dusk").display()
+    );
+    drop(renderer);
     close(window);
 }
 

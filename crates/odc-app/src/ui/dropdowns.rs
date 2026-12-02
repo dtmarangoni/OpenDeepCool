@@ -15,6 +15,9 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 
+/// The most characters the button's label asks room for (D62).
+const BUTTON_CHARS: i32 = 30;
+
 /// One entry: its label, and the note at the right of the open list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
@@ -87,9 +90,12 @@ impl Dropdown {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                 return;
             };
+            // The control keeps the scales' 320 px, and the end of a long label stays in view:
+            // the PCI address that tells two alike GPUs apart (D62; decisions log D36).
             let label = gtk::Label::builder()
                 .xalign(0.0)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .max_width_chars(BUTTON_CHARS)
                 .build();
             label.set_text(&s.button_text.borrow());
             item.set_child(Some(&label));

@@ -44,6 +44,10 @@ fn per_line(kind: Kind) -> u32 {
     }
 }
 
+/// The most characters a group's reason lines ask room for: under the narrowest group,
+/// Temperature's three tiles (Size and scrolling, D62).
+const REASON_CHARS: i32 = 30;
+
 struct GroupWidgets {
     reasons: gtk::Label,
     /// The group named "\<group\> unavailable reasons" around them (decisions log D72).
@@ -321,9 +325,11 @@ impl DisplayPage {
                     .css_classes(["group-heading"])
                     .build(),
             );
+            // A long reason wraps instead of widening its group's column (D62).
             let reasons = gtk::Label::builder()
                 .xalign(0.0)
                 .wrap(true)
+                .max_width_chars(REASON_CHARS)
                 .css_classes(["muted", "small"])
                 .build();
             let reasons_group = group().visible(false).build();

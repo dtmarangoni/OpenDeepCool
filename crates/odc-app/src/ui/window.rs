@@ -53,6 +53,9 @@ const COLUMN_CHARS: i32 = 28;
 const OFF_SCREEN_CHARS: i32 = 48;
 const NOT_AVAILABLE_CHARS: i32 = 40;
 
+/// The most characters the Refreshed and refusal notice asks room for (D62).
+const FEEDBACK_CHARS: i32 = 60;
+
 /// The room added above the status items to the column's 10 px between its children: 26 px, so
 /// the first status item stands 36 px under the caption (owner, 2026-11-22; 14 and 24 before).
 const STATUS_GAP: i32 = 26;
@@ -399,6 +402,8 @@ impl Window {
         let feedback_icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
         feedback_icon.add_css_class("warn-text");
         let feedback_label = label("", &[]);
+        // A compact notice, whatever the service's message (D62).
+        feedback_label.set_max_width_chars(FEEDBACK_CHARS);
         let feedback = group()
             .spacing(6)
             .css_classes(["feedback"])

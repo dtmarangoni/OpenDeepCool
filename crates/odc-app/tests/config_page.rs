@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 14] = [
+const CHECKS: [(&str, Check); 15] = [
     ("the_rows_sit_left_with_their_controls_in_one_column", rows),
     ("every_control_asks_for_its_call", calls),
     (
@@ -54,6 +54,10 @@ const CHECKS: [(&str, Check); 14] = [
     ("the_scales_and_the_switches_share_one_knob", knob_colours),
     ("the_scales_draw_in_the_theme_s_tokens", scale_tokens),
     ("the_open_list_draws_in_the_theme_s_tokens", gpu_list),
+    (
+        "a_long_gpu_label_keeps_the_control_s_width_and_its_address",
+        two_alike_gpus,
+    ),
     ("the_page_saved_as_a_picture", picture_file),
 ];
 
@@ -1020,6 +1024,64 @@ fn gpu_list(app: &gtk::Application) {
     }
     close(window);
     settings.set_gtk_overlay_scrolling(true);
+}
+
+// Text never widens a control (design, D62): two alike GPUs with a long made-up product name, one
+// chosen by hand, so the button shows its long label. The GPU box keeps the scales' 320 px, and the
+// button's label is ellipsized in the middle, its whole text kept for the name. Saved for a person
+// to look at.
+fn two_alike_gpus(app: &gtk::Application) {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(env!("CARGO_CRATE_NAME"));
+    std::fs::create_dir_all(&dir).expect("the test's folder");
+    let list = dir.join("pci.ids");
+    std::fs::write(
+        &list,
+        "0a0a  Contoso Ltd.\n\
+         \t0002  Contoso Chip 99 [Contoso Graphics R9900 Ultra Professional Workstation Edition]\n",
+    )
+    .expect("a made-up PCI ID list");
+    let ((window, _), _) = common::shown_naming(app, list);
+    let gpu = |pci: &str| Gpu {
+        pci: pci.to_owned(),
+        driver: "contosogpu".to_owned(),
+        kind: GpuKind::Dedicated,
+        vendor: 0x0a0a,
+        device: 0x0002,
+        has_rule: true,
+    };
+    Look::Dusk.show(
+        &window,
+        with(|s| {
+            s.gpus = Some(vec![gpu("0000:0a:00.0"), gpu("0000:0b:00.0")]);
+            s.chosen_gpu = Some("0000:0b:00.0".to_owned());
+            s.gpu_in_use = Some("0000:0b:00.0".to_owned());
+        }),
+    );
+    WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+    run_for(Duration::from_millis(300));
+    let dropdown = window.config_page().gpu().widget().clone();
+    let whole = "Dedicated · Contoso Graphics R9900 Ultra Professional Workstation Edition · \
+                 0000:0b:00.0";
+    assert_eq!(window.config_page().gpu().button_text(), whole);
+    let gpu_box = dropdown.parent().expect("the GPU box");
+    assert!(
+        (gpu_box.width() - 320).abs() <= 1,
+        "the GPU box is {} px wide",
+        gpu_box.width()
+    );
+    // The button's own label (GTK's button also holds a hidden "(None)" label of its own).
+    let button = descendant::<gtk::Button>(dropdown.upcast_ref()).expect("the button");
+    let label = find_label(button.upcast_ref(), whole).expect("the button's label");
+    assert!(label.is_mapped(), "the label shows");
+    assert!(label.layout().is_ellipsized(), "the label is ellipsized");
+    assert_eq!(label.ellipsize(), gtk::pango::EllipsizeMode::Middle);
+    let renderer = Renderer::new();
+    print!(
+        "{}; ",
+        save_png(&renderer.0, window.widget(), "configuration-two-gpus-dusk").display()
+    );
+    drop(renderer);
+    close(window);
 }
 
 // The whole window on the Configuration page, saved for a person to look at: several GPUs on

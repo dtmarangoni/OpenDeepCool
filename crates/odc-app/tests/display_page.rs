@@ -23,7 +23,8 @@ use odc_protocol::Frame;
 use odc_render::{Mode, MusicSettings, Unit, spectrum_height};
 
 use common::{
-    Check, Renderer, animations, base, close, dots_of, near, run_for, run_until, save_png, shown,
+    Check, Look, Renderer, animations, base, close, dots_of, near, run_for, run_until, save_png,
+    shown,
 };
 
 /// A window with the tiles at rest: GTK's animations off first.
@@ -45,7 +46,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 7] = [
+const CHECKS: [(&str, Check); 8] = [
     ("each_tile_shows_odc_render_s_picture", pictures),
     ("a_change_redraws_only_the_tiles_it_changes", redraws),
     (
@@ -59,6 +60,10 @@ const CHECKS: [(&str, Check); 7] = [
         tiles_follow_unit,
     ),
     ("the_page_saved_as_a_picture", picture_file),
+    (
+        "a_long_reason_wraps_and_keeps_its_group_s_width",
+        long_reason,
+    ),
 ];
 
 /// The design's tile table, typed apart from the app's: each tile's name and mode.
@@ -431,6 +436,59 @@ fn tiles_follow_unit(app: &gtk::Application) {
         asked.borrow().iter().all(|r| *r != Request::Refresh),
         "the service's own change asks for nothing"
     );
+    close(window);
+}
+
+// Text never widens the page (design, D62): a made-up reason of about 120 characters under
+// Temperature, the narrowest group, wraps, and the group's column is as wide as without it, so
+// Power beside it doesn't move. Saved for a person to look at.
+fn long_reason(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    Look::Dusk.show(&window, base());
+    run_for(Duration::from_millis(300));
+    let column = window
+        .names()
+        .find("Temperature options")
+        .and_then(|flow| flow.parent())
+        .expect("the Temperature column");
+    let before = column.width();
+    let reason = "CPU Temperature: the sensor's driver gave no reading in the last second, after \
+                  several tries in a row, so it waits";
+    window.state(State {
+        use_system_theme: Some(false),
+        dark_theme: Some(true),
+        unavailable_reasons: Some([(7, reason.to_owned())].into_iter().collect()),
+        ..base()
+    });
+    run_for(Duration::from_millis(300));
+    let label = window
+        .names()
+        .find("Temperature unavailable reasons")
+        .and_then(|group| group.first_child())
+        .and_then(|w| w.downcast::<gtk::Label>().ok())
+        .expect("the reasons' label");
+    assert!(label.is_visible() && label.text().starts_with("CPU temperature: "));
+    assert!(
+        label.text().chars().count() > 100,
+        "{} characters",
+        label.text().chars().count()
+    );
+    assert!(
+        label.layout().line_count() > 1,
+        "the reason wraps: {} line",
+        label.layout().line_count()
+    );
+    let after = column.width();
+    assert!(
+        (after - before).abs() <= 1,
+        "the Temperature column is {after} px wide, {before} without the reason"
+    );
+    let renderer = Renderer::new();
+    print!(
+        "{}; ",
+        save_png(&renderer.0, window.widget(), "display-long-reason-dusk").display()
+    );
+    drop(renderer);
     close(window);
 }
 

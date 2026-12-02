@@ -180,12 +180,20 @@ pub fn shown(app: &gtk::Application) -> (Window, Log<Request>) {
 /// The same, and what it announced: GTK's test accessibility backend has no announcements
 /// (decisions log D49), so they're recorded here.
 pub fn shown_saying(app: &gtk::Application) -> ((Window, Log<Request>), Log<String>) {
+    shown_naming(app, PathBuf::from("/nonexistent/pci.ids"))
+}
+
+/// The same, the GPUs named from the PCI ID list at `pci_ids`.
+pub fn shown_naming(
+    app: &gtk::Application,
+    pci_ids: PathBuf,
+) -> ((Window, Log<Request>), Log<String>) {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&asked);
     let window = Window::new(
         app,
         move |request| log.borrow_mut().push(request),
-        PathBuf::from("/nonexistent/pci.ids"),
+        pci_ids,
         &Tokens::default_theme(true),
     );
     let said = Rc::new(RefCell::new(Vec::new()));
