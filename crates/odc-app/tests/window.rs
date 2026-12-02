@@ -31,13 +31,14 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 14] = [
+const CHECKS: [(&str, Check); 15] = [
     ("the_preview_shows_every_expected_frame", preview_pixels),
     ("an_unchanged_frame_draws_nothing", no_redraw),
     ("banners_and_states_follow_the_design", banners_and_states),
     ("the_start_at_boot_switch_on_both_screens", start_at_boot),
     ("sending_fails_shows_after_2_s", sending_fails),
     ("the_feedback_label", feedback),
+    ("status_messages_are_announced_once", status_messages),
     ("the_status_items_stand_36_px_under_the_caption", status_gap),
     (
         "each_page_s_content_starts_24_px_under_its_title",
@@ -736,11 +737,75 @@ fn feedback(app: &gtk::Application) {
     assert_eq!(
         *said.borrow(),
         [
+            "Refreshed",
             "Not changed. This session may not change settings.",
             "Not refreshed. the service failed"
         ],
-        "screen readers get the same words"
+        "screen readers get the same words (D60: Refreshed too)"
     );
+    close(window);
+}
+
+// Status messages reach screen readers (design, D60; WCAG 2.2, 4.1.3): a cooler banner's words
+// once when it appears or changes kind, nothing when it goes or stays; the saved mode's lost
+// reading once when it appears; and each again after the service went and came back.
+fn status_messages(app: &gtk::Application) {
+    let ((window, _), said) = shown_saying(app);
+    window.state(base());
+    said.borrow_mut().clear();
+    let taken = || said.borrow_mut().drain(..).collect::<Vec<String>>();
+    let with_cooler = |cooler| {
+        let mut state = base();
+        state.cooler_state = Some(cooler);
+        state
+    };
+    let not_connected = "The cooler isn't connected. Changes are still saved, and the cooler \
+                         shows them when it's back.";
+    window.state(with_cooler(CoolerState::NotFound));
+    assert_eq!(taken(), [not_connected], "not found");
+    window.state(with_cooler(CoolerState::NotFound));
+    assert_eq!(taken(), Vec::<String>::new(), "the same state again");
+    window.state(with_cooler(CoolerState::Released));
+    assert_eq!(
+        taken(),
+        Vec::<String>::new(),
+        "the same banner, another state"
+    );
+    window.state(with_cooler(CoolerState::NoAccess));
+    assert_eq!(
+        taken(),
+        [
+            "The cooler is plugged in, but the service can't open it. The udev rule that gives \
+             the service access is missing or not applied yet. Restart the PC; if that doesn't \
+             help, reinstall OpenDeepCool. The journal says more."
+        ],
+        "no access"
+    );
+    window.state(base());
+    assert_eq!(
+        taken(),
+        Vec::<String>::new(),
+        "connected: the banner goes in silence"
+    );
+    // The saved mode, Temperature · CPU + GPU, loses the GPU's temperature.
+    let mut lost = base();
+    lost.mode = Some(9);
+    lost.unavailable_reasons = Some(
+        [(9, "Gpu temperature: no device found".to_owned())]
+            .into_iter()
+            .collect(),
+    );
+    window.state(lost.clone());
+    let line = "GPU temperature: no device found. The cooler shows dashes until it's back.";
+    assert_eq!(window.column_words()[1], line);
+    assert_eq!(taken(), [line], "the lost reading");
+    window.state(lost.clone());
+    assert_eq!(taken(), Vec::<String>::new(), "still lost");
+    // The service goes and comes back with the cooler away: the banner is new again.
+    window.down();
+    assert_eq!(taken(), Vec::<String>::new(), "nothing for the off screen");
+    window.state(with_cooler(CoolerState::NotFound));
+    assert_eq!(taken(), [not_connected], "the banner again");
     close(window);
 }
 

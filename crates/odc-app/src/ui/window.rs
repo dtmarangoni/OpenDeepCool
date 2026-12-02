@@ -146,6 +146,10 @@ struct Inner {
     off_focused: Cell<bool>,
     /// The switch's note last shown, so a new one is announced once.
     note_said: RefCell<Option<String>>,
+    /// The cooler banner's words and the lost reading's line last shown, each announced once
+    /// when it appears or changes (D60).
+    banner_said: RefCell<Option<String>>,
+    reason_said: RefCell<Option<String>>,
     column: ColumnWidgets,
     preview: Preview,
     display: DisplayPage,
@@ -490,6 +494,8 @@ impl Window {
             flip_focus: Cell::new(false),
             off_focused: Cell::new(false),
             note_said: RefCell::new(None),
+            banner_said: RefCell::new(None),
+            reason_said: RefCell::new(None),
             column: ColumnWidgets {
                 caption,
                 reason_box,
@@ -671,11 +677,12 @@ impl Window {
         self.0.display.levels(levels);
     }
 
-    /// The service confirmed a Refresh.
+    /// The service confirmed a Refresh: the notice, which screen readers hear too (D60).
     pub fn refreshed(&self) {
         // The cooler's picture starts again, and so do the tiles, together with it.
         self.0.display.restart();
         self.show_feedback("Refreshed", false, REFRESHED_FOR);
+        (self.0.announcer.borrow())("Refreshed");
     }
 
     /// The service refused a change or a Refresh: each control shows the saved value again.
@@ -777,6 +784,8 @@ impl Window {
                 inner.screens.set_visible_child_name("not-available");
                 self.show_gear(false, false, false);
                 inner.banners.show(&inner.names, None);
+                self.announce_once(&inner.banner_said, None);
+                self.announce_once(&inner.reason_said, None);
                 self.enable_actions([false; 3]);
                 inner.off_focused.set(false);
                 if !inner.announced.replace(true) {
@@ -790,6 +799,8 @@ impl Window {
                 inner.screens.set_visible_child_name("main");
                 self.show_gear(true, false, false);
                 inner.banners.show(&inner.names, None);
+                self.announce_once(&inner.banner_said, None);
+                self.announce_once(&inner.reason_said, None);
                 self.enable_actions([false; 3]);
                 inner.pages.set_visible_child_name("off");
                 inner.preview.set_frame(None);
@@ -802,6 +813,14 @@ impl Window {
                 let on_config = normal.page == Page::Configuration;
                 self.show_gear(true, true, on_config);
                 inner.banners.show(&inner.names, normal.banner);
+                // A banner and the lost reading's line are announced once when they appear or
+                // change, and nothing when they go (D60).
+                let banner = normal.banner.map(|banner| {
+                    let (bold, rest) = banner.text();
+                    format!("{bold} {rest}")
+                });
+                self.announce_once(&inner.banner_said, banner);
+                self.announce_once(&inner.reason_said, normal.column.reason.clone());
                 // Configuration and Refresh work on either page; Back only on Configuration.
                 self.enable_actions([true, on_config, true]);
                 inner.off_focused.set(false);
@@ -865,8 +884,13 @@ impl Window {
 
     /// Announces the switch's note when a new one shows.
     fn announce_note(&self, note: Option<&boot::Note>) {
-        let text = note.map(|note| note.text.clone());
-        let mut said = self.0.note_said.borrow_mut();
+        self.announce_once(&self.0.note_said, note.map(|note| note.text.clone()));
+    }
+
+    /// Announces `text` when it differs from the last one `said` kept, and keeps it; nothing is
+    /// announced when it goes (`None`).
+    fn announce_once(&self, said: &RefCell<Option<String>>, text: Option<String>) {
+        let mut said = said.borrow_mut();
         if text != *said {
             if let Some(text) = &text {
                 (self.0.announcer.borrow())(text);
