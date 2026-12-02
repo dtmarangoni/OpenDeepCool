@@ -95,6 +95,7 @@ const ROOT: &str = "\
   --ctl-selected-border: rgba(228, 220, 203, 0);
   --pick-selected: rgba(200, 111, 74, 0.9);
   --pick-unselected: rgba(228, 220, 203, 0.28);
+  --pick-ring: 2px;
   --ctl-pressed-fill: rgba(228, 220, 203, 0.22);
   --tip-bg: rgba(42, 44, 42, 0.97);
   --tip-fg: #f0e8d8;
@@ -837,24 +838,29 @@ fn an_omarchy_theme_s_chosen_state_is_its_own() {
     }
 }
 
-// What the chosen state falls back to (design, D67): without [image-picker], one line, the
-// tiles drawn as controls (`--pick-unselected` the controls' border as read) and the frame the
-// accent at 1.0; each missing key named; a missing `selected-border-width` reads as 0 and is
-// named. OpenDeepCool's own themes write the accent, the controls' border and the accent.
+// What the chosen state falls back to (design, D67, revised 2026-12-02): without [image-picker],
+// one line, and Omarchy's picture picker's own defaults (its `Color.qml`): the other tiles'
+// border the theme's foreground at 0.28 and the frame its accent at 1.0, never the controls'
+// border; each missing key named, a given colour with no alpha at 0.28; a missing
+// `selected-border-width` reads as 0 and is named. OpenDeepCool's own themes write the accent,
+// the controls' border, a 2 px ring and the accent.
 #[test]
-fn the_chosen_state_falls_back_to_the_theme_s_controls_and_accent() {
+fn the_chosen_state_falls_back_to_omarchy_s_own_picker_defaults() {
     let whole = theme(Some(COLORS), Some(SHELL)).tokens;
-    let got = theme(Some(COLORS), Some(&without_section(SHELL, "image-picker")));
+    // The controls' border another colour than the foreground, so the two fallbacks differ.
+    let shell = in_section(SHELL, "controls", "normal-border", Some("\"#a0a0a0\""));
+    let got = theme(Some(COLORS), Some(&without_section(&shell, "image-picker")));
     assert_eq!(
         got.problems,
         ["shell.toml: no [image-picker]; its fallbacks are used"]
     );
     let accent = rgba(whole.accent.0, 1.0);
     assert!(same(got.tokens.chosen.pick_selected, accent));
-    assert!(same(
-        got.tokens.chosen.pick_unselected,
-        got.tokens.controls.normal_border
-    ));
+    assert!(
+        same(got.tokens.chosen.pick_unselected, rgba(FG.0, 0.28)),
+        "{:?}",
+        got.tokens.chosen.pick_unselected
+    );
     for (key, want, used) in [
         (
             "selected-border",
@@ -879,23 +885,35 @@ fn the_chosen_state_falls_back_to_the_theme_s_controls_and_accent() {
             )]
         );
     }
+    // A given colour keeps its own alpha 0.28 without the colour, and a given colour without an
+    // alpha takes 0.28; the picker's own border is never the controls' (#a0a0a0 here).
+    let picker = in_section(
+        &shell,
+        "image-picker",
+        "unselected-border",
+        Some("\"#b0a090\""),
+    );
     for (key, want, used) in [
         (
             "unselected-border",
             rgba(FG.0, 0.28),
-            "`controls.normal-border`",
+            "the theme's foreground",
         ),
         (
             "unselected-border-alpha",
-            rgba(FG.0, 0.4),
-            "`controls.normal-border-alpha`",
+            rgba([0xb0, 0xa0, 0x90], 0.28),
+            "0.28",
         ),
     ] {
         let got = theme(
             Some(COLORS),
-            Some(&in_section(SHELL, "image-picker", key, None)),
+            Some(&in_section(&picker, "image-picker", key, None)),
         );
-        assert!(same(got.tokens.chosen.pick_unselected, want), "{key}");
+        assert!(
+            same(got.tokens.chosen.pick_unselected, want),
+            "{key}: {:?}",
+            got.tokens.chosen.pick_unselected
+        );
         assert_eq!(
             got.problems,
             [format!(
@@ -929,6 +947,34 @@ fn the_chosen_state_falls_back_to_the_theme_s_controls_and_accent() {
             (accent, t.controls.normal_border, accent),
             "dark {dark}"
         );
+        assert_eq!(token(&t.root(), "pick-ring"), "2px", "dark {dark}");
+    }
+}
+
+/// The value of `name` in a `:root` block.
+fn token<'a>(root: &'a str, name: &str) -> &'a str {
+    let start = format!("  --{name}: ");
+    root.lines()
+        .find_map(|line| line.strip_prefix(start.as_str()))
+        .and_then(|value| value.strip_suffix(';'))
+        .unwrap_or_else(|| panic!("no --{name} in {root}"))
+}
+
+// The chosen tile's frame is 3 px, Omarchy's picture picker's own width (design, D67, revised
+// 2026-12-02): its border at the normal width and an inset ring of `--pick-ring`, 3 px less the
+// widest side of the normal width and at least 0.
+#[test]
+fn the_chosen_tile_s_ring_makes_its_frame_3_px() {
+    for (width, ring) in [
+        ("1", "2px"),
+        ("2", "1px"),
+        ("3", "0px"),
+        ("\"1 3 1 1\"", "0px"),
+    ] {
+        let shell = in_section(SHELL, "controls", "normal-border-width", Some(width));
+        let got = theme(Some(COLORS), Some(&shell));
+        assert!(got.problems.is_empty(), "{width}: {:?}", got.problems);
+        assert_eq!(token(&got.tokens.root(), "pick-ring"), ring, "{width}");
     }
 }
 
@@ -941,7 +987,12 @@ fn the_omarchy_class_draws_the_chosen_state_from_its_tokens() {
         ("window.omarchy flowboxchild.tile", &["pick-unselected"][..]),
         (
             "window.omarchy flowboxchild.tile.selected",
-            &["ctl-normal-fill", "pick-selected", "pick-selected"],
+            &[
+                "ctl-normal-fill",
+                "pick-selected",
+                "pick-ring",
+                "pick-selected",
+            ],
         ),
         ("window.omarchy button:checked", &["ctl-selected-border"]),
     ] {

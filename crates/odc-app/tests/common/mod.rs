@@ -595,6 +595,55 @@ yellow = "#bc9530"
 green = "#4f8a4a"
 "##;
 
+/// The third made-up Omarchy-like theme's `shell.toml` (design, D64, S-15; D67 revised and D70),
+/// with [`FAINT_DARK_COLORS`]: as Omarchy's template lays it out, but `[controls]` gives a 2 px
+/// normal border, a hover colour other than the foreground, a pressed colour other than both, and
+/// hover and focus widths of 0; `[hyprland]` gives borders other than the accent and the
+/// foreground; `[tooltip]` has no `border` and a width of 3; `[popups]` has neither `border` nor
+/// `border-width`; and there is no `[image-picker]`. Every value is made up (rule 10).
+pub const FALLBACK_SHELL: &str = r##"[controls]
+normal-color        = "#d8dbe4"
+normal-fill-alpha   = 0.04
+normal-border       = "#d8dbe4"
+normal-border-width = 2
+normal-border-alpha = 0.4
+hover-cursor-color        = "#e06a6a"
+hover-cursor-fill-alpha   = 0.08
+hover-cursor-border       = "#d8dbe4"
+hover-cursor-border-width = 0
+hover-cursor-border-alpha = 0.25
+focus-color        = "#d8dbe4"
+focus-fill-alpha   = 0.08
+focus-border       = "#d8dbe4"
+focus-border-width = 0
+focus-border-alpha = 0.25
+selected-color        = "#d8dbe4"
+selected-fill-alpha   = 0.18
+selected-border       = "#d8dbe4"
+selected-border-width = 0
+selected-border-alpha = 1.0
+pressed-color        = "#e0b050"
+pressed-fill-alpha   = 0.22
+selection-fill-alpha = 0.35
+
+[hyprland]
+active-border            = "#c08a3a"
+active-border-foreground = "#7ac0b0"
+
+[tooltip]
+background       = "#1b1d24"
+background-alpha = 0.9
+text             = "#d8dbe4"
+border-alpha     = 1.0
+border-width     = 3
+
+[popups]
+background       = "#1b1d24"
+background-alpha = 1.0
+text             = "#d8dbe4"
+border-alpha     = 1.0
+"##;
+
 /// A made-up theme's `shell.toml`, as Omarchy's template lays it out, in its colours.
 pub fn faint_shell(dark: bool) -> String {
     let (fg, bg, border, border_fg, picked) = if dark {
@@ -687,6 +736,8 @@ pub enum Look {
     Snowday,
     FaintDark,
     FaintLight,
+    /// The third made-up Omarchy-like theme, S-15's ([`FALLBACK_SHELL`]); not in [`Look::ALL`].
+    Fallbacks,
 }
 
 impl Look {
@@ -699,6 +750,9 @@ impl Look {
             Look::Snowday => Tokens::default_theme(false),
             Look::FaintDark => faint(true),
             Look::FaintLight => faint(false),
+            Look::Fallbacks => {
+                odc_app::theme::theme(Some(FAINT_DARK_COLORS), Some(FALLBACK_SHELL)).tokens
+            }
         }
     }
 
@@ -711,7 +765,7 @@ impl Look {
                 dark_theme: Some(matches!(self, Look::Dusk)),
                 ..state
             }),
-            Look::FaintDark | Look::FaintLight => {
+            Look::FaintDark | Look::FaintLight | Look::Fallbacks => {
                 window.omarchy_theme(Some(self.tokens()));
                 window.state(State {
                     use_system_theme: Some(true),

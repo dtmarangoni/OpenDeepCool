@@ -27,7 +27,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 11] = [
+const CHECKS: [(&str, Check); 12] = [
     (
         "no_style_gives_a_css_problem_and_the_glass_rule_is_accepted",
         css_clean,
@@ -62,6 +62,10 @@ const CHECKS: [(&str, Check); 11] = [
     (
         "a_theme_switch_leaves_no_old_colour_and_moves_nothing",
         theme_switch,
+    ),
+    (
+        "without_the_picker_s_keys_omarchy_s_own_fallbacks_frame_the_tiles",
+        omarchy_fallbacks,
     ),
 ];
 
@@ -383,9 +387,9 @@ fn tile_box(window: &odc_app::ui::window::Window, mode: u16) -> gtk::graphene::R
 // The chosen state under an Omarchy theme, as Omarchy draws each kind (design, D67; the owner's
 // answer to Q-UIX-4), in the two made-up Omarchy-like themes, whose picker frame is a colour other
 // than the accent. The Display page, mode 9 chosen: an unchosen tile's border is the picker's
-// unselected border over the ground; the chosen tile has a 2 px frame in its selected border and
-// the same fill as an unchosen one, in a box of the same size; with focus shown, the ring is the
-// accent. The Configuration page: the chosen Rotation toggle is the selected fill to its edge,
+// unselected border over the tile's fill over the ground; the chosen tile has a 3 px frame in its
+// selected border, the picker's own width (revised 2026-12-02), and the same fill as an unchosen
+// one, in a box of the same size; with focus shown, the ring is the accent and the frame holds. The Configuration page: the chosen Rotation toggle is the selected fill to its edge,
 // with no outline; the next one keeps the controls' border and fill; the group is as wide as in
 // Dusk; the focus ring is the accent; the disabled Default Theme keeps D55's frame. Dusk and
 // Snowday keep their accent frames, and only an Omarchy theme sets the class `omarchy`. S-11's
@@ -413,9 +417,12 @@ fn omarchy_chosen(app: &gtk::Application) {
         let picture = Picture::of(&renderer.0, &w);
         let (chosen, other) = (tile_box(&window, 9), tile_box(&window, 7));
         if omarchy {
+            // A 3 px frame, the picker's own width (D67, revised 2026-12-02): the border and the
+            // two rows of the inset ring are the picker's colour, and the row under them the
+            // tile's own fill over the ground.
             let frame = t.chosen.pick_selected;
             assert_eq!(frame.alpha, 1.0, "{look:?}: an opaque frame");
-            for dy in [0, 1] {
+            for dy in [0, 1, 2] {
                 let px = top_middle(&picture, &chosen, dy);
                 assert!(
                     colour_near(px, frame.rgb),
@@ -423,6 +430,12 @@ fn omarchy_chosen(app: &gtk::Application) {
                     frame.rgb
                 );
             }
+            let inside = top_middle(&picture, &chosen, 3);
+            let fill = over(t.controls.normal_fill, t.bg);
+            assert!(
+                colour_near(inside, fill),
+                "{look:?}: 3 px inside the chosen tile's top is {inside:?}, not its fill {fill:?}"
+            );
             // GTK paints a tile's own fill under its border: the border is over the fill.
             let edge = top_middle(&picture, &other, 0);
             let want = over(t.chosen.pick_unselected, over(t.controls.normal_fill, t.bg));
@@ -474,10 +487,17 @@ fn omarchy_chosen(app: &gtk::Application) {
             t.accent
         );
         if omarchy {
-            let px = top_middle(&picture, &chosen, 0);
+            for dy in [0, 1, 2] {
+                let px = top_middle(&picture, &chosen, dy);
+                assert!(
+                    colour_near(px, t.chosen.pick_selected.rgb),
+                    "{look:?}: focused, the frame's row {dy} is {px:?}"
+                );
+            }
+            let inside = top_middle(&picture, &chosen, 3);
             assert!(
-                colour_near(px, t.chosen.pick_selected.rgb),
-                "{look:?}: focused frame"
+                colour_near(inside, over(t.controls.normal_fill, t.bg)),
+                "{look:?}: focused, 3 px inside the top is {inside:?}"
             );
         }
         w.set_focus_visible(false);
@@ -809,6 +829,66 @@ fn default_theme_disabled(app: &gtk::Application) {
         }
         close(window);
     }
+}
+
+// Omarchy's own fallbacks and a wider normal border (design, D64, S-15; D67 revised), in the third
+// made-up Omarchy-like theme, whose `shell.toml` has no `[image-picker]` and a 2 px normal border.
+// The Display page in S-1's state: (1) an unchosen tile's border is the theme's foreground at
+// 0.28, the picker's own fallback, over the tile's fill over the ground; (2) the chosen tile's
+// frame is 3 px over its 2 px border: the rows 0, 1 and 2 inside its top edge are the accent, the
+// picker's own fallback, and the row 3 inside the tile's fill. Saved for a person to look at.
+fn omarchy_fallbacks(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let w = window.widget().clone();
+    let look = Look::Fallbacks;
+    let t = look.tokens();
+    let (fg, accent) = (
+        given(common::FAINT_DARK_COLORS, "foreground"),
+        given(common::FAINT_DARK_COLORS, "accent"),
+    );
+    let mut state = base();
+    common::gpu_gone_in(&mut state);
+    look.show(&window, state);
+    run_for(Duration::from_millis(400));
+    assert!(w.has_css_class("omarchy"), "an Omarchy theme is followed");
+    let renderer = Renderer::new();
+    let picture = Picture::of(&renderer.0, &w);
+    let fill = over(t.controls.normal_fill, t.bg);
+    let other = tile_box(&window, 7);
+    let border = over(
+        Rgba {
+            rgb: fg,
+            alpha: 0.28,
+        },
+        fill,
+    );
+    for dy in [0, 1] {
+        let px = top_middle(&picture, &other, dy);
+        assert!(
+            colour_near(px, border),
+            "(1): an unchosen tile's border, row {dy}, is {px:?}, not the foreground at 0.28 \
+             over its fill, {border:?}"
+        );
+    }
+    let chosen = tile_box(&window, 9);
+    for dy in [0, 1, 2] {
+        let px = top_middle(&picture, &chosen, dy);
+        assert!(
+            colour_near(px, accent),
+            "(2): the chosen tile's frame, row {dy}, is {px:?}, not the accent {accent:?}"
+        );
+    }
+    let inside = top_middle(&picture, &chosen, 3);
+    assert!(
+        colour_near(inside, fill),
+        "(2): 3 px inside the chosen tile's top is {inside:?}, not its fill {fill:?}"
+    );
+    print!(
+        "{}; ",
+        save_png(&renderer.0, &w, "omarchy-fallbacks-display").display()
+    );
+    drop(renderer);
+    close(window);
 }
 
 /// A made-up theme's colour as its `colors.toml` text gives it.

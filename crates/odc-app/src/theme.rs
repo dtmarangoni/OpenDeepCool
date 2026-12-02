@@ -69,8 +69,9 @@ pub struct Surface {
     pub border_width: Widths,
 }
 
-/// How a chosen item is marked under an Omarchy theme (design, D67): a chosen tile's 2 px frame
-/// and the other tiles' border, from `shell.toml` `[image-picker]`, Omarchy's picture picker; and a
+/// How a chosen item is marked under an Omarchy theme (design, D67): a chosen tile's 3 px frame
+/// (its border and the `--pick-ring` inset ring, revised 2026-12-02) and the other tiles' border,
+/// from `shell.toml` `[image-picker]`, Omarchy's picture picker; and a
 /// chosen toggle's border, `[controls]` `selected-border`, none while `selected-border-width` is 0
 /// on every side. With OpenDeepCool's own theme: the accent, the controls' border and the accent,
 /// which no rule uses there.
@@ -365,8 +366,7 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     let own = OwnColours { bg, fg, accent };
     let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, &mut problems);
     let popups = flyout(shell.as_ref(), Flyout::Popups, own, &mut problems);
-    let (pick_selected, pick_unselected) =
-        picker(shell.as_ref(), own, read.normal_border, &mut problems);
+    let (pick_selected, pick_unselected) = picker(shell.as_ref(), own, &mut problems);
     let chosen = Chosen {
         pick_selected,
         pick_unselected,
@@ -429,13 +429,6 @@ fn controls(
     let Some(table) = shell else {
         return ReadControls {
             controls: defaults,
-            normal_border: (
-                Rgba {
-                    rgb: fg,
-                    alpha: 1.0,
-                },
-                defaults.normal_border.alpha,
-            ),
             // Omarchy's template's width, 0: no border.
             toggle_border: Rgba {
                 alpha: 0.0,
@@ -486,7 +479,6 @@ fn controls(
     };
     ReadControls {
         controls,
-        normal_border: (normal_border, normal_border_alpha),
         toggle_border: if selected_width.0.iter().any(|w| *w > 0.0) {
             selected_border
         } else {
@@ -501,40 +493,40 @@ fn controls(
 /// `[controls]` as read: its tokens, and what the chosen state takes from it (design, D67).
 struct ReadControls {
     controls: Controls,
-    /// `normal-border` and `normal-border-alpha` as read: `[image-picker]`'s fallbacks.
-    normal_border: (Rgba, f64),
     /// A chosen toggle's border: `selected-border` at its alpha, or at alpha 0 while
     /// `selected-border-width` is 0 on every side.
     toggle_border: Rgba,
 }
 
+/// The alpha of a tile's border that Omarchy's picture picker gives when its theme doesn't: its
+/// shell's own default (`Color.qml`, `imagePicker`; design, D67, revised 2026-12-02).
+const PICKER_UNSELECTED_ALPHA: f64 = 0.28;
+
+/// The width in px of the frame Omarchy's picture picker strokes around a chosen picture
+/// (`ImagePicker.qml`, `strokeWidth: item.selected ? 3 : 1`; design, D67, revised 2026-12-02).
+const PICKER_FRAME: f64 = 3.0;
+
 /// `shell.toml` `[image-picker]`, Omarchy's picture picker (design, D67): a chosen tile's frame,
 /// `selected-border` at its alpha, and the other tiles' border, `unselected-border` at its alpha,
-/// read as `[tooltip]` is. Missing, they take this theme's accent at 1.0 and its `[controls]`
-/// `normal-border` at its alpha, as read, so a theme without them draws its tiles as controls.
+/// read as `[tooltip]` is. A missing key takes Omarchy's own default, each on its own (revised
+/// 2026-12-02): the theme's accent at 1.0 for the chosen tile, its foreground at 0.28 for the
+/// others.
 fn picker(
     shell: Option<&toml::Table>,
     own: OwnColours,
-    normal_border: (Rgba, f64),
     problems: &mut Vec<String>,
 ) -> (Rgba, Rgba) {
     let mut read = Section::new(shell, "image-picker", problems);
-    let accent = Rgba {
-        rgb: own.accent,
-        alpha: 1.0,
-    };
-    let selected = read.colour("selected-border", accent, "the theme's accent");
+    let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
+    let selected = read.colour("selected-border", opaque(own.accent), "the theme's accent");
     let selected_alpha = read.alpha("selected-border-alpha");
     let unselected = read.colour(
         "unselected-border",
-        normal_border.0,
-        "`controls.normal-border`",
+        opaque(own.fg),
+        "the theme's foreground",
     );
-    let unselected_alpha = read.alpha_or(
-        "unselected-border-alpha",
-        normal_border.1,
-        "`controls.normal-border-alpha`",
-    );
+    let unselected_alpha =
+        read.alpha_or("unselected-border-alpha", PICKER_UNSELECTED_ALPHA, "0.28");
     (
         selected.times(selected_alpha),
         unselected.times(unselected_alpha),
@@ -1021,7 +1013,11 @@ impl Tokens {
             blend(self.yellow, self.bg, 0.14),
         );
         let sharp = self.corners == Some(WindowCorners::Sharp);
-        let tokens: [(&str, String); 45] = [
+        // The chosen tile's inset ring under an Omarchy theme (D67, revised 2026-12-02): with its
+        // border at the normal width, a 3 px frame, the picture picker's own width.
+        let widest = c.normal_border_width.0.into_iter().fold(0.0, f64::max);
+        let ring = (PICKER_FRAME - widest).max(0.0);
+        let tokens: [(&str, String); 46] = [
             ("bg", self.bg.css()),
             ("surface", self.surface.css()),
             ("ground", at(self.bg, alpha)),
@@ -1046,6 +1042,7 @@ impl Tokens {
             ("ctl-selected-border", self.chosen.toggle_border.css()),
             ("pick-selected", self.chosen.pick_selected.css()),
             ("pick-unselected", self.chosen.pick_unselected.css()),
+            ("pick-ring", format!("{}px", decimal(ring))),
             ("ctl-pressed-fill", c.pressed_fill.css()),
             // A tooltip and the open list's card (D58).
             ("tip-bg", tip.bg.css()),
