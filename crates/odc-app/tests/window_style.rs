@@ -16,7 +16,8 @@ use odc_app::theme::Tokens;
 use odc_ipc::{State, WindowCorners, WindowOpacity};
 
 use common::{
-    Check, Picture, Renderer, base, close, near as colour_near, run_for, save_png, shown,
+    Check, Picture, Renderer, base, close, distance, near as colour_near, nearest, run_for,
+    save_png, shown, strongest,
 };
 use odc_app::theme::Rgb;
 
@@ -335,51 +336,6 @@ fn own_light_tiles(app: &gtk::Application) {
     run_for(Duration::from_millis(300));
     assert!(!w.has_css_class("own-light"), "a light Omarchy theme");
     close(window);
-}
-
-/// The sum of the channel differences between a pixel and a colour.
-fn distance(px: [u8; 3], to: Rgb) -> i32 {
-    px.iter()
-        .zip(to.0)
-        .map(|(a, b)| (i32::from(*a) - i32::from(b)).abs())
-        .sum()
-}
-
-/// The pixel of `widget`'s box, inset by `inset` on every side, that is furthest from `ground`:
-/// the strongest pixel of a text, which anti-aliasing can only weaken, never strengthen.
-fn strongest(
-    picture: &Picture,
-    widget: &gtk::Widget,
-    root: &gtk::Widget,
-    inset: i32,
-    ground: Rgb,
-) -> [u8; 3] {
-    let b = widget.compute_bounds(root).expect("a place");
-    let (x0, y0) = (b.x() as i32 + inset, b.y() as i32 + inset);
-    let (x1, y1) = (
-        (b.x() + b.width()) as i32 - inset,
-        (b.y() + b.height()) as i32 - inset,
-    );
-    let mut best = (picture.at(x0, y0), 0);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let px = picture.at(x, y);
-            let d = distance(px, ground);
-            if d > best.1 {
-                best = (px, d);
-            }
-        }
-    }
-    best.0
-}
-
-/// Which of `options` a pixel is nearest to.
-fn nearest<'a>(px: [u8; 3], options: &[(&'a str, Rgb)]) -> &'a str {
-    options
-        .iter()
-        .min_by_key(|(_, rgb)| distance(px, *rgb))
-        .map(|(name, _)| *name)
-        .expect("an option")
 }
 
 // While the system theme is followed, the Default Theme section is drawn disabled (design, D55,

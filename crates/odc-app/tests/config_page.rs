@@ -15,13 +15,16 @@ use odc_app::ui::window::Window;
 use odc_app::ui::{Reason, Refused, Request};
 use odc_ipc::{FallStop, Gpu, GpuKind, State, TemperatureUnit};
 
-use common::{Check, Picture, Renderer, base, close, label_texts, near, run_for, save_png, shown};
+use common::{
+    Check, Look, Picture, Renderer, base, close, distance, find_label, label_texts, near, nearest,
+    run_for, save_png, shown, strongest,
+};
 
 fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 12] = [
+const CHECKS: [(&str, Check); 13] = [
     ("the_rows_sit_left_with_their_controls_in_one_column", rows),
     ("every_control_asks_for_its_call", calls),
     (
@@ -48,6 +51,7 @@ const CHECKS: [(&str, Check); 12] = [
         page_ends,
     ),
     ("the_scales_and_the_switches_share_one_knob", knob_colours),
+    ("the_scales_draw_in_the_theme_s_tokens", scale_tokens),
     ("the_page_saved_as_a_picture", picture_file),
 ];
 
@@ -755,6 +759,127 @@ fn knob_colours(app: &gtk::Application) {
         );
     }
     drop(renderer);
+    close(window);
+}
+
+/// The bounds in `root` of `widget`'s first descendant whose CSS node is `name` (a scale's
+/// `trough` or `slider`, GTK's own children).
+fn part(widget: &gtk::Widget, name: &str, root: &impl IsA<gtk::Widget>) -> gtk::graphene::Rect {
+    fn find_node(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            if next.css_name() == name {
+                return Some(next);
+            }
+            if let Some(found) = find_node(&next, name) {
+                return Some(found);
+            }
+            child = next.next_sibling();
+        }
+        None
+    }
+    find_node(widget, name)
+        .unwrap_or_else(|| panic!("no {name}"))
+        .compute_bounds(root)
+        .expect("a place")
+}
+
+/// The Configuration page shown in `look`, scrolled to its end, where the Music card's scales are.
+fn at_page_end(window: &Window, look: Look) {
+    look.show(window, with(|_| {}));
+    WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+    run_for(Duration::from_millis(300));
+    let adjustment = window.config_page().scroller().vadjustment();
+    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    run_for(Duration::from_millis(150));
+}
+
+// The scales in the theme's tokens (design, D57), in Dusk, Snowday and the two made-up
+// Omarchy-like themes: the middle of each scale's filled bar is the accent, not GTK's selection
+// colour; the "Moderate" mark is the theme's muted, not GTK's 55 per cent of the text, which is the
+// disabled colour in a light theme; and a focused scale has the app's ring around its box and no
+// second one, GTK's own on the trough, 10 px out.
+fn scale_tokens(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let root = window.widget().clone();
+    for look in Look::ALL {
+        at_page_end(&window, look);
+        let t = look.tokens();
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, &root);
+        for name in ["Bar fall", "Peak fall"] {
+            let scale = find::<gtk::Scale>(&window, name);
+            let (trough, knob) = (
+                part(scale.upcast_ref(), "trough", &root),
+                part(scale.upcast_ref(), "slider", &root),
+            );
+            // Half way between the trough's left end and the knob, every row of the bar: GTK's
+            // highlight has a 1 px border of its own colour at the top and the bottom.
+            let knob_x = knob.x() + knob.width() / 2.0;
+            let bar_x = ((trough.x() + knob_x) / 2.0) as i32;
+            for bar_y in (trough.y() as i32)..((trough.y() + trough.height()) as i32) {
+                let bar = picture.at(bar_x, bar_y);
+                assert!(
+                    near(bar, t.accent),
+                    "{look:?}, {name}: the bar at {bar_x},{bar_y} is {bar:?}, not the accent {:?} \
+                     (trough {trough:?}, knob {knob:?})",
+                    t.accent
+                );
+            }
+            let moderate = find_label(scale.upcast_ref(), "Moderate").expect("the Moderate mark");
+            let mark = strongest(
+                &picture,
+                moderate.upcast_ref(),
+                root.upcast_ref(),
+                0,
+                t.surface,
+            );
+            let texts = [("fg", t.fg), ("muted", t.muted), ("disabled", t.disabled())];
+            assert_eq!(
+                nearest(mark, &texts),
+                "muted",
+                "{look:?}, {name}: the Moderate mark's strongest pixel is {mark:?}"
+            );
+        }
+        drop(renderer);
+        // A focused scale, focus shown as after a key: the app's 2 px ring, 2 px outside the box,
+        // and nothing above the trough but the card where GTK's own ring would be.
+        root.set_focus_visible(true);
+        for name in ["Bar fall", "Peak fall"] {
+            let scale = find::<gtk::Scale>(&window, name);
+            scale.grab_focus();
+            run_for(Duration::from_millis(150));
+            let renderer = Renderer::new();
+            let picture = Picture::of(&renderer.0, &root);
+            let place = scale.compute_bounds(&root).expect("a place");
+            let (left, top) = (place.x() as i32, place.y() as i32);
+            let middle = left + place.width() as i32 / 2;
+            let ring = picture.at(middle, top - 3);
+            assert!(
+                near(ring, t.accent),
+                "{look:?}, {name}: the ring 2 px outside the box is {ring:?}, not the accent"
+            );
+            // GTK's own ring would stand 10 px out from the trough (GTK's theme source), inside
+            // the scale's 12 px padding: every row there, away from the knob, is the card.
+            let trough_top = part(scale.upcast_ref(), "trough", &root).y() as i32;
+            let free = left + place.width() as i32 * 3 / 4;
+            for y in (trough_top - 14)..(trough_top - 4) {
+                if (top - 4..top).contains(&y) {
+                    // The app's ring and the 2 px between it and the box.
+                    continue;
+                }
+                let px = picture.at(free, y);
+                assert!(
+                    distance(px, t.surface) <= 6,
+                    "{look:?}, {name}: {px:?} at {free},{y}, above the trough, isn't the card: a \
+                     second ring"
+                );
+            }
+            drop(renderer);
+        }
+        root.set_focus_visible(false);
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+    }
     close(window);
 }
 

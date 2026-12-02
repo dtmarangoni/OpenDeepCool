@@ -353,6 +353,230 @@ pub fn near(got: [u8; 3], want: Rgb) -> bool {
         .all(|(g, w)| (i16::from(*g) - i16::from(w)).abs() <= 2)
 }
 
+/// The sum of the channel differences between a pixel and a colour.
+pub fn distance(px: [u8; 3], to: Rgb) -> i32 {
+    px.iter()
+        .zip(to.0)
+        .map(|(a, b)| (i32::from(*a) - i32::from(b)).abs())
+        .sum()
+}
+
+/// The pixel of `widget`'s box, inset by `inset` on every side, that is furthest from `ground`:
+/// the strongest pixel of a text, which anti-aliasing can only weaken, never strengthen.
+pub fn strongest(
+    picture: &Picture,
+    widget: &gtk::Widget,
+    root: &gtk::Widget,
+    inset: i32,
+    ground: Rgb,
+) -> [u8; 3] {
+    let b = widget.compute_bounds(root).expect("a place");
+    let (x0, y0) = (b.x() as i32 + inset, b.y() as i32 + inset);
+    let (x1, y1) = (
+        (b.x() + b.width()) as i32 - inset,
+        (b.y() + b.height()) as i32 - inset,
+    );
+    let mut best = (picture.at(x0, y0), 0);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let px = picture.at(x, y);
+            let d = distance(px, ground);
+            if d > best.1 {
+                best = (px, d);
+            }
+        }
+    }
+    best.0
+}
+
+/// Which of `options` a pixel is nearest to.
+pub fn nearest<'a>(px: [u8; 3], options: &[(&'a str, Rgb)]) -> &'a str {
+    options
+        .iter()
+        .min_by_key(|(_, rgb)| distance(px, *rgb))
+        .map(|(name, _)| *name)
+        .expect("an option")
+}
+
+/// The first label under `widget` that reads `text`.
+pub fn find_label(widget: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>()
+        && label.text() == text
+    {
+        return Some(label.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        if let Some(found) = find_label(&next, text) {
+            return Some(found);
+        }
+        child = next.next_sibling();
+    }
+    None
+}
+
+/// The two made-up Omarchy-like themes of the design's screenshot list (D64, S-11), every value
+/// made up (AGENTS.md rule 10) and fed to the window as a theme is, never read from Omarchy's
+/// files: a dark and a light `colors.toml` with every key the app reads and keys as faint as some
+/// stock themes' (a `muted` about 1.5:1 on the card, a `yellow` about 2.5:1 and an `accent` under
+/// 3:1), with `muted`, the disabled blend and `foreground` at least 24 levels apart in a channel;
+/// and a `shell.toml` with `[controls]` at the template's alphas, `[hyprland]`, `[tooltip]`,
+/// `[popups]` without a border width, and `[image-picker]`, whose chosen frame is a colour other
+/// than the accent.
+pub const FAINT_DARK_COLORS: &str = r##"
+mode = "dark"
+accent = "#4f6a8f"
+selection = "#34384a"
+muted = "#44475a"
+background = "#1b1d24"
+lighter_background = "#262833"
+foreground = "#d8dbe4"
+red = "#c4584e"
+yellow = "#7a6428"
+green = "#6fae70"
+"##;
+
+/// See [`FAINT_DARK_COLORS`].
+pub const FAINT_LIGHT_COLORS: &str = r##"
+mode = "light"
+accent = "#7a9ab8"
+selection = "#d6d0c4"
+muted = "#c4c0b8"
+background = "#e8e4dc"
+lighter_background = "#f4f1ea"
+foreground = "#2a2622"
+red = "#b8473d"
+yellow = "#bc9530"
+green = "#4f8a4a"
+"##;
+
+/// A made-up theme's `shell.toml`, as Omarchy's template lays it out, in its colours.
+pub fn faint_shell(dark: bool) -> String {
+    let (fg, bg, border, border_fg, picked) = if dark {
+        (
+            "#d8dbe4",
+            "#1b1d24",
+            "#7f8fd0",
+            "rgba(8fb0d9ee) rgba(c39ad1ee) 45deg",
+            "#d08a5c",
+        )
+    } else {
+        (
+            "#2a2622",
+            "#e8e4dc",
+            "#5b6f8c",
+            "rgba(5b6f8cee) rgba(8c5b7aee) 45deg",
+            "#b0603a",
+        )
+    };
+    format!(
+        r#"[controls]
+normal-color        = "{fg}"
+normal-fill-alpha   = 0.04
+normal-border       = "{fg}"
+normal-border-width = 1
+normal-border-alpha = 0.4
+hover-cursor-color        = "{fg}"
+hover-cursor-fill-alpha   = 0.08
+hover-cursor-border       = "{fg}"
+hover-cursor-border-width = 1
+hover-cursor-border-alpha = 0.25
+focus-color        = "{fg}"
+focus-fill-alpha   = 0.08
+focus-border       = "{fg}"
+focus-border-width = 1
+focus-border-alpha = 0.25
+selected-color        = "{fg}"
+selected-fill-alpha   = 0.18
+selected-border       = "{fg}"
+selected-border-width = 0
+selected-border-alpha = 1.0
+pressed-fill-alpha   = 0.22
+selection-fill-alpha = 0.35
+
+[hyprland]
+active-border            = "{border}"
+active-border-foreground = "{border_fg}"
+
+[tooltip]
+background       = "{bg}"
+background-alpha = 0.9
+text             = "{fg}"
+border           = "hyprland.active-border-foreground"
+border-alpha     = 1.0
+
+[popups]
+background       = "{bg}"
+background-alpha = 1.0
+text             = "{fg}"
+border           = "hyprland.active-border"
+border-alpha     = 1.0
+
+[image-picker]
+text                    = "{fg}"
+selected-border         = "{picked}"
+selected-border-alpha   = 1.0
+unselected-border       = "{fg}"
+unselected-border-alpha = 0.28
+"#
+    )
+}
+
+/// A made-up Omarchy-like theme's tokens, read as the app reads a theme, with no problem.
+pub fn faint(dark: bool) -> Tokens {
+    let colors = if dark {
+        FAINT_DARK_COLORS
+    } else {
+        FAINT_LIGHT_COLORS
+    };
+    let theme = odc_app::theme::theme(Some(colors), Some(&faint_shell(dark)));
+    assert_eq!(theme.problems, Vec::<String>::new(), "dark {dark}");
+    theme.tokens
+}
+
+/// What a test shows the window in: OpenDeepCool's own Dusk or Snowday with the system theme off,
+/// or a made-up Omarchy-like theme followed.
+#[derive(Clone, Copy, Debug)]
+pub enum Look {
+    Dusk,
+    Snowday,
+    FaintDark,
+    FaintLight,
+}
+
+impl Look {
+    pub const ALL: [Look; 4] = [Look::Dusk, Look::Snowday, Look::FaintDark, Look::FaintLight];
+
+    /// The tokens the window draws with.
+    pub fn tokens(self) -> Tokens {
+        match self {
+            Look::Dusk => Tokens::default_theme(true),
+            Look::Snowday => Tokens::default_theme(false),
+            Look::FaintDark => faint(true),
+            Look::FaintLight => faint(false),
+        }
+    }
+
+    /// Shows `state` in this look: the own theme chosen with the system theme off, or the
+    /// made-up theme given as the Omarchy theme and followed.
+    pub fn show(self, window: &Window, state: State) {
+        match self {
+            Look::Dusk | Look::Snowday => window.state(State {
+                use_system_theme: Some(false),
+                dark_theme: Some(matches!(self, Look::Dusk)),
+                ..state
+            }),
+            Look::FaintDark | Look::FaintLight => {
+                window.omarchy_theme(Some(self.tokens()));
+                window.state(State {
+                    use_system_theme: Some(true),
+                    ..state
+                });
+            }
+        }
+    }
+}
+
 /// Saves `widget` as GTK last drew it to `<target>/tmp/<test>/<name>.png`, for a person to look
 /// at; returns the path.
 pub fn save_png(

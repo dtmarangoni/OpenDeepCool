@@ -334,14 +334,26 @@ dropdown.warn > button {
   border-color: var(--yellow);
 }
 
+/* The scales in the theme's tokens (design, D57). GTK's own highlight has a 1 px border in its
+   selection colour, which the 4 px trough leaves as the whole bar, so the border takes the accent
+   too; GTK's own focus ring on the trough is off, so a focused scale has the app's ring alone. */
 scale > trough {
   background-color: var(--ctl-normal-fill);
   border: 1px solid var(--ctl-normal-border);
   border-radius: var(--radius-bar);
+  outline-style: none;
 }
 
 scale > trough > highlight {
   background-color: var(--accent);
+  border-color: var(--accent);
+  border-radius: var(--radius-bar);
+}
+
+/* The scale's marks are hints: --muted, not GTK's 55 per cent of the text, which is the disabled
+   colour in a light theme (design, D57). */
+scale > marks {
+  color: var(--muted);
 }
 
 /* The scales' knobs, smaller (owner, 2026-11-19), the troughs as they were. With marks, GTK's
@@ -428,6 +440,7 @@ scale:disabled > trough {
 
 scale:disabled > trough > highlight {
   background-color: var(--disabled);
+  border-color: var(--disabled);
 }
 
 .feedback {
