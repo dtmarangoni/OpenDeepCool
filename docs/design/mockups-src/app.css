@@ -276,8 +276,8 @@ button { font: inherit; color: inherit; }
 .scale input:disabled::-webkit-slider-thumb { background: var(--disabled); }
 .scale input:disabled::-moz-range-thumb { background: var(--disabled); }
 .scale input:disabled::-webkit-slider-runnable-track, .scale input:disabled::-moz-range-track { border-color: var(--line); }
+/* The marks are hints, --muted, and all alike: GTK's scale doesn't mark the current stop (design, D57) */
 .marks { display: flex; justify-content: space-between; font-size: var(--fs-small); color: var(--muted); }
-.marks span.on { color: var(--fg); font-weight: 600; }
 .empty { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 400px; }
 /* The off screen is centred in the whole height of the page, as the design says (Start at boot, The off screen); its scroller
    is a flex box only for it, so the pages with content are laid out as before. */
