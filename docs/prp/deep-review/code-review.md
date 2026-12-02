@@ -1,7 +1,7 @@
 # Phase 12, Sub-phase 8: the independent code review
 
 **Specialist:** Subagent 4, code review, software quality, correctness, reliability and regressions
-**Reviewed:** 2026-12-02, on branch `phase-12-deep-review`, from `10e74fe` (Sub-phase 7 closed) to `e1fea62`; CRV-03 fixed in the orchestrator's follow-up, to `b02ba0d`
+**Reviewed:** 2026-12-02, on branch `phase-12-deep-review`, from `10e74fe` (Sub-phase 7 closed) to `e1fea62`; CRV-03 fixed in the orchestrator's follow-up, to `b02ba0d`; CRV-11 and CRV-12 found and fixed in its second follow-up, to `dfb4308`
 **Prefix of the findings:** CRV
 **Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md) and its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), the six reports before this one ([architecture](architecture-review.md), [security](security-review.md), [Rust](rust-review.md), [Arch Linux](arch-linux-review.md), [clean code](clean-code-review.md), [UI/UX](ui-ux-review.md)), every commit from `a27d4fa` to `10e74fe` (90), `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Phase 12, Decisions Log), the spec, and the code of every crate and tool.
 
@@ -9,21 +9,24 @@
 
 The code is careful, and the phase's 90 commits did what their messages say. I read every commit of the phase, the product's code in each in full and the tests where a lead named them, and found no behaviour change hidden in a refactor, no test that stopped testing what it tested, and no conflict between the specialists. The one regression the orchestrator had found, the documentation build, is fixed.
 
-I found no Critical or High issue. I found two Medium ones and eight Low ones (CRV-01 to CRV-10):
+I found no Critical or High issue. I found three Medium ones and nine Low ones (CRV-01 to CRV-12):
 
 - **Fixed, each with a check that failed before the fix:**
   - the commit guard checked neither at commit nor at push a tracked file replaced by a symbolic link, so a link whose target held a listed private value reached the remote (CRV-01, Medium);
   - a commit that only removed files ran none of the guard's Rust checks, so removing a source file, an expected frame or the D-Bus contract could break the build unnoticed; this also closes the gap the architecture review left for a removed spec file (CRV-02, Medium);
+  - the settings app died on its first announcement wherever GTK falls back to its test accessibility context: a session where GTK finds no accessibility bus, or `GTK_A11Y` naming a backend this GTK doesn't have (CRV-11, Medium; found in the orchestrator's second follow-up, from the crash of my own new test);
   - the settings app's client waited for the service's replies inside the loop that takes its signals, so frames that came ahead of a reply could stall it for good, and a change that came while it read the state again could be lost under that state (CRV-03; fixed in the orchestrator's follow-up, with a weston test of the real client against the test kit's fakes);
   - `odc-render`'s public documentation linked to a private item, so `cargo doc` with warnings as errors failed (CRV-06, the tracking file's outstanding issue 5);
   - three tests left a folder in `/tmp` at every run, 189 of them on this PC (CRV-07);
-  - stale comments: the tick deadline's fix named as RST-10, and the theme module's description of what it reads (CRV-08).
+  - stale comments: the tick deadline's fix named as RST-10, and the theme module's description of what it reads (CRV-08);
+  - the test kit's private buses outlived a test program that died without dropping them (CRV-12).
+- **For the owner:** whether GTK may be told that its test context crashes on an announcement (Q-CRV-2, decisions log D49).
 - **For the designer, through the orchestrator:** the theme reader rejects colour forms Omarchy's own shell accepts and falls back differently for some missing keys (CRV-04, with a question for the owner); Omarchy's picture picker frames a chosen picture 3 px wide, where the app draws 2 px (CRV-05).
 - **Notes, not changed:** two edge cases of the commit message check (CRV-09); a dev-interface call that can wait forever after its caller leaves (CRV-10).
 
 I also checked every lead the earlier specialists left (Appendix A) and found evidence for each of the four points the UI/UX review left unverified.
 
-Eight commits of changes, each through the guard, and this report's two. Every password-free check passes. The workspace has 784 tests, against 779 at the start, and `cargo test -p odc-app --features weston-tests` 212, against 209.
+Ten commits of changes, each through the guard, and this report's three. Every password-free check passes. The workspace has 785 tests, against 779 at the start, and `cargo test -p odc-app --features weston-tests` 214, against 209.
 
 ## 2. Review scope
 
@@ -40,7 +43,8 @@ Out of scope: the app's look and layout, which belong to the design and its desi
 - **The commit guard** is a thorough privacy control, and the security review closed two of its gaps. Its one weak spot was the set of paths it reads from git: it listed what a commit adds or changes, and so missed changes of type (CRV-01) and removals (CRV-02).
 - **The settings app's theme reader** parses every value before it reaches the CSS, and handles malformed, missing and out-of-range values with a fallback and a problem line. Compared with Omarchy's own shell, it accepts fewer colour forms (CRV-04).
 - **The settings app's client** handles the service's restarts and the session's changes. It waited for replies inside the loop that drains its streams (CRV-03); since `b02ba0d` that loop waits for nothing but its signals.
-- **The tests** are strong: the refusal table can't pass by accident, the packaging closure test fails clearly, and the namcap check reads namcap's output where it prints its errors. Their real-time waits are generous for positive checks and short for negative ones, which can only make a negative check pass, never fail (Appendix A, RST-18).
+- **The settings app's announcements** went to GTK's `announce` whatever context GTK had made, and GTK 4.24's test context, which GTK falls back to without an accessibility bus, crashes on it (CRV-11). Since `dfb4308` the window leaves GTK's call out there, and a test hears its announcements through AT-SPI.
+- **The tests** are strong: the refusal table can't pass by accident, the packaging closure test fails clearly, and the namcap check reads namcap's output where it prints its errors. Their real-time waits are generous for positive checks and short for negative ones, which can only make a negative check pass, never fail (Appendix A, RST-18). The test kit's private buses now end with the thread that started them, as its weston and accessibility bus already did (CRV-12).
 
 ## 4. Identified issues and weaknesses
 
@@ -54,6 +58,8 @@ Out of scope: the app's look and layout, which belong to the design and its desi
 8. Stale comments (CRV-08).
 9. Two edge cases of the commit message check (CRV-09).
 10. A dev-interface call can keep waiting after its caller left (CRV-10).
+11. The settings app died on its first announcement where GTK falls back to its test accessibility context (CRV-11).
+12. The test kit's private buses outlived a test program that died without dropping them (CRV-12).
 
 ## 5. Findings by severity
 
@@ -78,6 +84,21 @@ None.
 - **Evidence:** the guard ran fmt, clippy, the tests and the udev check when a staged path matched its list (`runs_rust_checks`), and the staged paths were only those added or changed (`--diff-filter=ACMR`, `main.rs` at `10e74fe`). In a throwaway repository with a `Cargo.toml`, a commit that only removed `crates/x/src/main.rs` printed "no Rust checks: the commit touches no code …" and was accepted. The architecture review's remaining gap (ARC-02) is a narrower case of the same: the parity checklist's test needs every spec file a `replaced:` row links to, so renaming or removing such a file skipped the checks that would fail.
 - **Effect:** a commit that removed a source file a `mod` line still names, an expected frame (`docs/spec/frames/`), the contract or the README could break the build or the tests and still pass the guard. AGENTS.md's rule says the guard runs the checks for any commit that *touches* these, and rule 4 says never to commit failing tests; only the next code commit or CI would notice.
 - **Done:** fixed in `2e7853c`. A removed path runs the checks when a change of it would, and so does any removed spec file (`removal_runs_rust_checks`), since a checklist row may link to it. An edit of such a spec file still runs nothing, so spec edits stay fast. A hook test removes a document, a source file and a spec file with stand-ins for `cargo` and `udevadm` (coreutils' `true`), so it builds nothing; it failed on the old guard. A unit test pins the rule. AGENTS.md, the PRD's Testing Strategy and the guard's usage say so.
+
+#### CRV-11: The settings app dies on its first announcement where GTK falls back to its test accessibility context
+
+- **Evidence** (GTK 4.24.1's source, the version installed here, read on GNOME's GitHub mirror; my client test's crash pointed to it, and the orchestrator named the lead):
+  - `gtk_at_context_create` (`gtk/gtkatcontext.c`) asks each backend in turn, AT-SPI, then AccessKit where GTK is built with it, and falls back to the test context when none gives one ("Fall back to the test context, so we can get debugging data"); with `GTK_A11Y` unset its list also ends with the test backend itself. `GTK_A11Y=none` gives no context at all.
+  - `gtk_at_spi_create_context` (`gtk/a11y/gtkatspicontext.c`) gives none when the accessibility bus's address is empty: `AT_SPI_BUS_ADDRESS` unset or empty, and nothing from the session bus's `org.a11y.Bus.GetAddress`, as with no session bus or a launcher that fails. On Wayland there is no other source; on X11 a root window property is one.
+  - A `GTK_A11Y` that names a backend this GTK doesn't have also ends at the test context, after a warning. Arch's gtk4 4.24.1 is built without AccessKit (its `GTK_A11Y=help` text says "accesskit - Disabled during GTK build"), so `GTK_A11Y=accesskit` is such a value.
+  - `gtk_at_context_announce` calls the class's `announce` once the context is realized, without checking that there is one. `gtk_at_context_class_init` gives a default to each of the class's other nine functions and none to `announce`, and `GtkTestATContext` sets none (`gtk/gtktestatcontext.c`); AT-SPI's and AccessKit's contexts set theirs. GTK's main branch, read the same day, is unchanged.
+  - `gtk_accessible_announce` (`gtk/gtkaccessible.c`) skips a missing context, so `GTK_A11Y=none` is safe.
+  - The window's default announcer called GTK's `announce` on the window (`crates/odc-app/src/ui/window.rs:521–526` at `b02ba0d`): for the page's name when Configuration or Display opens, "Refreshed", a refusal, the Start at boot switch's result, the not-available message and the notes.
+- **Effect:** where GTK finds no accessibility bus, or with `GTK_A11Y` set to a backend Arch's GTK doesn't have, the app dies by SIGSEGV at its first announcement, such as when Configuration opens. Arch's gtk4 depends on at-spi2-core, and a desktop session usually has a session bus, so the cases left are a session without one, an accessibility bus launcher that fails, and that setting. Decisions log D49 had found the crash under the tests' backend and kept the tests away from it; the app kept GTK's call.
+- **Done:** fixed in `dfb4308`. The window asks GTK for its context once, as it is made, and leaves GTK's `announce` out when that context is GTK's test context (`gtk_announces`: the context's registered type, `GtkTestATContext`, through GObject's type system). Under `GTK_A11Y=none` it doesn't ask: GTK gives no context then, which GTK's own `announce` skips, and gtk4-rs binds `gtk_accessible_get_at_context` as never empty, as GTK's annotation says, though GTK also gives none for a widget being destroyed, which a window just made isn't. Every real backend's context still gets each announcement, and nothing visible changes.
+  - **Why this way:** it uses GTK's public API (`gtk_accessible_get_at_context`, since GTK 4.10) and GObject's types, and no `unsafe`, which the workspace forbids outside the GPU helper. Leaving out only the test context, rather than announcing only through AT-SPI's, keeps AccessKit's and any later backend's announcements; and if GTK renamed a type, a renamed test context would fail the regression test, where a renamed AT-SPI context would silence every screen reader with nothing failing in a user's session.
+  - **The tests:** `crates/odc-app/tests/announce.rs` shows a window with GTK's own announcer under the test backend and has it confirm a Refresh and show a refusal; on the old window the program died ("the checks ended: signal: 11 (SIGSEGV)"). It turns its core dump off first, as the service's panic test does (owner, 2026-11-04), so that crash left no core file or crash notification: the PC's list of core dumps kept its length. `crates/odc-app/tests/announce_atspi.rs` runs under GTK's AT-SPI backend, with `GTK_A11Y` unset as in a desktop session, on a private accessibility bus with at-spi2-core's registry, which the weston harness can now give (`run_with_accessibility`), and hears both announcements there as AT-SPI `Announcement` events; with the announcer forced silent it failed ("\"Refreshed\" not heard on the accessibility bus within 10s"). The end-to-end AT-SPI run (`--only app`) passes as before, but it doesn't listen for announcements, so the new test is the one that shows a screen reader still hears them.
+  - **Upstream:** GTK could give `announce` a default, as it does the class's other functions, or check for one, and could annotate `gtk_accessible_get_at_context` as nullable. Telling GTK needs the owner's OK (D49): Q-CRV-2.
 
 ### Low
 
@@ -141,6 +162,12 @@ None.
 - **Effect:** one idle task on the dev copy only, after a test is killed in the middle of that call; no reply is waited for, since the caller is gone.
 - **Done:** a note: the dev copy only, and invisible from outside, so no regression test can show it. The loop could also end when the session is no longer the caller's.
 
+#### CRV-12: The test kit's private buses outlived a test program that died
+
+- **Evidence:** `PrivateBus::start` and `PrivateBus::start_with_portal` ran `dbus-daemon` as is (`crates/odc-testkit/src/bus.rs` at `b02ba0d`), where the accessibility bus and the headless weston run through util-linux's `setpriv --pdeathsig KILL`. My first run of the client test crashed (section 9) and left both of its buses' daemons running, taken over by the session's process reaper, until I stopped them.
+- **Effect:** a test that dies without dropping its bus, by a crash or a kill, leaves a `dbus-daemon` running in the user's session until someone stops it or the session ends.
+- **Done:** fixed in `a22a397`: all three kinds start through `setpriv --pdeathsig KILL`, so the daemon gets SIGKILL when the thread that started it ends (PR_SET_PDEATHSIG(2const)). Every caller starts its bus on the thread that keeps it, which I checked in each: the service's D-Bus tests, the sound helper's, the test kit's, the app's weston harness and client test, and the end-to-end run. `crates/odc-testkit/tests/bus.rs` starts a plain and a portal bus on a thread that then ends, and requires each to stop answering: on the old test kit "the plain bus still answers 5s after the thread that started it ended"; now each ends 0.1 to 0.5 ms after its thread. A dead test's empty socket folder still stays in `/tmp`, as before.
+
 ## 6. Evidence
 
 - **Throwaway repositories** (in my scratch folder, outside the repository, with the built guard as the hooks, a made-up listed value and git's `-c` options, never this repository's configuration):
@@ -153,6 +180,10 @@ None.
   - the documentation build: the `private_intra_doc_links` error before `de55170`;
   - the scratch folders: 186 → 189 for one run of the three tests before `f4b0770`, 189 → 189 after;
   - the client's weston test (CRV-03), on the old client: `frames_ahead_of_a_reply_never_stall_the_client` failed with "a change after 200 frames ahead of an answer shows: not within 10s", and the app's own line "start at boot: systemd didn't answer within 1s" showed the whole connection stalled; `a_change_that_comes_while_the_state_is_read_is_kept`, run alone, failed with "the change that came while the state was read stays: not within 5s". Both passed on the fixed client, three runs in a row.
+  - the announcement test (CRV-11), on the old window: "the checks ended: signal: 11 (SIGSEGV)", without a core dump (the PC's list of core dumps was as long after the run as before); on the fixed window it passed three runs in a row, 0.2 s each. The AT-SPI announcement test passed on the fixed window and failed with the announcer forced silent for one run ("\"Refreshed\" not heard on the accessibility bus within 10s"), which shows it would catch announcements left out;
+  - the bus test (CRV-12), on the old test kit: "the plain bus still answers 5s after the thread that started it ended"; with the fix, three runs: the plain bus ended 0.11 to 0.17 ms after its thread, the portal bus 0.37 to 0.45 ms.
+- **GTK 4.24.1's accessibility source** for CRV-11, on GNOME's GitHub mirror (the installed GTK is 4.24.1): `gtk/gtkatcontext.c` (`a11y_backends`, `gtk_at_context_create`, `gtk_at_context_class_init`, `gtk_at_context_announce`), `gtk/gtkatcontextprivate.h` (the class's ten functions), `gtk/gtkaccessible.c` (`gtk_accessible_announce`, `gtk_accessible_get_at_context` and its annotation), `gtk/gtktestatcontext.c` (`gtk_test_at_context_class_init`), `gtk/a11y/gtkatspicontext.c` (`gtk_at_spi_create_context`, `get_bus_address`, `gtk_at_spi_context_announce`, which returns when it has no connection), `gtk/a11y/gtkaccesskitcontext.c` (its `announce`), `gtk/gtkwidget.c` (`gtk_widget_accessible_get_at_context`, `create_at_context`: no context while the widget is being destroyed). The installed library's own `GTK_A11Y=help` text lists "accesskit - Disabled during GTK build". GTK's main branch, the same day: `gtk_at_context_class_init` still gives `announce` no default.
+- **The kernel's `fs/coredump.c`** (`coredump_skip`: a process that isn't dumpable gets no core dump, before any core handler runs) and PR_SET_DUMPABLE(2const), for the announcement test's core dump; **gtk4-rs 0.11.5**, the locked version (`AccessibleExt::at_context` returns an `ATContext`, never none), and **rustix 1.1.6** (`set_dumpable_behavior`), both from the source Cargo fetched.
 - **zbus 6.2.0**, the source Cargo fetched (`src/connection/mod.rs` lines 52 and 164–168, `src/connection/socket_reader.rs`), for CRV-03; and `zbus_macros` 6.2.0's documentation of the interface methods' special arguments (`connection`, `header`, `signal_emitter`) and `SignalEmitter::new` and `set_destination` (`src/object_server/signal_emitter.rs`), which the fake's `burst` uses.
 - **GTK 4.24.1's source** for the D69 lead and the tooltip point (Appendix A): `gtk/gtkwidget.c` (`GTK_STATE_FLAGS_DO_SET_PROPAGATE` is `INSENSITIVE | BACKDROP`), `gtk/gtkmain.c` (`gtk_synthesize_crossing_events` sets `PRELIGHT` on every widget from the new target up through its ancestors), `gtk/gtktooltip.c` and `gtk/gtktooltipwindow.c` (the tooltip window, CSS name `tooltip`, is made a child of its native with `gtk_widget_set_parent`).
 - **Omarchy's shell, as packaged**, read on the development PC: `Commons/Color.qml`, `Commons/BorderGeometry.js`, `Commons/Style.qml`, `Commons/Border.qml`, `Ui/Dropdown.qml`, `Ui/Button.qml`, `plugins/image-picker/ImagePicker.qml`, and `default/themed/shell.toml.tpl`, for CRV-04, CRV-05 and the unverified points. Only their shell's rules are quoted here; nothing of the PC.
@@ -169,6 +200,9 @@ None.
 | Tests remove their scratch folders | the project's own convention; 189 left on this PC | Done, `f4b0770` |
 | Comments say what is built | they mislead the next change | Done, `9a5218d`, `e1fea62` |
 | The app's client takes its signals while it waits, and keeps a change that comes during a read | zbus 6.2's own warning; a change newer than the state read | Done, `b02ba0d` (the fake's knobs `0d13a70`) |
+| The window never asks GTK to announce through its test context, and a test hears the announcements through AT-SPI | GTK 4.24's missing default `announce`; the app crashed without an accessibility bus | Done, `dfb4308` (CRV-11) |
+| The test kit's private buses end with the thread that started them | a crashed test left its daemons running | Done, `a22a397` (CRV-12) |
+| GTK gives `announce` a default, and marks `gtk_accessible_get_at_context` nullable | GTK's other nine context functions have defaults; GTK gives no context under `GTK_A11Y=none` | Question Q-CRV-2 (telling GTK needs the owner, D49) |
 | The theme reader takes Omarchy's other colour forms and widths | plan D12 | Question Q-CRV-1, and the designer (CRV-04) |
 | A 3 px picker frame | plan D13; Omarchy's picker | The designer (CRV-05) |
 | `cargo doc -D warnings` in CI, or in the guard | two public-to-private links in one phase | Evidence for Q8 |
@@ -183,38 +217,56 @@ None.
 6. **The theme module's comments** (`e1fea62`): `crates/odc-app/src/theme.rs`, comments.
 7. **The fake service's knobs** (`0d13a70`): `crates/odc-testkit/src/fake_service.rs` (`delay_ms` and `burst`, documented with the state file's other keys, and their parse refusals), `crates/odc-testkit/tests/fake_service.rs` (a new test).
 8. **The client** (`b02ba0d`): `crates/odc-app/src/client.rs` (`spawn_connect`, `Waiting`, `apply`; the loop's handlers wait for nothing; a unit test), the new weston test `crates/odc-app/tests/client.rs` and its target in `crates/odc-app/Cargo.toml`.
+9. **The private buses** (`a22a397`): `crates/odc-testkit/src/bus.rs` (`daemon()`, used by all three kinds of bus; the docs), the new test `crates/odc-testkit/tests/bus.rs`.
+10. **The announcements** (`dfb4308`): `crates/odc-app/src/ui/window.rs` (`gtk_announces`, and the default announcer asks it once), the weston harness's AT-SPI mode in `crates/odc-app/tests/common/mod.rs` (`run_with_accessibility`), the new weston tests `crates/odc-app/tests/announce.rs` and `announce_atspi.rs`, their targets and the tests' `rustix` with `process` in `crates/odc-app/Cargo.toml`.
 
-What changed in behaviour: the guard refuses a link whose target holds a listed value, and runs its checks for a commit that removes code, a document the tests read or a spec file. The settings app's client reads the service beside the loop that takes its signals, and shows a change that comes during a read after the state it reads, where it could stall or lose that change; nothing it shows looks different. Nothing else of the product changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel.
+What changed in behaviour: the guard refuses a link whose target holds a listed value, and runs its checks for a commit that removes code, a document the tests read or a spec file. The settings app's client reads the service beside the loop that takes its signals, and shows a change that comes during a read after the state it reads, where it could stall or lose that change; nothing it shows looks different. The settings app leaves GTK's announcements out where GTK has only its test accessibility context, where it died at the first one; a screen reader still hears every announcement. The test kit's private buses end with the thread that started them. Nothing else of the product changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel.
 
 ## 9. Tests and validation results
 
-All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` and `-D warnings`, the whole test suite and the udev rules check at each of my eight code commits.
+All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` and `-D warnings`, the whole test suite and the udev rules check at each of my ten code commits.
 
 | Check | Result |
 |---|---|
 | `cargo test --workspace` at the start (`10e74fe`) | 779 passed, 0 failed, 6 ignored, 118 suites (2 min) |
-| `cargo test --workspace`, through the guard at each commit | `de55170`, `9a5218d`, `f4b0770`: 779 passed; `4083141`: 780; `2e7853c` and `e1fea62`: 782; `0d13a70`: 783; `b02ba0d`: 784 passed, 0 failed, 6 ignored, 118 suites |
-| `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all --check` | Passed, through the guard at each commit; the new weston test is linted with every feature |
+| `cargo test --workspace`, through the guard at each commit | `de55170`, `9a5218d`, `f4b0770`: 779 passed; `4083141`: 780; `2e7853c` and `e1fea62`: 782; `0d13a70`: 783; `b02ba0d`: 784; `a22a397` and `dfb4308`: 785 passed, 0 failed, 6 ignored, 119 suites |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all --check` | Passed, through the guard at each commit; the new weston tests are linted with every feature |
 | `udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules` | 2 of 2, through the guard at each commit |
-| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | **Failed at the start** (CRV-06); passed after `de55170`, and again after `b02ba0d`, my last change, both ways |
-| `cargo run --locked -p odc-guard -- history` | Passed: 493 commits checked, 0 binary files in the tree (after `b02ba0d`) |
-| `cargo deny check` | Passed: advisories, bans, licenses and sources ok, no warning (no dependency changed) |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | **Failed at the start** (CRV-06); passed after `de55170`, after `b02ba0d`, and after `dfb4308`, my last change, both ways |
+| `cargo run --locked -p odc-guard -- history` | Passed: 496 commits checked, 0 binary files in the tree (after `dfb4308`) |
+| `cargo deny check` | Passed: advisories, bans, licenses and sources ok, no warning (no dependency added; the app's tests use the `rustix` already in the tree) |
 | Layer 2, drawing (the four render differential tests) | Passed, 5 of 5 (for `de55170`, a comment in `odc-render`) |
-| `cargo test -p odc-app --features weston-tests` | After `e1fea62`: 209 passed, 1 ignored, 21 suites. After `b02ba0d`, my last change to `odc-app`: 212 passed, 1 ignored, 22 suites (the client's two checks and its unit test) |
-| `cargo test -p odc-app --features weston-tests --test client` | On the old client both checks failed (section 6); on the fixed one 2 passed, three runs in a row (0.5 s and 2.2 s) |
-| `cargo run -p odc-e2e -- --only app --require weston` | After `e1fea62` and again after `b02ba0d`: 30 of 31 passed, weston real; `app_real` failed as at the baseline (the packaged service runs without `--dev`; deferred to Sub-phase 10). Tile cost 6.20 % steady, 12.70 % busy, 0.00 % still |
+| `cargo test -p odc-app --features weston-tests` | After `e1fea62`: 209 passed, 1 ignored, 21 suites. After `b02ba0d`: 212 passed, 1 ignored, 22 suites (the client's two checks and its unit test). On `dfb4308`'s tree, my last change to `odc-app` and its harness: 214 passed, 1 ignored, 24 suites (the two announcement tests) |
+| `cargo test -p odc-app --features weston-tests --test client` | On the old client both checks failed (section 6); on the fixed one 2 passed, three runs in a row (0.5 s and 2.2 s), and three more for the waits' times (below) |
+| `cargo test -p odc-app --features weston-tests --test announce`, `--test announce_atspi` | `announce` died by SIGSEGV on the old window and passed three runs on the fixed one (0.2 s); `announce_atspi` passed (0.2 s), and failed with the announcer forced silent (section 6) |
+| `cargo test -p odc-testkit --test bus` | Failed on the old test kit; passed three runs with the fix (section 6) |
+| `cargo run -p odc-e2e -- --only app --require weston` | After `e1fea62`, after `b02ba0d` and after `dfb4308`: 30 of 31 passed, weston real; `app_real` failed as at the baseline (the packaged service runs without `--dev`; deferred to Sub-phase 10). Tile cost after `dfb4308` 6.20 % steady, 12.40 % busy, 0.00 % still. The app ran under GTK's AT-SPI backend there, so it asked GTK for its context as it does in a desktop session |
 | The new checks against their faults | Each failed before its fix (section 6) |
+
+**The client test's waits against their ceilings** (the owner's rule: a ceiling about 60 times the measured time, so a slower PC passes). Measured with a timer added for three runs and then removed:
+
+| Wait | Ceiling | Measured, three runs | Ceiling over the longest |
+|---|---|---|---|
+| The flood's change after 200 frames ahead of an answer shows | 10 s | 0.01 to 9.8 ms | about 1,000 times |
+| The late state's change stays | 5 s | 2.4 to 9.5 ms | about 530 times |
+| The client first shows mode 4 (both checks) | 5 s | 28 to 42 ms | about 120 times |
+| A fake's log line: a state taken, `Watch()`, `GetState()`, the first `WatchFrames()` | 5 s each | up to 21 ms | 240 times or more |
+| The late state's second `WatchFrames()` | 5 s | 1.485 to 1.486 s | 3.4 times, of which 1.5 s is the fake's own delay from the `GetState()` call: the client's part after it was within about 10 ms, and the 3.5 s left over it are 350 times that |
+
+The bus test's ceiling is 5 s for an end measured at 0.5 ms at most; the announcement test's 10 s for an event heard on the first try, within its first 100 ms step.
 
 **Not run, and why:** layer 2 for the protocol, the bindings check, `--only gpu-rank`, `--only sensors` and the package test: none of my changes touches `odc-protocol`, the kernel structures, `odc-gpu-rank`, `odc-sensors` or `packaging/`.
 
 **Deferred to Sub-phase 10** (plan D1): the app's run against the real service (`app_real`), which drives the client's real reconnects. My other changes touch no service, device, sound or drawing behaviour; the real-cooler runs, the baseline and the full run stay deferred as for every specialist.
 
-**One crashed run.** My first run of the new weston test, before its window had the test's announcer (GTK's test accessibility backend has none, decisions log D49), crashed the test program (SIGSEGV in `gtk_accessible_announce`). It left a core dump of the test binary in the PC's core dump store and its two private buses running; I stopped those two `dbus-daemon`s, which were the crashed test's own, and their two empty socket folders stay in `/tmp` until the next restart. The test sets an announcer since, as the other weston tests do.
+**One crashed run.** My first run of the new client test, before its window had the test's announcer (GTK's test accessibility backend has none, decisions log D49), crashed the test program (SIGSEGV in `gtk_accessible_announce`). It left a core dump of the test binary in the PC's core dump store and its two private buses running; I stopped those two `dbus-daemon`s, which were the crashed test's own, and their two empty socket folders stay in `/tmp` until the next restart. The test sets an announcer since, as the other weston tests do. The crash was the app's own (CRV-11), and the buses left running were the test kit's (CRV-12); both are fixed. The announcement test, which crashes on the old window by design, turns its core dump off first, so its run before the fix left nothing.
 
 ## 10. Remaining concerns and recommendations
 
 - **CRV-09, CRV-10:** notes; nothing to do unless the owner wants the hook's refusal text to say that git's template lines count.
-- **The test kit's private buses outlive a crashed test:** `PrivateBus` starts `dbus-daemon` with nothing that ends it when the test program dies, where the accessibility bus runs through `setpriv --pdeathsig KILL` (`crates/odc-testkit/src/bus.rs`); a test that crashes leaves its buses running (seen once in this review, section 9). A note: only a crash leaves them, and their folders are named after the dead process.
+- **CRV-11 upstream:** GTK 4.24's context class gives `announce` no default, and its test context none, so any program that announces crashes without an accessibility bus; GTK's main branch is the same. Telling GTK, with the source lines above and nothing of this PC, needs the owner's OK (D49, Q-CRV-2).
+- **The end-to-end AT-SPI run doesn't listen for announcements:** its scenarios read the app's accessible tree, not its events. `announce_atspi` now shows that a screen reader hears them; the end-to-end run could listen too, for Phase 13 or as the owner prefers.
+- **A dead test's socket folders** still stay in `/tmp`: since CRV-12 its daemons end, but only a test that drops its bus removes the folder.
 - **The guard's other limits stay as the security review described them:** it can refuse only listed values. The tag object's own `tag <name>` header isn't checked, only the name the tag gets on the remote; pushing a tag under another name than its own is the one way past it, and an unlikely one.
 - **For Sub-phase 9:** the security review's Appendix A drafts the entry-points update (Q3). If the owner approves it, its line on the commit guard should add "a link's target" (CRV-01). The guard's checks now also run for removals (CRV-02); that changes when the Rust checks run, not what an entry point refuses.
 
@@ -223,6 +275,7 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` a
 | # | From | Question | Recommendation |
 |---|---|---|---|
 | Q-CRV-1 | CRV-04 | Under an Omarchy theme the app shows the theme's colours as it gives them (plan D12), but its reader accepts only the colour forms P10-05 lists. Omarchy's own shell also takes palette roles (`accent`, `foreground` and so on), `transparent`, references to other `shell.toml` keys, `#RGB`, decimal `rgb()`/`rgba()` and `0xAARRGGBB`, and reads a few keys the app doesn't (`pressed-color`, the hover and focus border widths, the tooltip's border width). Should the app take what Omarchy's shell takes, so a theme that writes them looks the same in both? No stock theme writes them | Yes, as the designer specifies, each value still parsed and written back as numbers, so the CSS still holds nothing a theme wrote verbatim; low priority, since no stock theme is affected |
+| Q-CRV-2 | CRV-11 | GTK 4.24 crashes on an announcement wherever it falls back to its test accessibility context (no accessibility bus, or a `GTK_A11Y` naming a backend it doesn't have), because its context class gives `announce` no default; GTK's main branch is the same. The app now avoids it (`dfb4308`). Decisions log D49 left reporting it to the owner. May I, or the orchestrator, open a GTK issue with the source lines and a minimal reproduction, naming nothing of this PC? It could also ask for `gtk_accessible_get_at_context` to be marked nullable | Yes: it is GTK's to fix, every GTK app that announces is exposed, and the app's own avoidance can then go once a fixed GTK is the oldest one Arch ships |
 
 **Evidence for existing questions:**
 
@@ -241,6 +294,8 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` a
 - `AGENTS.md` and the PRD's Testing Strategy (CRV-02): one sentence each, as "When a rule or command changes, update this file in the same commit" asks. No rule's meaning changed.
 - `crates/odc-app/src/theme.rs` (CRV-08): comments only; nothing of the app's look or behaviour.
 - `crates/odc-app/src/client.rs` and the test kit's fake service (CRV-03): the client's D-Bus side, not its look or layout, which stay the designer's; the reliability fix the orchestrator asked for in its follow-up.
+- `crates/odc-app/src/ui/window.rs` (CRV-11): the default announcer only; what is announced, and when, is unchanged, and so is everything shown. The weston harness gained an AT-SPI mode (`crates/odc-app/tests/common/mod.rs`); its other modes are as they were.
+- `crates/odc-testkit/src/bus.rs` (CRV-12): how the private buses start; what they allow is unchanged.
 - `crates/odc-e2e`, `crates/odc-pkg-test` (CRV-07): test hygiene only.
 
 ## 11. Git commit information
@@ -256,7 +311,10 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` a
 | `54d7186` | docs: Phase 12 code review, the report of Sub-phase 8 |
 | `0d13a70` | test: Phase 12 code review, the app's fake service can answer late and send frames ahead of an answer |
 | `b02ba0d` | fix: Phase 12 code review, the settings app's client never stalls behind frames and keeps a change that comes while it reads the state |
-| This update's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 code review, the report records CRV-03's fix and its checks |
+| `443e4e6` | docs: Phase 12 code review, the report records CRV-03's fix and its checks |
+| `a22a397` | test: Phase 12 code review, the test kit's private buses end with the thread that started them |
+| `dfb4308` | fix: Phase 12 code review, the settings app never asks GTK to announce where GTK would crash |
+| This update's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 code review, the report records CRV-11 and CRV-12 and their checks |
 
 ## 12. Official documentation and technical references
 
@@ -272,7 +330,10 @@ All read on 2026-12-02.
 - Omarchy's shell, its package's own files as installed on the development PC (named here by file only): `shell/Commons/Color.qml`, `shell/Commons/BorderGeometry.js`, `shell/Commons/Style.qml`, `shell/Commons/Border.qml`, `shell/Ui/Dropdown.qml`, `shell/Ui/Button.qml`, `shell/plugins/image-picker/ImagePicker.qml`, `default/themed/shell.toml.tpl`.
 - namcap 3.6.0, `namcap.py` as installed (errors on standard output).
 - `zbus_macros` 6.2.0, the interface macro's documentation (`src/lib.rs`): "`connection` - This marks the method argument to receive a reference to the `Connection` on which the method call was received", with `header` and `signal_emitter`; zbus 6.2.0's `src/object_server/signal_emitter.rs` (`SignalEmitter::new(conn, path)`, `set_destination(mut self, destination: BusName<'s>) -> Self`), both from the crates Cargo fetched for the locked versions.
-- **Unverified:** a tooltip's pixels (the evidence says the tokens reach its CSS node; no test hovers); a real loss of window focus under a compositor with a seat; how often polkit takes over six seconds to answer (CRV-03); the client's reconnects against the real service, which `app_real` drives in Sub-phase 10.
+- GTK 4.24.1's accessibility source on GNOME's GitHub mirror, for CRV-11: `gtk/gtkatcontext.c` ("Fall back to the test context, so we can get debugging data"; `gtk_at_context_announce`; `gtk_at_context_class_init`), <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkatcontext.c>; `gtk/gtkatcontextprivate.h`, <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkatcontextprivate.h>; `gtk/gtkaccessible.c` (`gtk_accessible_announce`; `gtk_accessible_get_at_context`, "Returns: (transfer full): the accessible implementation object", "Since: 4.10"), <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkaccessible.c>; `gtk/gtktestatcontext.c`, <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtktestatcontext.c>; `gtk/a11y/gtkatspicontext.c` ("The bus address environment variable takes precedence"), <https://github.com/GNOME/gtk/blob/4.24.1/gtk/a11y/gtkatspicontext.c>; `gtk/a11y/gtkaccesskitcontext.c`, <https://github.com/GNOME/gtk/blob/4.24.1/gtk/a11y/gtkaccesskitcontext.c>; and `gtk/gtkatcontext.c` and `gtk/gtktestatcontext.c` on the main branch, <https://github.com/GNOME/gtk/blob/main/gtk/gtkatcontext.c>.
+- The Linux kernel, `fs/coredump.c` (`coredump_skip`: no core dump for a process whose dumpable flag is off), <https://github.com/torvalds/linux/blob/master/fs/coredump.c>; the Linux man-pages, PR_SET_PDEATHSIG(2const) ("the \"parent\" in this case is considered to be the thread that created this process"), <https://man7.org/linux/man-pages/man2/PR_SET_PDEATHSIG.2const.html>, and PR_SET_DUMPABLE(2const) (whether "core dumps are produced for the calling process"), <https://man7.org/linux/man-pages/man2/PR_SET_DUMPABLE.2const.html>.
+- gtk4-rs 0.11.5, `src/auto/accessible.rs` (`fn at_context(&self) -> ATContext`, through `from_glib_full`), and rustix 1.1.6, `src/process/prctl.rs` (`set_dumpable_behavior`, `DumpableBehavior::NotDumpable`), from the crates Cargo fetched for the locked versions; zbus 6.2.0, `src/match_rule/builder.rs` and `src/connection/builder.rs` (`Builder::address`: "An invalid address is reported by `Builder::build`"), for the tests.
+- **Unverified:** a tooltip's pixels (the evidence says the tokens reach its CSS node; no test hovers); a real loss of window focus under a compositor with a seat; how often polkit takes over six seconds to answer (CRV-03); the client's reconnects against the real service, which `app_real` drives in Sub-phase 10; the app's crash in a real session without an accessibility bus, and under `GTK_A11Y=accesskit` (CRV-11): both reach GTK's test context by its source, which the announcement test shows crashing on the old window, but neither was run as such.
 
 ## Appendix A: the leads, one by one
 
