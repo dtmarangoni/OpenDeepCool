@@ -215,12 +215,18 @@ const HINT_WIDTH_CHARS: i32 = 28;
 /// label block is in `labels`, so the controls of all the cards start at one x. The control's top
 /// is the block's top, whatever the control (owner, 2026-11-22: the switches level with their
 /// labels, which the Peak dots' hint made a half-hint lower when they were centred).
+///
+/// Beside a button group or the dropdown, `text` is the widget whose text the title lines up with
+/// (owner, 2026-12-01; design, D68): the title doesn't wrap, as GTK's size groups ask, and shares a
+/// vertical size group with it, so it is as tall as the control and its centred line (GTK's
+/// `yalign`, 0.5) stands on the control's text, for any font and border width.
 fn row(
     card: &gtk::Box,
     labels: &gtk::SizeGroup,
     title: &str,
     hint: Option<&str>,
     control: &impl IsA<gtk::Widget>,
+    text: Option<&gtk::Widget>,
 ) -> (gtk::Box, gtk::Label) {
     let line = gtk::Box::builder().spacing(24).build();
     let block = gtk::Box::builder()
@@ -230,6 +236,13 @@ fn row(
         .valign(gtk::Align::Start)
         .build();
     let title = label(title, &["row-title"]);
+    if let Some(text) = text {
+        title.set_wrap(false);
+        // Each widget keeps a reference to its group (GtkSizeGroup), so the group lives on.
+        let heights = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+        heights.add_widget(&title);
+        heights.add_widget(text);
+    }
     block.append(&title);
     if let Some(hint) = hint {
         let hint = label(hint, &["muted", "small"]);
@@ -331,6 +344,7 @@ impl ConfigPage {
             "Use system theme",
             None,
             &use_system,
+            None,
         );
         theme.append(&use_system_box);
         // The line under Use system theme (owner, 2026-11-19; it was at the card's foot): one line
@@ -374,8 +388,17 @@ impl ConfigPage {
         let heading = label("Default Theme", &["sub-heading"]);
         default_theme.append(&heading);
         let mut default_theme_labels = vec![heading];
-        default_theme_labels
-            .push(row(&default_theme, &labels, "Appearance", None, &dark_or_light).1);
+        default_theme_labels.push(
+            row(
+                &default_theme,
+                &labels,
+                "Appearance",
+                None,
+                &dark_or_light,
+                Some(dark_or_light.upcast_ref()),
+            )
+            .1,
+        );
         let saved_opacity = Rc::new(Cell::new(0));
         let saved_corners = Rc::new(Cell::new(0));
         let (opacity_box, opacity) = toggle_group(
@@ -397,6 +420,7 @@ impl ConfigPage {
                 "Window Opacity",
                 None,
                 &opacity_box,
+                Some(opacity_box.upcast_ref()),
             )
             .1,
         );
@@ -419,6 +443,7 @@ impl ConfigPage {
                 "Window Corners",
                 None,
                 &corners_box,
+                Some(corners_box.upcast_ref()),
             )
             .1,
         );
@@ -438,7 +463,14 @@ impl ConfigPage {
         let rotations: [gtk::ToggleButton; 4] =
             rotation_buttons.try_into().expect("four rotations");
         rotations[0].set_active(true);
-        row(&display, &labels, "Rotation", None, &toggles);
+        row(
+            &display,
+            &labels,
+            "Rotation",
+            None,
+            &toggles,
+            Some(toggles.upcast_ref()),
+        );
 
         // The temperature unit, after Rotation: the same kind of control.
         let unit_saved = Rc::clone(&confirmed);
@@ -459,7 +491,14 @@ impl ConfigPage {
         let [celsius, fahrenheit]: [gtk::ToggleButton; 2] =
             unit_buttons.try_into().expect("Celsius and Fahrenheit");
         celsius.set_active(true);
-        row(&display, &labels, "Temperature unit", None, &unit_toggles);
+        row(
+            &display,
+            &labels,
+            "Temperature unit",
+            None,
+            &unit_toggles,
+            Some(unit_toggles.upcast_ref()),
+        );
 
         let gpu = Dropdown::new();
         names.name(gpu.widget(), "GPU");
@@ -481,6 +520,8 @@ impl ConfigPage {
             "GPU",
             Some("Where the display's GPU values come from"),
             &gpu_box,
+            // The dropdown itself, not its box, which holds the lines under it (D68).
+            Some(gpu.widget().upcast_ref()),
         );
         let (s, c) = (Rc::clone(&send), Rc::clone(&confirmed));
         gpu.connect_picked(move |position| {
@@ -508,6 +549,7 @@ impl ConfigPage {
             "Peak dots",
             Some("A dot above each bar that falls slowly"),
             &peaks,
+            None,
         );
         let bar_fall = scale(names, "Bar fall");
         let peak_fall = scale(names, "Peak fall");
@@ -540,8 +582,8 @@ impl ConfigPage {
                 });
             });
         }
-        row(&music, &labels, "Bar fall", None, &bar_fall);
-        row(&music, &labels, "Peak fall", None, &peak_fall);
+        row(&music, &labels, "Bar fall", None, &bar_fall, None);
+        row(&music, &labels, "Peak fall", None, &peak_fall, None);
 
         // The page bar: the back icon, then the title (Window, Page bar).
         let back = gtk::Button::builder().action_name("win.back").build();

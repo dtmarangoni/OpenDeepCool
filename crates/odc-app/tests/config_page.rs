@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 15] = [
+const CHECKS: [(&str, Check); 16] = [
     ("the_rows_sit_left_with_their_controls_in_one_column", rows),
     ("every_control_asks_for_its_call", calls),
     (
@@ -57,6 +57,10 @@ const CHECKS: [(&str, Check); 15] = [
     (
         "a_long_gpu_label_keeps_the_control_s_width_and_its_address",
         two_alike_gpus,
+    ),
+    (
+        "a_title_lines_up_with_the_text_of_its_buttons_or_dropdown",
+        titles_on_text,
     ),
     ("the_page_saved_as_a_picture", picture_file),
 ];
@@ -1024,6 +1028,145 @@ fn gpu_list(app: &gtk::Application) {
     }
     close(window);
     settings.set_gtk_overlay_scrolling(true);
+}
+
+/// Two of the made-up GPUs, Automatic chosen.
+fn two_gpus() -> State {
+    with(|s| s.gpus = Some(gpus()[..2].to_vec()))
+}
+
+/// The six rows whose title stands on its control's text (design, D68): each row's name and the
+/// name of its control, the toggles' group or the dropdown itself.
+const TEXT_ROWS: [&str; 6] = [
+    "Appearance",
+    "Window Opacity",
+    "Window Corners",
+    "Rotation",
+    "Temperature unit",
+    "GPU",
+];
+
+/// A row's control, its row and its title label.
+fn row_parts(window: &Window, name: &str) -> (gtk::Widget, gtk::Widget, gtk::Widget) {
+    let control = window.names().find(name).expect(name);
+    // The dropdown stands in its own box with the lines under it; the toggles' group is the
+    // row's own child.
+    let row = if control.is::<gtk::DropDown>() {
+        control.parent().and_then(|b| b.parent())
+    } else {
+        control.parent()
+    }
+    .expect("the row");
+    let title = row
+        .first_child()
+        .and_then(|block| block.first_child())
+        .expect("the title");
+    (control, row, title)
+}
+
+/// The lowest pixel row of `widget`'s box that has ink: a pixel further than 60 from the box's
+/// top-left pixel, its ground.
+fn lowest_ink(picture: &Picture, widget: &gtk::Widget, root: &gtk::Widget) -> i32 {
+    let b = widget.compute_bounds(root).expect("a place");
+    let (x0, y0) = (b.x() as i32, b.y() as i32);
+    let (x1, y1) = ((b.x() + b.width()) as i32, (b.y() + b.height()) as i32);
+    let ground = Rgb(picture.at(x0, y0));
+    (y0..y1)
+        .rev()
+        .find(|y| (x0..x1).any(|x| distance(picture.at(x, *y), ground) > 60))
+        .unwrap_or_else(|| panic!("no ink in {b:?}"))
+}
+
+// A row's title lines up with the text of the button group or dropdown beside it (design, D68;
+// the owner's answer to Q-UIX-2), in Dusk and Snowday with two GPUs: each of the six titles is as
+// tall as its control and starts where it starts, in its row; the ink of "Rotation" and of "0°",
+// and of "GPU" and "Automatic", ends on the same pixel row (the baselines meet); the switch and
+// scale rows keep the title's top on the control's (D28). Under a made-up Omarchy-like theme with
+// 3 px borders, Rotation's title follows the taller toggles.
+fn titles_on_text(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let root = window.widget().clone();
+    let three = odc_app::theme::theme(
+        Some(common::FAINT_DARK_COLORS),
+        Some(
+            &common::faint_shell(true)
+                .replace("normal-border-width = 1", "normal-border-width = 3"),
+        ),
+    )
+    .tokens;
+    for look in [Look::Dusk, Look::Snowday, Look::FaintDark] {
+        let rows: &[&str] = if matches!(look, Look::FaintDark) {
+            window.omarchy_theme(Some(three));
+            window.state(State {
+                use_system_theme: Some(true),
+                ..two_gpus()
+            });
+            &["Rotation"]
+        } else {
+            look.show(&window, two_gpus());
+            &TEXT_ROWS
+        };
+        WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(300));
+        let page = window.config_page().cards().clone();
+        println!(
+            "{look:?}: the page is {} x {} px",
+            page.width(),
+            page.height()
+        );
+        for name in rows {
+            let (control, row, title) = row_parts(&window, name);
+            let (c, t) = (
+                control.compute_bounds(&row).expect("a place"),
+                title.compute_bounds(&row).expect("a place"),
+            );
+            assert_eq!(
+                (t.y(), t.height()),
+                (c.y(), c.height()),
+                "{look:?}, {name}: the title {t:?}, the control {c:?}"
+            );
+        }
+        if !matches!(look, Look::FaintDark) {
+            let renderer = Renderer::new();
+            let picture = Picture::of(&renderer.0, &root);
+            let (_, _, rotation) = row_parts(&window, "Rotation");
+            let zero = find::<gtk::Widget>(&window, "Rotation 0°")
+                .first_child()
+                .expect("its label");
+            let (_, _, gpu_title) = row_parts(&window, "GPU");
+            let dropdown = window.config_page().gpu().widget().clone();
+            let automatic = find_label(dropdown.upcast_ref(), "Automatic").expect("Automatic");
+            for (title, text, what) in [
+                (&rotation, &zero, "Rotation and 0°"),
+                (
+                    &gpu_title,
+                    automatic.upcast_ref::<gtk::Widget>(),
+                    "GPU and Automatic",
+                ),
+            ] {
+                let (a, b) = (
+                    lowest_ink(&picture, title, root.upcast_ref()),
+                    lowest_ink(&picture, text, root.upcast_ref()),
+                );
+                assert!(
+                    (a - b).abs() <= 1,
+                    "{look:?}, {what}: their ink ends at {a} and {b}"
+                );
+            }
+            drop(renderer);
+        }
+        // The switch and scale rows keep D28: the title's top on the control's.
+        for name in ["Peak dots", "Bar fall"] {
+            let (control, row, title) = row_parts(&window, name);
+            let (c, t) = (
+                control.compute_bounds(&row).expect("a place"),
+                title.compute_bounds(&row).expect("a place"),
+            );
+            assert_eq!(t.y(), c.y(), "{look:?}, {name}: D28");
+        }
+        WidgetExt::activate_action(window.widget(), "win.back", None).expect("back");
+    }
+    close(window);
 }
 
 // Text never widens a control (design, D62): two alike GPUs with a long made-up product name, one
