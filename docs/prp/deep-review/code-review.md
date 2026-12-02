@@ -1,7 +1,7 @@
 # Phase 12, Sub-phase 8: the independent code review
 
 **Specialist:** Subagent 4, code review, software quality, correctness, reliability and regressions
-**Reviewed:** 2026-12-02, on branch `phase-12-deep-review`, from `10e74fe` (Sub-phase 7 closed) to `e1fea62`
+**Reviewed:** 2026-12-02, on branch `phase-12-deep-review`, from `10e74fe` (Sub-phase 7 closed) to `e1fea62`; CRV-03 fixed in the orchestrator's follow-up, to `b02ba0d`
 **Prefix of the findings:** CRV
 **Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md) and its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), the six reports before this one ([architecture](architecture-review.md), [security](security-review.md), [Rust](rust-review.md), [Arch Linux](arch-linux-review.md), [clean code](clean-code-review.md), [UI/UX](ui-ux-review.md)), every commit from `a27d4fa` to `10e74fe` (90), `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Phase 12, Decisions Log), the spec, and the code of every crate and tool.
 
@@ -14,15 +14,16 @@ I found no Critical or High issue. I found two Medium ones and eight Low ones (C
 - **Fixed, each with a check that failed before the fix:**
   - the commit guard checked neither at commit nor at push a tracked file replaced by a symbolic link, so a link whose target held a listed private value reached the remote (CRV-01, Medium);
   - a commit that only removed files ran none of the guard's Rust checks, so removing a source file, an expected frame or the D-Bus contract could break the build unnoticed; this also closes the gap the architecture review left for a removed spec file (CRV-02, Medium);
+  - the settings app's client waited for the service's replies inside the loop that takes its signals, so frames that came ahead of a reply could stall it for good, and a change that came while it read the state again could be lost under that state (CRV-03; fixed in the orchestrator's follow-up, with a weston test of the real client against the test kit's fakes);
   - `odc-render`'s public documentation linked to a private item, so `cargo doc` with warnings as errors failed (CRV-06, the tracking file's outstanding issue 5);
   - three tests left a folder in `/tmp` at every run, 189 of them on this PC (CRV-07);
   - stale comments: the tick deadline's fix named as RST-10, and the theme module's description of what it reads (CRV-08).
 - **For the designer, through the orchestrator:** the theme reader rejects colour forms Omarchy's own shell accepts and falls back differently for some missing keys (CRV-04, with a question for the owner); Omarchy's picture picker frames a chosen picture 3 px wide, where the app draws 2 px (CRV-05).
-- **Recommendations, not changed:** the settings app's client stops draining its signal streams while it waits for the service's replies, which zbus documents as a way to stall a connection for good (CRV-03); two edge cases of the commit message check (CRV-09); a dev-interface call that can wait forever after its caller leaves (CRV-10).
+- **Notes, not changed:** two edge cases of the commit message check (CRV-09); a dev-interface call that can wait forever after its caller leaves (CRV-10).
 
 I also checked every lead the earlier specialists left (Appendix A) and found evidence for each of the four points the UI/UX review left unverified.
 
-Six commits of changes, each through the guard, and this report's. Every password-free check passes. The workspace has 782 tests, against 779 at the start.
+Eight commits of changes, each through the guard, and this report's two. Every password-free check passes. The workspace has 784 tests, against 779 at the start, and `cargo test -p odc-app --features weston-tests` 212, against 209.
 
 ## 2. Review scope
 
@@ -38,14 +39,14 @@ Out of scope: the app's look and layout, which belong to the design and its desi
 - **The renderer** is pure and tested against the expected frames, the oracle and DeepCreative's captures. `Band::of` (CLN-01) gives every mode and unit the same number and symbol as the code it replaced.
 - **The commit guard** is a thorough privacy control, and the security review closed two of its gaps. Its one weak spot was the set of paths it reads from git: it listed what a commit adds or changes, and so missed changes of type (CRV-01) and removals (CRV-02).
 - **The settings app's theme reader** parses every value before it reaches the CSS, and handles malformed, missing and out-of-range values with a fallback and a problem line. Compared with Omarchy's own shell, it accepts fewer colour forms (CRV-04).
-- **The settings app's client** handles the service's restarts and the session's changes, but it waits for replies inside the loop that drains its streams (CRV-03).
+- **The settings app's client** handles the service's restarts and the session's changes. It waited for replies inside the loop that drains its streams (CRV-03); since `b02ba0d` that loop waits for nothing but its signals.
 - **The tests** are strong: the refusal table can't pass by accident, the packaging closure test fails clearly, and the namcap check reads namcap's output where it prints its errors. Their real-time waits are generous for positive checks and short for negative ones, which can only make a negative check pass, never fail (Appendix A, RST-18).
 
 ## 4. Identified issues and weaknesses
 
 1. A tracked file replaced by a symbolic link was never checked by the guard (CRV-01).
 2. A commit that only removed files ran none of the guard's Rust checks (CRV-02).
-3. The settings app's client can stall for good when a reply is slow while frames flow (CRV-03).
+3. The settings app's client could stall for good when frames came ahead of a reply, and lose a change that came while it read the state again (CRV-03).
 4. The theme reader differs from Omarchy's shell in colour forms and some fallbacks, for themes that use them (CRV-04).
 5. The chosen tile's frame is 2 px; Omarchy's picker draws 3 px (CRV-05).
 6. The documentation build failed on a public-to-private link (CRV-06).
@@ -80,15 +81,19 @@ None.
 
 ### Low
 
-#### CRV-03: The settings app's client can stall for good when a reply is slow while frames flow
+#### CRV-03: The settings app's client could stall for good behind frames, and lose a change under an older state
 
-- **Evidence:**
-  - The client's one loop drains five streams (`StateChanged`, `Frame`, `Levels`, the name's owner, the session) and handles each event in turn. Two handlers await the service's calls inside the loop: `owner_changed` and `session_changed` both `connect().await` (`Watch()`, `GetState()`, `WatchFrames()`; `crates/odc-app/src/client.rs:401–408`, `:590`, `:616`). While they wait, no stream is drained.
+- **Evidence** (at `10e74fe`):
+  - The client's one loop drains five streams (`StateChanged`, `Frame`, `Levels`, the name's owner, the session) and handles each event in turn. Two handlers awaited the service's calls inside the loop: `owner_changed` and `session_changed` both `connect().await` (`Watch()`, `GetState()`, `WatchFrames()`; `crates/odc-app/src/client.rs:401–408`, `:590`, `:616`). While they waited, no stream was drained.
   - zbus 6.2.0, the locked version: each stream's queue holds 64 messages (`DEFAULT_MAX_QUEUED`, `src/connection/mod.rs:52`), and the socket reader waits for room in it (`sender.broadcast(msg.clone()).await`, `src/connection/socket_reader.rs`). Its documentation: "When the queue is full, no more messages can be received until room is created for more. This is why it's important to ensure that all `MessageStream` instances are continuously polled."
   - When the session turns active again, the service sends `Frame` and, in a Music mode, `Levels` again, ten a second each, while the app's `connect()` waits for three polkit-checked replies.
-- **Effect:** if those replies take longer than about 6.4 s (64 frames), the frames' queue fills, the socket reader stops before the reply, and the reply that would let the loop drain the queue is never read: the app shows stale data until it is restarted. A transient stall of polkit becomes a permanent one. The window is small, and a reply that slow is rare. Separately, `Reconnect` (each time the window becomes active, `crates/odc-app/src/ui/window.rs:575–581`) runs `connect()` beside the loop, so a `StateChanged` that arrives just after the `GetState()` reply can be merged before the snapshot replaces the state and be lost until that key changes again; the readings come again within a second, so mostly it heals itself.
-- **Recommendation:** drain `Frame` and `Levels` in futures of their own, which need no order with the state, and keep the state's `connect()` in the loop, so its signals still apply after the snapshot in order; or keep the loop draining and queue the `StateChanged` messages that arrive during `connect()`, to replay after the snapshot. A regression test needs the fake service to delay its replies while it sends frames, in a weston test.
-- **Done:** not changed: a concurrency change in the app's client, whose test needs a new knob in the fake service, for a rare case. For Phase 13, or as the owner prefers.
+  - `Reconnect` (each time the window becomes active, `crates/odc-app/src/ui/window.rs:575–581`) ran `connect()` beside the loop, so the loop merged any `StateChanged` that came while that connect read the state, and the connect then put the state it read over it.
+- **Effect:** frames that come ahead of a reply fill their stream, the socket reader stops before the reply, and the reply that would let the loop drain the stream is never read: the app shows stale data, and even Start at boot's systemd reads time out on that connection, until it is restarted. A slow polkit check (about 6.4 s, 64 frames) is enough. And a change the service sends after reading the state but that the app takes first is lost until that key changes again.
+- **Done:** fixed in `b02ba0d`, with the fake service's two knobs in `0d13a70`. The orchestrator asked for the fix in a follow-up to this review.
+  - **The fix:** the loop now waits for nothing but its signals. Every read runs beside it (`spawn_connect`: the first one, a new owner's, the session's and `Reconnect`'s). A `StateChanged` that comes while a read runs is kept, its keys merged in their order into one state's worth (`Waiting`), and merged after the state the read gets. That gives what merging each signal in its order would: a signal the service sent after reading the state is newer than it, and one sent before holds, for every key no later signal changed, what that state holds. A new owner drops what the old one sent.
+  - **Why this, not frames and levels apart:** with the loop never waiting, every stream is drained, the state's, the owner's and the session's too, so no queue can fill behind a reply; and the same kept changes close the `Reconnect` race, which drained frames alone would leave. The kept changes are one state's worth however long a read waits, and the look of the app doesn't change: the same views, with a change during a read shown when the read ends.
+  - **The tests:** a new weston test (`crates/odc-app/tests/client.rs`) runs the real client against the test kit's fake service and fake logind on private buses. In the first check, after the session turns active again, the fake sends 200 frames ahead of `Watch()`'s answer, and a later mode change must show. In the second, a `Reconnect`'s `GetState()` answers 1.5 s late with the state as it was when the call came, the mode changes meanwhile, and the newer mode must show and stay. Both checks failed on the old client: the first with the whole connection stalled ("not within 10s", and Start at boot's "systemd didn't answer within 1s"), the second with the older mode shown in place of the newer one ("not within 5s"). A unit test pins that the kept changes merge as each signal would, a `CoolerState` the app doesn't know included.
+  - **The knobs** (`0d13a70`): `delay_ms` answers `GetState()` late with the state as it was when the call came, and `burst` sends each frame watcher that many frames ahead of `Watch()`'s answer. A burst puts the frames ahead of the reply on the wire whatever the PC's speed, where frames sent on a timer during a delay would depend on it. The fake's own test checks both.
 
 #### CRV-04: The theme reader rejects colour forms Omarchy's own shell accepts (UI, for the designer)
 
@@ -146,8 +151,9 @@ None.
   - `a_file_replaced_by_a_link_is_checked_at_commit_and_at_push`: "accepted, expected \"notes.txt contains a sensitive value\"" on the old guard;
   - `a_commit_that_only_removes_files_runs_the_rust_checks_when_one_matters`: "crates/x/src/lib.rs: odc-guard: no Rust checks …" on the old guard;
   - the documentation build: the `private_intra_doc_links` error before `de55170`;
-  - the scratch folders: 186 → 189 for one run of the three tests before `f4b0770`, 189 → 189 after.
-- **zbus 6.2.0**, the source Cargo fetched (`src/connection/mod.rs` lines 52 and 164–168, `src/connection/socket_reader.rs`), for CRV-03.
+  - the scratch folders: 186 → 189 for one run of the three tests before `f4b0770`, 189 → 189 after;
+  - the client's weston test (CRV-03), on the old client: `frames_ahead_of_a_reply_never_stall_the_client` failed with "a change after 200 frames ahead of an answer shows: not within 10s", and the app's own line "start at boot: systemd didn't answer within 1s" showed the whole connection stalled; `a_change_that_comes_while_the_state_is_read_is_kept`, run alone, failed with "the change that came while the state was read stays: not within 5s". Both passed on the fixed client, three runs in a row.
+- **zbus 6.2.0**, the source Cargo fetched (`src/connection/mod.rs` lines 52 and 164–168, `src/connection/socket_reader.rs`), for CRV-03; and `zbus_macros` 6.2.0's documentation of the interface methods' special arguments (`connection`, `header`, `signal_emitter`) and `SignalEmitter::new` and `set_destination` (`src/object_server/signal_emitter.rs`), which the fake's `burst` uses.
 - **GTK 4.24.1's source** for the D69 lead and the tooltip point (Appendix A): `gtk/gtkwidget.c` (`GTK_STATE_FLAGS_DO_SET_PROPAGATE` is `INSENSITIVE | BACKDROP`), `gtk/gtkmain.c` (`gtk_synthesize_crossing_events` sets `PRELIGHT` on every widget from the new target up through its ancestors), `gtk/gtktooltip.c` and `gtk/gtktooltipwindow.c` (the tooltip window, CSS name `tooltip`, is made a child of its native with `gtk_widget_set_parent`).
 - **Omarchy's shell, as packaged**, read on the development PC: `Commons/Color.qml`, `Commons/BorderGeometry.js`, `Commons/Style.qml`, `Commons/Border.qml`, `Ui/Dropdown.qml`, `Ui/Button.qml`, `plugins/image-picker/ImagePicker.qml`, and `default/themed/shell.toml.tpl`, for CRV-04, CRV-05 and the unverified points. Only their shell's rules are quoted here; nothing of the PC.
 - **namcap 3.6.0's `namcap.py`**, as installed: every error is printed to standard output, an unreadable path as "Error: Problem reading …" followed by the usage.
@@ -162,7 +168,7 @@ None.
 | The documentation builds with warnings as errors | rustdoc's `private_intra_doc_links`; RST-05 | Done, `de55170` |
 | Tests remove their scratch folders | the project's own convention; 189 left on this PC | Done, `f4b0770` |
 | Comments say what is built | they mislead the next change | Done, `9a5218d`, `e1fea62` |
-| The app's client drains its streams while it waits | zbus 6.2's own warning | Recommendation (CRV-03) |
+| The app's client takes its signals while it waits, and keeps a change that comes during a read | zbus 6.2's own warning; a change newer than the state read | Done, `b02ba0d` (the fake's knobs `0d13a70`) |
 | The theme reader takes Omarchy's other colour forms and widths | plan D12 | Question Q-CRV-1, and the designer (CRV-04) |
 | A 3 px picker frame | plan D13; Omarchy's picker | The designer (CRV-05) |
 | `cargo doc -D warnings` in CI, or in the guard | two public-to-private links in one phase | Evidence for Q8 |
@@ -175,35 +181,40 @@ None.
 4. **Changes of type** (`4083141`): `tools/guard/src/main.rs` (`ACMRT` at commit and push), `tools/guard/tests/hooks.rs` (a new test).
 5. **Removals** (`2e7853c`): `tools/guard/src/checks.rs` (`removal_runs_rust_checks` and its unit test), `main.rs` (the removed paths, the usage), `tests/hooks.rs` (a new test), `AGENTS.md` (Commands), the PRD (Testing Strategy, When they run).
 6. **The theme module's comments** (`e1fea62`): `crates/odc-app/src/theme.rs`, comments.
+7. **The fake service's knobs** (`0d13a70`): `crates/odc-testkit/src/fake_service.rs` (`delay_ms` and `burst`, documented with the state file's other keys, and their parse refusals), `crates/odc-testkit/tests/fake_service.rs` (a new test).
+8. **The client** (`b02ba0d`): `crates/odc-app/src/client.rs` (`spawn_connect`, `Waiting`, `apply`; the loop's handlers wait for nothing; a unit test), the new weston test `crates/odc-app/tests/client.rs` and its target in `crates/odc-app/Cargo.toml`.
 
-What changed in behaviour: the guard refuses a link whose target holds a listed value, and runs its checks for a commit that removes code, a document the tests read or a spec file. Nothing of the product changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel.
+What changed in behaviour: the guard refuses a link whose target holds a listed value, and runs its checks for a commit that removes code, a document the tests read or a spec file. The settings app's client reads the service beside the loop that takes its signals, and shows a change that comes during a read after the state it reads, where it could stall or lose that change; nothing it shows looks different. Nothing else of the product changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel.
 
 ## 9. Tests and validation results
 
-All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` and `-D warnings`, the whole test suite and the udev rules check at each of my six commits.
+All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` and `-D warnings`, the whole test suite and the udev rules check at each of my eight code commits.
 
 | Check | Result |
 |---|---|
 | `cargo test --workspace` at the start (`10e74fe`) | 779 passed, 0 failed, 6 ignored, 118 suites (2 min) |
-| `cargo test --workspace`, through the guard at each commit | `de55170`, `9a5218d`, `f4b0770`: 779 passed; `4083141`: 780; `2e7853c` and `e1fea62`: 782 passed, 0 failed, 6 ignored, 118 suites |
-| `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all --check` | Passed, through the guard at each commit |
+| `cargo test --workspace`, through the guard at each commit | `de55170`, `9a5218d`, `f4b0770`: 779 passed; `4083141`: 780; `2e7853c` and `e1fea62`: 782; `0d13a70`: 783; `b02ba0d`: 784 passed, 0 failed, 6 ignored, 118 suites |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all --check` | Passed, through the guard at each commit; the new weston test is linted with every feature |
 | `udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules` | 2 of 2, through the guard at each commit |
-| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | **Failed at the start** (CRV-06); passed after `de55170` and again at the end, both ways |
-| `cargo run --locked -p odc-guard -- history` | Passed: 489 commits checked, 0 binary files in the tree (after `2e7853c`) |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | **Failed at the start** (CRV-06); passed after `de55170`, and again after `b02ba0d`, my last change, both ways |
+| `cargo run --locked -p odc-guard -- history` | Passed: 493 commits checked, 0 binary files in the tree (after `b02ba0d`) |
 | `cargo deny check` | Passed: advisories, bans, licenses and sources ok, no warning (no dependency changed) |
 | Layer 2, drawing (the four render differential tests) | Passed, 5 of 5 (for `de55170`, a comment in `odc-render`) |
-| `cargo test -p odc-app --features weston-tests` (after `e1fea62`, my one change to `odc-app`) | Passed: 209 passed, 1 ignored, 21 suites |
-| `cargo run -p odc-e2e -- --only app --require weston` | 30 of 31 passed, weston real; `app_real` failed as at the baseline (the packaged service runs without `--dev`; deferred to Sub-phase 10). Tile cost 6.20 % steady, 12.70 % busy, 0.00 % still |
+| `cargo test -p odc-app --features weston-tests` | After `e1fea62`: 209 passed, 1 ignored, 21 suites. After `b02ba0d`, my last change to `odc-app`: 212 passed, 1 ignored, 22 suites (the client's two checks and its unit test) |
+| `cargo test -p odc-app --features weston-tests --test client` | On the old client both checks failed (section 6); on the fixed one 2 passed, three runs in a row (0.5 s and 2.2 s) |
+| `cargo run -p odc-e2e -- --only app --require weston` | After `e1fea62` and again after `b02ba0d`: 30 of 31 passed, weston real; `app_real` failed as at the baseline (the packaged service runs without `--dev`; deferred to Sub-phase 10). Tile cost 6.20 % steady, 12.70 % busy, 0.00 % still |
 | The new checks against their faults | Each failed before its fix (section 6) |
 
 **Not run, and why:** layer 2 for the protocol, the bindings check, `--only gpu-rank`, `--only sensors` and the package test: none of my changes touches `odc-protocol`, the kernel structures, `odc-gpu-rank`, `odc-sensors` or `packaging/`.
 
-**Deferred to Sub-phase 10** (plan D1): nothing new. My changes touch no service, device, sound or drawing behaviour; the real-cooler runs, `app_real`, the baseline and the full run stay deferred as for every specialist.
+**Deferred to Sub-phase 10** (plan D1): the app's run against the real service (`app_real`), which drives the client's real reconnects. My other changes touch no service, device, sound or drawing behaviour; the real-cooler runs, the baseline and the full run stay deferred as for every specialist.
+
+**One crashed run.** My first run of the new weston test, before its window had the test's announcer (GTK's test accessibility backend has none, decisions log D49), crashed the test program (SIGSEGV in `gtk_accessible_announce`). It left a core dump of the test binary in the PC's core dump store and its two private buses running; I stopped those two `dbus-daemon`s, which were the crashed test's own, and their two empty socket folders stay in `/tmp` until the next restart. The test sets an announcer since, as the other weston tests do.
 
 ## 10. Remaining concerns and recommendations
 
-- **CRV-03:** the app's client should drain its frame and level streams while it waits for replies; for Phase 13, with a weston test whose fake service delays its replies.
 - **CRV-09, CRV-10:** notes; nothing to do unless the owner wants the hook's refusal text to say that git's template lines count.
+- **The test kit's private buses outlive a crashed test:** `PrivateBus` starts `dbus-daemon` with nothing that ends it when the test program dies, where the accessibility bus runs through `setpriv --pdeathsig KILL` (`crates/odc-testkit/src/bus.rs`); a test that crashes leaves its buses running (seen once in this review, section 9). A note: only a crash leaves them, and their folders are named after the dead process.
 - **The guard's other limits stay as the security review described them:** it can refuse only listed values. The tag object's own `tag <name>` header isn't checked, only the name the tag gets on the remote; pushing a tag under another name than its own is the one way past it, and an unlikely one.
 - **For Sub-phase 9:** the security review's Appendix A drafts the entry-points update (Q3). If the owner approves it, its line on the commit guard should add "a link's target" (CRV-01). The guard's checks now also run for removals (CRV-02); that changes when the Rust checks run, not what an entry point refuses.
 
@@ -229,6 +240,7 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` a
 - `tools/guard/` (CRV-01, CRV-02): the guard is the security review's privacy control and the architecture review's test trigger; both changes close gaps in what it reads from git, within the rules it already had (rule 10; P5-08 and rule 4).
 - `AGENTS.md` and the PRD's Testing Strategy (CRV-02): one sentence each, as "When a rule or command changes, update this file in the same commit" asks. No rule's meaning changed.
 - `crates/odc-app/src/theme.rs` (CRV-08): comments only; nothing of the app's look or behaviour.
+- `crates/odc-app/src/client.rs` and the test kit's fake service (CRV-03): the client's D-Bus side, not its look or layout, which stay the designer's; the reliability fix the orchestrator asked for in its follow-up.
 - `crates/odc-e2e`, `crates/odc-pkg-test` (CRV-07): test hygiene only.
 
 ## 11. Git commit information
@@ -241,7 +253,10 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features` a
 | `4083141` | fix: Phase 12 code review, the commit guard checks a file replaced by a symbolic link |
 | `2e7853c` | fix: Phase 12 code review, a commit that only removes code or a spec file runs the guard's checks |
 | `e1fea62` | docs: Phase 12 code review, the theme module's comments say what it reads since D58 and D67 |
-| This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 code review, the report of Sub-phase 8 |
+| `54d7186` | docs: Phase 12 code review, the report of Sub-phase 8 |
+| `0d13a70` | test: Phase 12 code review, the app's fake service can answer late and send frames ahead of an answer |
+| `b02ba0d` | fix: Phase 12 code review, the settings app's client never stalls behind frames and keeps a change that comes while it reads the state |
+| This update's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 code review, the report records CRV-03's fix and its checks |
 
 ## 12. Official documentation and technical references
 
@@ -256,7 +271,8 @@ All read on 2026-12-02.
 - GTK 4.24.1's source on GNOME's GitHub mirror: `gtk/gtkwidget.c` (`GTK_STATE_FLAGS_DO_SET_PROPAGATE`, `GTK_STATE_FLAGS_DO_UNSET_PROPAGATE`), <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkwidget.c>; `gtk/gtkmain.c` (`gtk_synthesize_crossing_events`), <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtkmain.c>; `gtk/gtktooltip.c` (`gtk_tooltip_set_surface`) and `gtk/gtktooltipwindow.c` (`gtk_tooltip_window_set_relative_to`, the CSS name `tooltip`), <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtktooltip.c>, <https://github.com/GNOME/gtk/blob/4.24.1/gtk/gtktooltipwindow.c>.
 - Omarchy's shell, its package's own files as installed on the development PC (named here by file only): `shell/Commons/Color.qml`, `shell/Commons/BorderGeometry.js`, `shell/Commons/Style.qml`, `shell/Commons/Border.qml`, `shell/Ui/Dropdown.qml`, `shell/Ui/Button.qml`, `shell/plugins/image-picker/ImagePicker.qml`, `default/themed/shell.toml.tpl`.
 - namcap 3.6.0, `namcap.py` as installed (errors on standard output).
-- **Unverified:** a tooltip's pixels (the evidence says the tokens reach its CSS node; no test hovers); a real loss of window focus under a compositor with a seat; how often polkit takes over six seconds to answer (CRV-03).
+- `zbus_macros` 6.2.0, the interface macro's documentation (`src/lib.rs`): "`connection` - This marks the method argument to receive a reference to the `Connection` on which the method call was received", with `header` and `signal_emitter`; zbus 6.2.0's `src/object_server/signal_emitter.rs` (`SignalEmitter::new(conn, path)`, `set_destination(mut self, destination: BusName<'s>) -> Self`), both from the crates Cargo fetched for the locked versions.
+- **Unverified:** a tooltip's pixels (the evidence says the tokens reach its CSS node; no test hovers); a real loss of window focus under a compositor with a seat; how often polkit takes over six seconds to answer (CRV-03); the client's reconnects against the real service, which `app_real` drives in Sub-phase 10.
 
 ## Appendix A: the leads, one by one
 
