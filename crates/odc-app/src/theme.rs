@@ -1,13 +1,16 @@
 //! The theme (`docs/design/settings-app.md`, Theme): the current Omarchy theme's `colors.toml`
-//! and `shell.toml` `[controls]`, or OpenDeepCool's default theme, as the design's tokens, and
-//! the CSS the app loads: a `:root` block of custom properties, then the app's stylesheet,
-//! which uses only `var(--…)`.
+//! and `shell.toml` (`[controls]`, and since D58 and D67 `[tooltip]`, `[popups]`,
+//! `[image-picker]` and the `[hyprland]` colours they name), or OpenDeepCool's default theme, as
+//! the design's tokens, and the CSS the app loads: a `:root` block of custom properties, then the
+//! app's stylesheet, which uses only `var(--…)`.
 //!
 //! Every value is parsed before it reaches the CSS (owner, 2026-10-27; solution review P10-05):
 //! a colour only as `#RRGGBB`, `#RRGGBBAA`, Hyprland's `rgb(RRGGBB)` or `rgba(RRGGBBAA)`, or a
-//! Hyprland gradient of those (its first colour); an alpha only as a number from 0 to 1. The CSS
-//! holds only the values written back from what was parsed. A missing or rejected key takes the
-//! default theme's value, and a problem names it.
+//! Hyprland gradient of those (its first colour), and outside `[controls]` also as
+//! `hyprland.<key>`, that key's colour; an alpha only as a number from 0 to 1. The CSS holds only
+//! the values written back from what was parsed. A missing or rejected key takes the fallback its
+//! section's reader gives it (`theme()`, `controls()`, `flyout()`, `picker()`), and a problem
+//! names it.
 
 use std::fmt::Write as _;
 
@@ -47,8 +50,10 @@ pub struct Controls {
     pub focus_fill: Rgba,
     pub focus_border: Rgba,
     pub selected_fill: Rgba,
-    /// Read and kept like every other control colour, but no rule uses it: the stylesheet draws
-    /// a selected tile and toggle with `--accent` (design, Theme, Controls).
+    /// Read and kept like every other control colour; no token is written from it as it is. A
+    /// chosen toggle's border under an Omarchy theme, `--ctl-selected-border`, is made from it and
+    /// `selected-border-width` ([`Chosen::toggle_border`], D67); OpenDeepCool's own themes draw a
+    /// chosen tile and toggle with `--accent` (design, Theme, Controls).
     pub selected_border: Rgba,
     pub pressed_fill: Rgba,
 }
