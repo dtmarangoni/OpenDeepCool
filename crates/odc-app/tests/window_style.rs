@@ -16,16 +16,16 @@ use odc_app::theme::Tokens;
 use odc_ipc::{State, WindowCorners, WindowOpacity};
 
 use common::{
-    Check, Picture, Renderer, base, close, distance, near as colour_near, nearest, run_for,
+    Check, Look, Picture, Renderer, base, close, distance, near as colour_near, nearest, run_for,
     save_png, shown, strongest,
 };
-use odc_app::theme::Rgb;
+use odc_app::theme::{Rgb, Rgba};
 
 fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 8] = [
+const CHECKS: [(&str, Check); 9] = [
     (
         "no_style_gives_a_css_problem_and_the_glass_rule_is_accepted",
         css_clean,
@@ -49,6 +49,10 @@ const CHECKS: [(&str, Check); 8] = [
         linked_corners,
     ),
     ("an_inactive_window_takes_omarchy_s_own_alpha", backdrop),
+    (
+        "under_an_omarchy_theme_the_chosen_state_is_omarchy_s",
+        omarchy_chosen,
+    ),
 ];
 
 const OPACITIES: [WindowOpacity; 3] = [
@@ -340,6 +344,239 @@ fn own_light_tiles(app: &gtk::Application) {
     });
     run_for(Duration::from_millis(300));
     assert!(!w.has_css_class("own-light"), "a light Omarchy theme");
+    close(window);
+}
+
+/// `fg` at `alpha` over `bg`, as GTK blends a control's tint over what is under it.
+fn over(fg: Rgba, bg: Rgb) -> Rgb {
+    odc_app::theme::blend(fg.rgb, bg, fg.alpha)
+}
+
+/// The pixel at the middle of `b`'s top edge, `dy` px below it (or above, when negative).
+fn top_middle(picture: &Picture, b: &gtk::graphene::Rect, dy: i32) -> [u8; 3] {
+    picture.at((b.x() + b.width() / 2.0) as i32, b.y() as i32 + dy)
+}
+
+/// A mode tile's box in the window.
+fn tile_box(window: &odc_app::ui::window::Window, mode: u16) -> gtk::graphene::Rect {
+    window
+        .display_page()
+        .tiles()
+        .iter()
+        .find(|t| t.mode.number() == mode)
+        .expect("a tile")
+        .child
+        .compute_bounds(window.widget())
+        .expect("a place")
+}
+
+// The chosen state under an Omarchy theme, as Omarchy draws each kind (design, D67; the owner's
+// answer to Q-UIX-4), in the two made-up Omarchy-like themes, whose picker frame is a colour other
+// than the accent. The Display page, mode 9 chosen: an unchosen tile's border is the picker's
+// unselected border over the ground; the chosen tile has a 2 px frame in its selected border and
+// the same fill as an unchosen one, in a box of the same size; with focus shown, the ring is the
+// accent. The Configuration page: the chosen Rotation toggle is the selected fill to its edge,
+// with no outline; the next one keeps the controls' border and fill; the group is as wide as in
+// Dusk; the focus ring is the accent; the disabled Default Theme keeps D55's frame. Dusk and
+// Snowday keep their accent frames, and only an Omarchy theme sets the class `omarchy`. Pictures
+// are saved for a person to look at (S-11).
+fn omarchy_chosen(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let w = window.widget().clone();
+    let mut rotation_width = None;
+    for look in [Look::Dusk, Look::Snowday, Look::FaintDark, Look::FaintLight] {
+        let t = look.tokens();
+        let omarchy = matches!(look, Look::FaintDark | Look::FaintLight);
+        look.show(
+            &window,
+            State {
+                mode: Some(9),
+                ..base()
+            },
+        );
+        run_for(Duration::from_millis(300));
+        assert_eq!(w.has_css_class("omarchy"), omarchy, "{look:?}: the class");
+        if omarchy {
+            assert!(!w.has_css_class("own-corners") && !w.has_css_class("own-light"));
+        }
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, &w);
+        let (chosen, other) = (tile_box(&window, 9), tile_box(&window, 7));
+        if omarchy {
+            let frame = t.chosen.pick_selected;
+            assert_eq!(frame.alpha, 1.0, "{look:?}: an opaque frame");
+            for dy in [0, 1] {
+                let px = top_middle(&picture, &chosen, dy);
+                assert!(
+                    colour_near(px, frame.rgb),
+                    "{look:?}: the chosen tile's frame, row {dy}, is {px:?}, not {:?}",
+                    frame.rgb
+                );
+            }
+            // GTK paints a tile's own fill under its border: the border is over the fill.
+            let edge = top_middle(&picture, &other, 0);
+            let want = over(t.chosen.pick_unselected, over(t.controls.normal_fill, t.bg));
+            assert!(
+                colour_near(edge, want),
+                "{look:?}: an unchosen tile's border is {edge:?}, not {want:?}"
+            );
+            // The fill, 3 px inside the frame, near the tiles' top-left corner, away from the
+            // picture and the caption: the same in both tiles.
+            let fill = |b: &gtk::graphene::Rect| picture.at(b.x() as i32 + 5, b.y() as i32 + 5);
+            assert!(
+                distance(fill(&chosen), Rgb(fill(&other))) <= 3,
+                "{look:?}: the chosen tile's fill {:?}, an unchosen one's {:?}",
+                fill(&chosen),
+                fill(&other)
+            );
+            assert_eq!(
+                (chosen.width(), chosen.height()),
+                (other.width(), other.height()),
+                "{look:?}: the boxes"
+            );
+        } else {
+            // OpenDeepCool's own: the chosen tile framed in the accent, as before.
+            let px = picture.at(
+                chosen.x() as i32,
+                (chosen.y() + chosen.height() / 2.0) as i32,
+            );
+            assert!(
+                distance(px, t.accent) <= 6,
+                "{look:?}: the chosen tile's border is {px:?}, not the accent"
+            );
+        }
+        // Focus shown on the chosen tile: the app's ring, the accent, 2 px outside its box.
+        w.set_focus_visible(true);
+        let tile = window
+            .display_page()
+            .tiles()
+            .iter()
+            .find(|t| t.mode.number() == 9)
+            .expect("the chosen tile")
+            .child
+            .clone();
+        tile.grab_focus();
+        run_for(Duration::from_millis(150));
+        let picture = Picture::of(&renderer.0, &w);
+        let ring = top_middle(&picture, &chosen, -3);
+        assert!(
+            colour_near(ring, t.accent),
+            "{look:?}: the focus ring is {ring:?}, not the accent {:?}",
+            t.accent
+        );
+        if omarchy {
+            let px = top_middle(&picture, &chosen, 0);
+            assert!(
+                colour_near(px, t.chosen.pick_selected.rgb),
+                "{look:?}: focused frame"
+            );
+            let name = match look {
+                Look::FaintDark => "omarchy-faint-dark-display",
+                _ => "omarchy-faint-light-display",
+            };
+            print!("{}; ", save_png(&renderer.0, &w, name).display());
+        }
+        w.set_focus_visible(false);
+        // The Configuration page: Rotation, 0° chosen.
+        WidgetExt::activate_action(&w, "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(300));
+        let picture = Picture::of(&renderer.0, &w);
+        let find = |name: &str| window.names().find(name).expect(name);
+        let place = |widget: &gtk::Widget| widget.compute_bounds(&w).expect("a place");
+        let (zero, ninety) = (find("Rotation 0°"), find("Rotation 90°"));
+        let (zero_at, ninety_at) = (place(&zero), place(&ninety));
+        let card = t.surface;
+        if omarchy {
+            let label = zero.first_child().expect("the toggle's label");
+            let label_at = place(&label);
+            let between = picture.at(
+                (zero_at.x() + zero_at.width() / 2.0) as i32,
+                ((zero_at.y() + label_at.y()) / 2.0) as i32,
+            );
+            let edge = top_middle(&picture, &zero_at, 0);
+            let fill = over(t.controls.selected_fill, card);
+            for (what, px) in [("its fill", between), ("its edge", edge)] {
+                assert!(
+                    colour_near(px, fill),
+                    "{look:?}: the chosen toggle's {what} is {px:?}, not the selected fill {fill:?}"
+                );
+            }
+            let next_edge = top_middle(&picture, &ninety_at, 0);
+            let border = over(t.controls.normal_border, over(t.controls.normal_fill, card));
+            assert!(
+                colour_near(next_edge, border),
+                "{look:?}: the next toggle's border is {next_edge:?}, not {border:?}"
+            );
+            let next_label = place(&ninety.first_child().expect("its label"));
+            let next_fill = picture.at(
+                (ninety_at.x() + ninety_at.width() / 2.0) as i32,
+                ((ninety_at.y() + next_label.y()) / 2.0) as i32,
+            );
+            let normal = over(t.controls.normal_fill, card);
+            assert!(
+                colour_near(next_fill, normal),
+                "{look:?}: the next toggle's fill is {next_fill:?}, not {normal:?}"
+            );
+            assert_eq!(
+                zero_at.height(),
+                ninety_at.height(),
+                "{look:?}: the heights"
+            );
+            let group = place(&zero.parent().expect("the group"));
+            assert_eq!(
+                Some(group.width()),
+                rotation_width,
+                "{look:?}: the group is as wide as in Dusk"
+            );
+            if matches!(look, Look::FaintDark) {
+                // The disabled Default Theme: the saved Appearance keeps D55's frame.
+                let saved = place(&find("Dark theme"));
+                let frame = top_middle(&picture, &saved, 0);
+                assert!(
+                    colour_near(frame, t.disabled()),
+                    "{look:?}: the saved Appearance's frame is {frame:?}, not the disabled colour"
+                );
+                let middle = picture.at(
+                    (saved.x() + 4.0) as i32,
+                    (saved.y() + saved.height() / 2.0) as i32,
+                );
+                assert!(
+                    colour_near(middle, over(t.controls.normal_fill, card)),
+                    "{look:?}: the saved Appearance's fill is {middle:?}"
+                );
+            }
+        } else {
+            let edge = top_middle(&picture, &zero_at, 0);
+            assert!(
+                distance(edge, t.accent) <= 6,
+                "{look:?}: the chosen toggle's border is {edge:?}, not the accent"
+            );
+            if matches!(look, Look::Dusk) {
+                rotation_width = Some(place(&zero.parent().expect("the group")).width());
+            }
+        }
+        // Focus shown on the chosen toggle: the accent ring.
+        w.set_focus_visible(true);
+        zero.grab_focus();
+        run_for(Duration::from_millis(150));
+        let picture = Picture::of(&renderer.0, &w);
+        let zero_at = place(&zero);
+        let ring = top_middle(&picture, &zero_at, -3);
+        assert!(
+            colour_near(ring, t.accent),
+            "{look:?}: the toggle's focus ring is {ring:?}, not the accent"
+        );
+        if omarchy {
+            let name = match look {
+                Look::FaintDark => "omarchy-faint-dark-configuration",
+                _ => "omarchy-faint-light-configuration",
+            };
+            print!("{}; ", save_png(&renderer.0, &w, name).display());
+        }
+        w.set_focus_visible(false);
+        WidgetExt::activate_action(&w, "win.back", None).expect("back");
+        drop(renderer);
+    }
     close(window);
 }
 

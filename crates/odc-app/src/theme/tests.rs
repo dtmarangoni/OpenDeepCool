@@ -61,6 +61,13 @@ background-alpha = 0.9
 text             = "#ece4d3"
 border           = "#c08040"
 border-alpha     = 0.6
+
+[image-picker]
+text                    = "#e4dccb"
+selected-border         = "#c86f4a"
+selected-border-alpha   = 0.9
+unselected-border       = "#e4dccb"
+unselected-border-alpha = 0.28
 "##;
 
 const ROOT: &str = "\
@@ -85,6 +92,9 @@ const ROOT: &str = "\
   --ctl-focus-fill: rgba(228, 220, 203, 0.08);
   --ctl-focus-border: rgba(217, 163, 91, 0.467);
   --ctl-selected-fill: rgba(228, 220, 203, 0.18);
+  --ctl-selected-border: rgba(228, 220, 203, 0);
+  --pick-selected: rgba(200, 111, 74, 0.9);
+  --pick-unselected: rgba(228, 220, 203, 0.28);
   --ctl-pressed-fill: rgba(228, 220, 203, 0.22);
   --tip-bg: rgba(42, 44, 42, 0.97);
   --tip-fg: #f0e8d8;
@@ -198,7 +208,8 @@ fn each_missing_colour_takes_the_default_s_and_names_its_key() {
 }
 
 /// Each `[controls]` key.
-const CONTROL_KEYS: [&str; 18] = [
+const CONTROL_KEYS: [&str; 19] = [
+    "selected-border-width",
     "normal-color",
     "normal-fill-alpha",
     "normal-border",
@@ -225,7 +236,11 @@ fn each_missing_control_key_takes_its_default_and_names_it() {
     let fg = Rgb([0xe4, 0xdc, 0xcb]);
     let d = default_controls(fg, &DARK);
     for key in CONTROL_KEYS {
-        let got = theme(Some(COLORS), Some(&without(SHELL, key)));
+        // Within [controls]: [image-picker] has keys of the same names.
+        let got = theme(
+            Some(COLORS),
+            Some(&in_section(SHELL, "controls", key, None)),
+        );
         assert_eq!(
             got.problems,
             [format!(
@@ -798,6 +813,146 @@ fn a_tooltip_and_the_open_list_s_card_use_only_their_own_tokens() {
     assert!(seen >= 3, "the tooltip's and the card's rules: {seen}");
 }
 
+// The chosen state under an Omarchy theme (design, D67): [image-picker]'s selected and
+// unselected borders as given, and a chosen toggle's border, `selected-border` at alpha 0 while
+// `selected-border-width` is 0 on every side, at its alpha when a side is wider.
+#[test]
+fn an_omarchy_theme_s_chosen_state_is_its_own() {
+    let got = theme(Some(COLORS), Some(SHELL));
+    assert!(got.problems.is_empty(), "{:?}", got.problems);
+    let chosen = got.tokens.chosen;
+    assert!(same(chosen.pick_selected, rgba([0xc8, 0x6f, 0x4a], 0.9)));
+    assert!(same(chosen.pick_unselected, rgba(FG.0, 0.28)));
+    assert!(same(chosen.toggle_border, rgba(FG.0, 0.0)));
+    for width in ["1", "\"0 0 2 0\""] {
+        let shell = in_section(SHELL, "controls", "selected-border-width", Some(width));
+        let shell = in_section(&shell, "controls", "selected-border-alpha", Some("0.5"));
+        let got = theme(Some(COLORS), Some(&shell));
+        assert!(got.problems.is_empty(), "{width}: {:?}", got.problems);
+        assert!(
+            same(got.tokens.chosen.toggle_border, rgba(FG.0, 0.5)),
+            "{width}: {:?}",
+            got.tokens.chosen.toggle_border
+        );
+    }
+}
+
+// What the chosen state falls back to (design, D67): without [image-picker], one line, the
+// tiles drawn as controls (`--pick-unselected` the controls' border as read) and the frame the
+// accent at 1.0; each missing key named; a missing `selected-border-width` reads as 0 and is
+// named. OpenDeepCool's own themes write the accent, the controls' border and the accent.
+#[test]
+fn the_chosen_state_falls_back_to_the_theme_s_controls_and_accent() {
+    let whole = theme(Some(COLORS), Some(SHELL)).tokens;
+    let got = theme(Some(COLORS), Some(&without_section(SHELL, "image-picker")));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: no [image-picker]; its fallbacks are used"]
+    );
+    let accent = rgba(whole.accent.0, 1.0);
+    assert!(same(got.tokens.chosen.pick_selected, accent));
+    assert!(same(
+        got.tokens.chosen.pick_unselected,
+        got.tokens.controls.normal_border
+    ));
+    for (key, want, used) in [
+        (
+            "selected-border",
+            rgba(whole.accent.0, 0.9),
+            "the theme's accent",
+        ),
+        (
+            "selected-border-alpha",
+            rgba([0xc8, 0x6f, 0x4a], 1.0),
+            "1.0",
+        ),
+    ] {
+        let got = theme(
+            Some(COLORS),
+            Some(&in_section(SHELL, "image-picker", key, None)),
+        );
+        assert!(same(got.tokens.chosen.pick_selected, want), "{key}");
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `image-picker.{key}` is missing; {used} is used"
+            )]
+        );
+    }
+    for (key, want, used) in [
+        (
+            "unselected-border",
+            rgba(FG.0, 0.28),
+            "`controls.normal-border`",
+        ),
+        (
+            "unselected-border-alpha",
+            rgba(FG.0, 0.4),
+            "`controls.normal-border-alpha`",
+        ),
+    ] {
+        let got = theme(
+            Some(COLORS),
+            Some(&in_section(SHELL, "image-picker", key, None)),
+        );
+        assert!(same(got.tokens.chosen.pick_unselected, want), "{key}");
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `image-picker.{key}` is missing; {used} is used"
+            )]
+        );
+    }
+    let got = theme(
+        Some(COLORS),
+        Some(&in_section(
+            SHELL,
+            "controls",
+            "selected-border-width",
+            None,
+        )),
+    );
+    assert!(same(got.tokens.chosen.toggle_border, rgba(FG.0, 0.0)));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `selected-border-width` is missing; the default theme's value is used"]
+    );
+    for dark in [true, false] {
+        let t = Tokens::default_theme(dark);
+        let accent = rgba(t.accent.0, 1.0);
+        assert_eq!(
+            (
+                t.chosen.pick_selected,
+                t.chosen.pick_unselected,
+                t.chosen.toggle_border
+            ),
+            (accent, t.controls.normal_border, accent),
+            "dark {dark}"
+        );
+    }
+}
+
+// The chosen state's rules are the window class `omarchy`'s and draw from its tokens alone
+// (design, D67).
+#[test]
+fn the_omarchy_class_draws_the_chosen_state_from_its_tokens() {
+    let rules = rules(STYLESHEET);
+    for (selector, tokens) in [
+        ("window.omarchy flowboxchild.tile", &["pick-unselected"][..]),
+        (
+            "window.omarchy flowboxchild.tile.selected",
+            &["ctl-normal-fill", "pick-selected", "pick-selected"],
+        ),
+        ("window.omarchy button:checked", &["ctl-selected-border"]),
+    ] {
+        let (_, body) = rules
+            .iter()
+            .find(|(selectors, _)| selectors.iter().any(|s| s == selector))
+            .unwrap_or_else(|| panic!("no rule for {selector}"));
+        assert_eq!(vars(body), tokens, "{selector}");
+    }
+}
+
 // While the window isn't the active one (design, D66): four rules on the window's own :backdrop
 // state draw the ground, the cards and the two banners from the four backdrop tokens alone.
 #[test]
@@ -875,6 +1030,7 @@ fn without_shell_toml_or_its_controls_the_default_controls_in_the_theme_s_foregr
                 "shell.toml: no [controls]; the default controls are used",
                 "shell.toml: no [tooltip]; its fallbacks are used",
                 "shell.toml: no [popups]; its fallbacks are used",
+                "shell.toml: no [image-picker]; its fallbacks are used",
             ][..],
         ),
     ] {

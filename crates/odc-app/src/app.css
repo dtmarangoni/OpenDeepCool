@@ -179,6 +179,42 @@ window.own-light .card button:checked:disabled {
   box-shadow: none;
 }
 
+/* An Omarchy theme draws a chosen tile as Omarchy's picture picker frames a chosen picture, and a
+   chosen toggle as Omarchy's controls show a chosen state (design, D67; the owner, 2026-12-01).
+   The window class `omarchy` is set only while an Omarchy theme is followed, so OpenDeepCool's own
+   themes keep the rules above. A tile at rest has the picker's unselected border; a chosen tile
+   keeps the normal fill and is framed 2 px in the picker's selected border (its border and a 1 px
+   inset ring, so nothing moves); a chosen toggle keeps the selected fill and takes the theme's
+   selected border, none in Omarchy's template, its fill reaching its edge. A disabled one keeps
+   D55's look: `.linked button:checked:disabled` outranks the toggle's rule. */
+window.omarchy flowboxchild.tile {
+  border-color: var(--pick-unselected);
+}
+
+window.omarchy flowboxchild.tile:hover {
+  border-color: var(--ctl-hover-border);
+}
+
+window.omarchy flowboxchild.tile:focus-visible {
+  border-color: var(--ctl-focus-border);
+}
+
+window.omarchy flowboxchild.tile.selected {
+  background-color: var(--ctl-normal-fill);
+  border-color: var(--pick-selected);
+  box-shadow: inset 0 0 0 1px var(--pick-selected);
+}
+
+window.omarchy flowboxchild.tile:disabled {
+  border-color: var(--line);
+  box-shadow: none;
+}
+
+window.omarchy button:checked {
+  border-color: var(--ctl-selected-border);
+  background-clip: border-box;
+}
+
 /* Keyboard focus is always visible, whatever the theme's focus alphas (WCAG 2.4.7). */
 :focus-visible {
   outline: 2px solid var(--accent);

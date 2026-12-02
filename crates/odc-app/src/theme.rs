@@ -64,6 +64,18 @@ pub struct Surface {
     pub border_width: Widths,
 }
 
+/// How a chosen item is marked under an Omarchy theme (design, D67): a chosen tile's 2 px frame
+/// and the other tiles' border, from `shell.toml` `[image-picker]`, Omarchy's picture picker; and a
+/// chosen toggle's border, `[controls]` `selected-border`, none while `selected-border-width` is 0
+/// on every side. With OpenDeepCool's own theme: the accent, the controls' border and the accent,
+/// which no rule uses there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chosen {
+    pub pick_selected: Rgba,
+    pub pick_unselected: Rgba,
+    pub toggle_border: Rgba,
+}
+
 /// The hairline's alpha: the foreground at 0.12 (`--line`).
 const LINE_ALPHA: f64 = 0.12;
 
@@ -86,6 +98,8 @@ pub struct Tokens {
     /// A tooltip, and the open list's card (design, D58).
     pub tooltip: Surface,
     pub popups: Surface,
+    /// The chosen state under an Omarchy theme (design, D67).
+    pub chosen: Chosen,
     /// Corner radius in px of a control: 0 with an Omarchy theme, 4 in OpenDeepCool's own.
     pub radius: u8,
     /// The same of what holds controls (cards, the preview's frame, popovers): 0, and 10.
@@ -171,6 +185,11 @@ impl Tokens {
     /// OpenDeepCool's default theme, dark or light.
     pub fn default_theme(dark: bool) -> Tokens {
         let p = Palette::of(dark);
+        let controls = default_controls(p.fg, p);
+        let accent = Rgba {
+            rgb: p.accent,
+            alpha: 1.0,
+        };
         Tokens {
             dark,
             bg: p.bg,
@@ -182,9 +201,14 @@ impl Tokens {
             yellow: p.yellow,
             green: p.green,
             selection: blend(p.accent, p.bg, SELECTION_ALPHA),
-            controls: default_controls(p.fg, p),
+            controls,
             tooltip: Surface::own(p),
             popups: Surface::own(p),
+            chosen: Chosen {
+                pick_selected: accent,
+                pick_unselected: controls.normal_border,
+                toggle_border: accent,
+            },
             radius: 4,
             radius_box: 10,
             opacity: WindowOpacity::Opaque,
@@ -331,10 +355,18 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     // alpha, not the default theme's (D66).
     let selection = colour("selection", blend(accent, bg, OMARCHY_SELECTION_ALPHA));
     let shell = shell_table(shell, &mut problems);
-    let controls = controls(shell.as_ref(), fg, p, &mut problems);
+    let read = controls(shell.as_ref(), fg, p, &mut problems);
+    let controls = read.controls;
     let own = OwnColours { bg, fg, accent };
     let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, &mut problems);
     let popups = flyout(shell.as_ref(), Flyout::Popups, own, &mut problems);
+    let (pick_selected, pick_unselected) =
+        picker(shell.as_ref(), own, read.normal_border, &mut problems);
+    let chosen = Chosen {
+        pick_selected,
+        pick_unselected,
+        toggle_border: read.toggle_border,
+    };
     Theme {
         tokens: Tokens {
             dark,
@@ -350,6 +382,7 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
             controls,
             tooltip,
             popups,
+            chosen,
             radius: 0,
             radius_box: 0,
             opacity: WindowOpacity::Opaque,
@@ -386,10 +419,24 @@ fn controls(
     fg: Rgb,
     p: &Palette,
     problems: &mut Vec<String>,
-) -> Controls {
+) -> ReadControls {
     let defaults = default_controls(fg, p);
     let Some(table) = shell else {
-        return defaults;
+        return ReadControls {
+            controls: defaults,
+            normal_border: (
+                Rgba {
+                    rgb: fg,
+                    alpha: 1.0,
+                },
+                defaults.normal_border.alpha,
+            ),
+            // Omarchy's template's width, 0: no border.
+            toggle_border: Rgba {
+                alpha: 0.0,
+                ..defaults.selected_border
+            },
+        };
     };
     let empty = toml::Table::new();
     let section = match table.get("controls") {
@@ -413,10 +460,15 @@ fn controls(
     let selected = read.colour("selected-color", fg);
     let selected_border = read.colour("selected-border", fg);
     let d = defaults;
-    Controls {
+    let normal_border_alpha = read.alpha("normal-border-alpha", d.normal_border.alpha);
+    let selected_border =
+        selected_border.times(read.alpha("selected-border-alpha", d.selected_border.alpha));
+    // The chosen state's own width (D67): 0 in Omarchy's template, no border. Any other is drawn
+    // at the normal width, so nothing moves.
+    let selected_width = read.widths("selected-border-width", Widths([0.0; 4]));
+    let controls = Controls {
         normal_fill: normal.times(read.alpha("normal-fill-alpha", d.normal_fill.alpha)),
-        normal_border: normal_border
-            .times(read.alpha("normal-border-alpha", d.normal_border.alpha)),
+        normal_border: normal_border.times(normal_border_alpha),
         normal_border_width: read.widths("normal-border-width", d.normal_border_width),
         hover_fill: hover.times(read.alpha("hover-cursor-fill-alpha", d.hover_fill.alpha)),
         hover_border: hover_border
@@ -424,10 +476,64 @@ fn controls(
         focus_fill: focus.times(read.alpha("focus-fill-alpha", d.focus_fill.alpha)),
         focus_border: focus_border.times(read.alpha("focus-border-alpha", d.focus_border.alpha)),
         selected_fill: selected.times(read.alpha("selected-fill-alpha", d.selected_fill.alpha)),
-        selected_border: selected_border
-            .times(read.alpha("selected-border-alpha", d.selected_border.alpha)),
+        selected_border,
         pressed_fill: normal.times(read.alpha("pressed-fill-alpha", d.pressed_fill.alpha)),
+    };
+    ReadControls {
+        controls,
+        normal_border: (normal_border, normal_border_alpha),
+        toggle_border: if selected_width.0.iter().any(|w| *w > 0.0) {
+            selected_border
+        } else {
+            Rgba {
+                alpha: 0.0,
+                ..selected_border
+            }
+        },
     }
+}
+
+/// `[controls]` as read: its tokens, and what the chosen state takes from it (design, D67).
+struct ReadControls {
+    controls: Controls,
+    /// `normal-border` and `normal-border-alpha` as read: `[image-picker]`'s fallbacks.
+    normal_border: (Rgba, f64),
+    /// A chosen toggle's border: `selected-border` at its alpha, or at alpha 0 while
+    /// `selected-border-width` is 0 on every side.
+    toggle_border: Rgba,
+}
+
+/// `shell.toml` `[image-picker]`, Omarchy's picture picker (design, D67): a chosen tile's frame,
+/// `selected-border` at its alpha, and the other tiles' border, `unselected-border` at its alpha,
+/// read as `[tooltip]` is. Missing, they take this theme's accent at 1.0 and its `[controls]`
+/// `normal-border` at its alpha, as read, so a theme without them draws its tiles as controls.
+fn picker(
+    shell: Option<&toml::Table>,
+    own: OwnColours,
+    normal_border: (Rgba, f64),
+    problems: &mut Vec<String>,
+) -> (Rgba, Rgba) {
+    let mut read = Section::new(shell, "image-picker", problems);
+    let accent = Rgba {
+        rgb: own.accent,
+        alpha: 1.0,
+    };
+    let selected = read.colour("selected-border", accent, "the theme's accent");
+    let selected_alpha = read.alpha("selected-border-alpha");
+    let unselected = read.colour(
+        "unselected-border",
+        normal_border.0,
+        "`controls.normal-border`",
+    );
+    let unselected_alpha = read.alpha_or(
+        "unselected-border-alpha",
+        normal_border.1,
+        "`controls.normal-border-alpha`",
+    );
+    (
+        selected.times(selected_alpha),
+        unselected.times(unselected_alpha),
+    )
 }
 
 /// Reads `[controls]` keys, noting each one missing or rejected.
@@ -654,17 +760,23 @@ impl<'a> Section<'a> {
         }
     }
 
+    /// An alpha, 1.0 when it is missing or rejected (decisions log D32).
     fn alpha(&mut self, key: &str) -> f64 {
+        self.alpha_or(key, 1.0, "1.0")
+    }
+
+    /// An alpha, `fallback` (`used` in the line) when it is missing or rejected.
+    fn alpha_or(&mut self, key: &str, fallback: f64, used: &str) -> f64 {
         match self.value(key) {
             None => {
-                self.missing(key, "1.0");
-                1.0
+                self.missing(key, used);
+                fallback
             }
             Some(value) => number(value)
                 .filter(|a| (0.0..=1.0).contains(a))
                 .unwrap_or_else(|| {
-                    self.rejected(key, value, "1.0");
-                    1.0
+                    self.rejected(key, value, used);
+                    fallback
                 }),
         }
     }
@@ -904,7 +1016,7 @@ impl Tokens {
             blend(self.yellow, self.bg, 0.14),
         );
         let sharp = self.corners == Some(WindowCorners::Sharp);
-        let tokens: [(&str, String); 42] = [
+        let tokens: [(&str, String); 45] = [
             ("bg", self.bg.css()),
             ("surface", self.surface.css()),
             ("ground", at(self.bg, alpha)),
@@ -925,6 +1037,10 @@ impl Tokens {
             ("ctl-focus-fill", c.focus_fill.css()),
             ("ctl-focus-border", c.focus_border.css()),
             ("ctl-selected-fill", c.selected_fill.css()),
+            // The chosen state under an Omarchy theme (D67).
+            ("ctl-selected-border", self.chosen.toggle_border.css()),
+            ("pick-selected", self.chosen.pick_selected.css()),
+            ("pick-unselected", self.chosen.pick_unselected.css()),
             ("ctl-pressed-fill", c.pressed_fill.css()),
             // A tooltip and the open list's card (D58).
             ("tip-bg", tip.bg.css()),

@@ -88,6 +88,7 @@ focus-border-alpha = 0.25
 selected-color        = "#808080"
 selected-fill-alpha   = 0.18
 selected-border       = "#808080"
+selected-border-width = 0
 selected-border-alpha = 1.0
 pressed-fill-alpha   = 0.22
 
@@ -108,6 +109,13 @@ background-alpha = 1.0
 text             = "#808080"
 border           = "hyprland.active-border"
 border-alpha     = 1.0
+
+[image-picker]
+text                    = "#808080"
+selected-border         = "#808080"
+selected-border-alpha   = 1.0
+unselected-border       = "#808080"
+unselected-border-alpha = 0.28
 "##;
 
 fn rgb(hex: &str) -> Rgb {
@@ -193,10 +201,12 @@ fn check_colours(window: &Window, tokens: &Tokens, what: &str) {
     );
     let tile = &window.display_page().tiles()[8];
     let border = pixel(&renderer, &tile.child, 0, tile.child.height() / 2);
-    // A rounded border is an antialiased path: a few levels off on its straight edge too.
+    // The theme's own chosen colour: the accent in OpenDeepCool's own theme, an Omarchy theme's
+    // [image-picker] selected border (design, D67). A rounded border is an antialiased path: a
+    // few levels off on its straight edge too.
     let off = border
         .iter()
-        .zip(tokens.accent.0)
+        .zip(tokens.chosen.pick_selected.rgb.0)
         .map(|(g, w)| (i16::from(*g) - i16::from(w)).abs())
         .max()
         .unwrap_or(0);
