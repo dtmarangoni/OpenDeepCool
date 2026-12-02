@@ -75,7 +75,7 @@ impl Values {
 
 /// The picture of `mode` for `values`: its strip, its home and whether it must scroll. The
 /// movement ([`Marquee`]) and the rotation (`Frame::rotated`) come after. Each value the mode
-/// shows, top first, is its own metric's, drawn by that metric's rule ([`Band::of`]); only a
+/// shows, top first, is its own metric's, drawn by that metric's rule as a [`Band`]; only a
 /// temperature reads `unit`. Modes 1–12 lay their one or two values out on the whole grid, and
 /// modes 18–22 their one value in rows 2–6. `None` for a Music mode that shows no value (13 to 16
 /// and 23 to 26: the spectrum, the emoji and the Dancer are drawn by their own state machines).
