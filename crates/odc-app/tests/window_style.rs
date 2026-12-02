@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 6] = [
+const CHECKS: [(&str, Check); 7] = [
     (
         "no_style_gives_a_css_problem_and_the_glass_rule_is_accepted",
         css_clean,
@@ -43,6 +43,10 @@ const CHECKS: [(&str, Check); 6] = [
     (
         "the_default_theme_is_drawn_disabled_while_the_system_theme_is_followed",
         default_theme_disabled,
+    ),
+    (
+        "a_row_of_linked_toggles_rounds_only_its_outer_corners",
+        linked_corners,
     ),
 ];
 
@@ -335,6 +339,44 @@ fn own_light_tiles(app: &gtk::Application) {
     });
     run_for(Duration::from_millis(300));
     assert!(!w.has_css_class("own-light"), "a light Omarchy theme");
+    close(window);
+}
+
+// A row of linked toggles rounds only its two outer corners (design, D59), in OpenDeepCool's own
+// dark theme with Appearance's Dark chosen (its border the accent): rounded, Dark's top-left
+// corner pixel, the group's outer corner, shows the card, and its top-right one, where Light
+// joins it, is its border's colour; sharp, both are its border's.
+fn linked_corners(app: &gtk::Application) {
+    let (window, _) = shown(app);
+    let w = window.widget();
+    let tokens = Tokens::default_theme(true);
+    for corners in [WindowCorners::Rounded, WindowCorners::Sharp] {
+        window.state(own(WindowOpacity::Opaque, corners));
+        WidgetExt::activate_action(w, "win.configuration", None).expect("the page");
+        run_for(Duration::from_millis(300));
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, w);
+        let dark = window.names().find("Dark theme").expect("Dark");
+        let b = dark.compute_bounds(w).expect("a place");
+        let (left, top, right) = (b.x() as i32, b.y() as i32, (b.x() + b.width()) as i32 - 1);
+        let (outer, inner) = (picture.at(left, top), picture.at(right, top));
+        let (border, card) = (tokens.accent, tokens.surface);
+        assert!(
+            distance(inner, border) <= 6,
+            "{corners:?}: the inner corner is {inner:?}, not the border {border:?}"
+        );
+        match corners {
+            WindowCorners::Rounded => assert!(
+                distance(outer, card) < distance(outer, border),
+                "rounded: the outer corner is {outer:?}, not the card's"
+            ),
+            WindowCorners::Sharp => assert!(
+                distance(outer, border) <= 6,
+                "sharp: the outer corner is {outer:?}, not the border {border:?}"
+            ),
+        }
+        drop(renderer);
+    }
     close(window);
 }
 

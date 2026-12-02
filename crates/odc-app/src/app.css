@@ -115,6 +115,18 @@ flowboxchild.tile:disabled {
   color: var(--disabled);
 }
 
+/* A row of linked toggles is one control: only its two outer corners are rounded (design, D59).
+   Each toggle keeps its four borders, so a chosen one's frame stays whole. */
+.linked > button:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.linked > button:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 /* A toggle that is pressed and insensitive keeps a shape, not strength: a 1 px frame in
    --disabled round the normal fill, so the saved value can still be found without a tint under
    the label (which would take the label's contrast from 2.8 to 1.8:1 in the dark theme). */
