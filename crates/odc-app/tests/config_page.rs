@@ -958,9 +958,10 @@ fn configuration_end(app: &gtk::Application) {
     close(window);
 }
 
-// Keyboard focus shows (design, D64, S-9), in Dusk and Snowday, as after a key: a tile, a toggle,
-// the Peak dots switch and a scale each have the app's ring, the accent 2 px outside the box, and
-// the scale no second ring. Saved for a person to look at, the tile focused and then the scale.
+// Keyboard focus shows (design, D64, S-9), in Dusk and Snowday, as after a key: a tile, a Rotation
+// toggle that isn't the group's first, the Peak dots switch and a scale each have the app's ring,
+// the accent 2 px outside the box, and no box that holds the control has one (D69); the scale has
+// no second ring (D57). Saved for a person to look at, the tile focused and then the scale.
 fn focus_rings(app: &gtk::Application) {
     let (window, _) = shown(app);
     let root = window.widget().clone();
@@ -973,22 +974,14 @@ fn focus_rings(app: &gtk::Application) {
         };
         look.show(&window, with(|_| {}));
         run_for(Duration::from_millis(300));
-        root.set_focus_visible(true);
-        let ring_at = |widget: &gtk::Widget, what: &str| {
-            widget.grab_focus();
-            run_for(Duration::from_millis(150));
-            let renderer = Renderer::new();
-            let picture = Picture::of(&renderer.0, &root);
-            let b = widget.compute_bounds(&root).expect("a place");
-            let ring = picture.at((b.x() + b.width() / 2.0) as i32, b.y() as i32 - 3);
-            assert!(
-                near(ring, t.accent),
-                "{look:?}, {what}: the ring 2 px outside the box is {ring:?}, not the accent"
-            );
-            (renderer, picture)
+        // Each control focused in turn, the window drawn with focus hidden and shown: its own
+        // ring, and none on a box that holds it (D69).
+        let ring_alone = |widget: &gtk::Widget, what: &str| {
+            common::ring_alone(&window, widget, t.accent, &format!("{look:?}, {what}"));
         };
         let tile = find::<gtk::Widget>(&window, "Load: GPU");
-        let (renderer, _) = ring_at(&tile, "a tile");
+        ring_alone(&tile, "a tile");
+        let renderer = Renderer::new();
         print!(
             "{}; ",
             save_png(&renderer.0, &root, &format!("focus-display-{suffix}")).display()
@@ -997,11 +990,12 @@ fn focus_rings(app: &gtk::Application) {
         WidgetExt::activate_action(window.widget(), "win.configuration", None).expect("the page");
         run_for(Duration::from_millis(300));
         for name in ["Rotation 90°", "Peak dots"] {
-            let widget = find::<gtk::Widget>(&window, name);
-            drop(ring_at(&widget, name));
+            ring_alone(&find::<gtk::Widget>(&window, name), name);
         }
         let scale = find::<gtk::Widget>(&window, "Bar fall");
-        let (renderer, picture) = ring_at(&scale, "Bar fall");
+        ring_alone(&scale, "Bar fall");
+        let renderer = Renderer::new();
+        let picture = Picture::of(&renderer.0, &root);
         one_ring(&picture, &scale, &root, t, &format!("{look:?}, Bar fall"));
         print!(
             "{}; ",

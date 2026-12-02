@@ -875,9 +875,10 @@ fn to_page_end(window: &odc_app::ui::window::Window) {
 // theme's `yellow`. The Configuration page, focus shown on the chosen Rotation toggle: the Default
 // Theme section's heading is `foreground` over `lighter_background` at 40 per cent (dark) or 55
 // (light); at the page's end the Peak dots' hint and a scale's "Moderate" mark are `muted`. A text
-// is read at its strongest pixel, ±3 per channel. The focus ring, the chosen toggle's fill and a
-// control's border are `omarchy_chosen`'s checks, in the same themes. Saved for a person to look
-// at.
+// is read at its strongest pixel, ±3 per channel. On the chosen tile and the chosen toggle the
+// focus ring is the theme's accent, and no box that holds them has one (D69). The chosen toggle's
+// fill and a control's border are `omarchy_chosen`'s checks, in the same themes. Saved for a person
+// to look at, with focus shown.
 fn omarchy_values(app: &gtk::Application) {
     let (window, _) = shown(app);
     let w = window.widget().clone();
@@ -913,16 +914,21 @@ fn omarchy_values(app: &gtk::Application) {
         common::gpu_gone_in(&mut state);
         look.show(&window, state);
         run_for(Duration::from_millis(400));
-        w.set_focus_visible(true);
-        window
+        // Focus on the chosen tile, drawn hidden and then shown: its ring alone (D69).
+        let chosen = window
             .display_page()
             .tiles()
             .iter()
             .find(|tile| tile.mode.number() == 9)
             .expect("the chosen tile")
             .child
-            .grab_focus();
-        run_for(Duration::from_millis(150));
+            .clone();
+        common::ring_alone(
+            &window,
+            chosen.upcast_ref(),
+            t.accent,
+            &format!("{look:?}, the chosen tile"),
+        );
         let renderer = Renderer::new();
         let picture = Picture::of(&renderer.0, &w);
         let reason = find_label(
@@ -947,16 +953,19 @@ fn omarchy_values(app: &gtk::Application) {
             save_png(&renderer.0, &w, &format!("{name}-display")).display()
         );
         // The Configuration page at its top (the last look left it at its end), focus shown on
-        // the chosen Rotation toggle.
+        // the chosen Rotation toggle: its ring alone (D69).
+        drop(renderer);
         WidgetExt::activate_action(&w, "win.configuration", None).expect("the page");
         window.config_page().scroller().vadjustment().set_value(0.0);
         run_for(Duration::from_millis(300));
-        window
-            .names()
-            .find("Rotation 0°")
-            .expect("the toggle")
-            .grab_focus();
-        run_for(Duration::from_millis(150));
+        let zero = window.names().find("Rotation 0°").expect("the toggle");
+        common::ring_alone(
+            &window,
+            &zero,
+            t.accent,
+            &format!("{look:?}, the chosen Rotation toggle"),
+        );
+        let renderer = Renderer::new();
         let picture = Picture::of(&renderer.0, &w);
         let heading = window
             .names()

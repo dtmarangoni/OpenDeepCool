@@ -433,6 +433,78 @@ pub fn strongest(
     best.0
 }
 
+/// The focus ring on the focused control alone (design, D69). Gives `control` the focus and draws
+/// the window twice, focus hidden and then shown, leaving it shown, so a picture saved next is the
+/// second drawing. (1) The pixel 2 px outside the control's box, half way along its top, is
+/// `accent` (±2 per channel) when shown and isn't when hidden. (2) For each box that holds the
+/// control, from its parent up to the page's scrolled area, the pixel 3 px outside the box at the
+/// middle of each side is the same in both drawings (±2 per channel); a point within 4 px of the
+/// control's box, or outside the window, is skipped. A ring 2 px wide at a 2 px offset covers the
+/// band 2 to 4 px outside a box, so a ring on any of them fails (2), which names each such box.
+pub fn ring_alone(window: &Window, control: &gtk::Widget, accent: Rgb, what: &str) {
+    let root = window.widget().clone();
+    root.set_focus_visible(false);
+    control.grab_focus();
+    let draw = |shown: bool| {
+        root.set_focus_visible(shown);
+        run_for(Duration::from_millis(150));
+        let renderer = Renderer::new();
+        Picture::of(&renderer.0, &root)
+    };
+    let (hidden, shown) = (draw(false), draw(true));
+    let place = |widget: &gtk::Widget| widget.compute_bounds(&root).expect("a place");
+    let c = place(control);
+    let (x, y) = ((c.x() + c.width() / 2.0) as i32, c.y() as i32 - 3);
+    assert!(
+        near(shown.at(x, y), accent) && !near(hidden.at(x, y), accent),
+        "{what}: 2 px outside the control, {:?} with focus shown and {:?} hidden, the accent {accent:?}",
+        shown.at(x, y),
+        hidden.at(x, y)
+    );
+    let (width, height) = (root.width(), root.height());
+    let (left, top) = (c.x() as i32, c.y() as i32);
+    let (right, bottom) = ((c.x() + c.width()) as i32, (c.y() + c.height()) as i32);
+    let by_control =
+        |x: i32, y: i32| x >= left - 4 && x < right + 4 && y >= top - 4 && y < bottom + 4;
+    let mut ringed = Vec::new();
+    let mut reached = false;
+    let mut at = control.parent();
+    while let Some(widget) = at {
+        let b = place(&widget);
+        let (l, t) = (b.x() as i32, b.y() as i32);
+        let (r, u) = ((b.x() + b.width()) as i32, (b.y() + b.height()) as i32);
+        for (side, x, y) in [
+            ("top", (l + r) / 2, t - 3),
+            ("bottom", (l + r) / 2, u + 2),
+            ("left", l - 3, (t + u) / 2),
+            ("right", r + 2, (t + u) / 2),
+        ] {
+            if x < 0 || y < 0 || x >= width || y >= height || by_control(x, y) {
+                continue;
+            }
+            let (before, after) = (hidden.at(x, y), shown.at(x, y));
+            if !near(after, Rgb(before)) {
+                ringed.push(format!(
+                    "{} {:?} at {side} {x},{y}: {before:?} hidden, {after:?} shown",
+                    widget.type_().name(),
+                    widget.css_classes()
+                ));
+            }
+        }
+        if widget.is::<gtk::ScrolledWindow>() {
+            reached = true;
+            break;
+        }
+        at = widget.parent();
+    }
+    assert!(reached, "{what}: no scrolled area holds the control");
+    assert!(
+        ringed.is_empty(),
+        "{what}: a box that holds the focused control changed when focus was shown: {}",
+        ringed.join("; ")
+    );
+}
+
 /// Which of `options` a pixel is nearest to.
 pub fn nearest<'a>(px: [u8; 3], options: &[(&'a str, Rgb)]) -> &'a str {
     options
