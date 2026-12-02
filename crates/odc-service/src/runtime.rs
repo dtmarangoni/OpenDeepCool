@@ -237,7 +237,7 @@ pub trait Outputs {
 
 /// When tick `n` is due: `n` × 100 ms after `start`. Counted in nanoseconds as a `u128`, which a
 /// `u64` of ticks can't overflow, where `TICK * u32` stopped the service after 2³² ticks, 13.6
-/// years without a restart (Phase 12 Rust review, RST-10).
+/// years without a restart (Phase 12 Rust review, RST-09).
 pub fn due_at(start: Instant, n: u64) -> Instant {
     start + Duration::from_nanos_u128(u128::from(n) * TICK.as_nanos())
 }

@@ -223,7 +223,7 @@ fn a_late_tick_skips_the_missed_deadlines_and_keeps_the_grid() {
 }
 
 // Tick n is due n × 100 ms after the start, also past 2³² ticks, 13.6 years of running, where a
-// u32 count stopped the service (Phase 12 Rust review, RST-10).
+// u32 count stopped the service (Phase 12 Rust review, RST-09).
 #[test]
 fn ticks_stay_on_the_grid_past_two_to_the_32() {
     let start = Instant::now();
