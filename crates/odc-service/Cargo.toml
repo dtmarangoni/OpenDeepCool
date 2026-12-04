@@ -25,8 +25,8 @@ zbus = { workspace = true, features = ["service"] }
 odc-gpu-rank = { path = "../odc-gpu-rank" }
 odc-manifest = { path = "../odc-manifest" }
 odc-testkit = { path = "../odc-testkit" }
-# The panic test's child turns its core dump off (owner, 2026-11-04); already in the tree through
-# zbus.
+# The panic and lost-bus tests' children turn their core dumps off (owner, 2026-11-04); already in
+# the tree through zbus.
 rustix = { workspace = true, features = ["process"] }
 # The fake polkit runs on a peer-to-peer connection (Phase 7 plan, Task 7); no new crate.
 zbus = { workspace = true, features = ["p2p"] }
@@ -38,6 +38,10 @@ path = "src/main.rs"
 
 [[test]]
 name = "panic"
+harness = false
+
+[[test]]
+name = "lost_bus"
 harness = false
 
 [lints]

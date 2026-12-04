@@ -119,6 +119,8 @@ fn run(dev: bool, journal: &Arc<dyn Journal>) -> Result<(), String> {
             "started"
         },
     );
+    // A stop signal ends the service here; a lost bus connection ends it from the D-Bus side's
+    // thread, with an error line and a failure exit (owner, 2026-12-04; Phase 12 plan D14).
     let signal = signals.forever().next();
     let _ = sd_notify("STOPPING=1");
     running.stop();

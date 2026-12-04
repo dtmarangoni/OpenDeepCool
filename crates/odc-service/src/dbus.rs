@@ -1256,7 +1256,7 @@ impl Drop for Side {
 
 /// The D-Bus side's one `block_on` future: the connection, the interfaces, the subscriptions,
 /// the name, then the watchers' signals, the names that leave the bus and the wake-ups, until the
-/// service stops.
+/// service stops, or the bus connection ends, which ends the service ([`lost`]).
 async fn serve(parts: Parts, ready: &Sender<Result<(), String>>, stop: &AtomicBool) {
     let (conn, shared, names, sleep) = match set_up(parts).await {
         Ok(set) => set,
@@ -1275,13 +1275,31 @@ async fn serve(parts: Parts, ready: &Sender<Result<(), String>>, stop: &AtomicBo
     ];
     first_of(tasks).await;
     if !stop.load(Ordering::Relaxed) {
-        // The bus went away: the service ends, and systemd starts it again.
-        panic!("the D-Bus connection ended");
+        lost(&shared);
     }
     // The interfaces hold users of the connection; without them, it closes.
     let server = conn.object_server();
     let _ = server.remove::<Main, _>(OBJECT_PATH).await;
     let _ = server.remove::<Dev, _>(DEV_PATH).await;
+}
+
+/// The bus connection ended while the service wasn't stopping: an outside event, not a bug, so
+/// the service ends with an error line and a failure exit, which systemd restarts as it restarts
+/// a crash (`Restart=on-failure`), with no core dump; a panic stays for a bug (owner, 2026-12-04;
+/// Phase 12 plan D14; architecture review ARC-05). It ends from this thread: the main thread
+/// waits for a signal that won't come. Nothing is left to save, since the settings are stored at
+/// each change, but the dev copy's recording, which is flushed first.
+fn lost(shared: &Shared) -> ! {
+    if let Some(dev) = &shared.dev {
+        dev.recording.flush();
+    }
+    shared.journal.write(
+        Priority::Error,
+        "the bus connection ended: the service ends with a failure, so that systemd starts it again",
+    );
+    // `ExitCode::FAILURE`, as `main` returns for its other failures. The standard library lets
+    // one thread at a time exit (its `process::exit`, "Safe interop with C code").
+    std::process::exit(1)
 }
 
 async fn set_up(parts: Parts) -> zbus::Result<(Connection, Arc<Shared>, NameWatch, SleepWatch)> {
