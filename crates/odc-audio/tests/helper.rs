@@ -223,7 +223,8 @@ struct Knobs {
     refuse_watch: AtomicBool,
     refuse_attach: AtomicBool,
     watches: AtomicUsize,
-    attaches: AtomicUsize,
+    /// When each `AttachAudio()` came: the helper's tries.
+    tries: Mutex<Vec<Instant>>,
     watchers: Mutex<Vec<String>>,
     audio: PipeAudio,
 }
@@ -277,7 +278,11 @@ impl FakeMain {
     }
 
     async fn attach_audio(&self, #[zbus(header)] header: Header<'_>) -> Result<OwnedFd, Error> {
-        self.knobs.attaches.fetch_add(1, Ordering::SeqCst);
+        self.knobs
+            .tries
+            .lock()
+            .expect("the tries")
+            .push(Instant::now());
         if !self.knobs.wanted.load(Ordering::SeqCst) {
             return Err(Error::AudioNotWanted("mode 1 is shown".into()));
         }
@@ -382,7 +387,24 @@ impl FakeService {
     }
 
     fn attaches(&self) -> usize {
-        self.knobs.attaches.load(Ordering::SeqCst)
+        self.knobs.tries.lock().expect("the tries").len()
+    }
+
+    /// When the helper first asked for a pipe. A count of tries or starts begins there, not at the
+    /// helper's start, so a PC slow to start can't make it fall short of what the fallback timer
+    /// makes (Phase 12 Rust review, RST-18).
+    fn first_try(&self) -> Instant {
+        assert!(
+            within(FIRST_TRY, || self.attaches() > 0),
+            "the helper never asked for a pipe"
+        );
+        self.knobs.tries.lock().expect("the tries")[0]
+    }
+
+    /// The tries in the `window` that opens at `first`.
+    fn tries_within(&self, first: Instant, window: Duration) -> usize {
+        let tries = self.knobs.tries.lock().expect("the tries");
+        tries.iter().filter(|&&at| at <= first + window).count()
     }
 
     fn hears(&self, sample: f32) -> bool {
@@ -490,6 +512,16 @@ fn bus(dir: &Path) -> PrivateBus {
 
 const SECOND: Duration = Duration::from_secs(1);
 
+/// The longest the helper may take from its start to its first `AttachAudio()`, which was
+/// measured at 1.5 to 2.1 ms (2026-12-04): far more than the sixty times the owner asks of a
+/// test's margin, so that slower PCs pass (2026-11-17).
+const FIRST_TRY: Duration = Duration::from_secs(3);
+
+/// Sleeps until `at`, if it hasn't passed.
+fn sleep_until(at: Instant) {
+    thread::sleep(at.saturating_duration_since(Instant::now()));
+}
+
 // Phase 9 plan, Task 4: the fake recorder's samples reach the fake service through the pipe; when
 // the service closes the pipe the recorder ends, and the helper attaches again only while
 // AudioWanted is still true.
@@ -556,9 +588,10 @@ fn a_refused_attach_is_logged_once_and_tried_again_only_on_a_change_or_the_timer
         &bus,
         config(&dir, Duration::from_millis(100), Duration::from_millis(400)),
     );
-    thread::sleep(Duration::from_millis(2500));
-    // At 0, 0.1, 0.3, 0.7, 1.1, 1.5, 1.9 and 2.3 s.
-    let tries = service.attaches();
+    let (first, window) = (service.first_try(), Duration::from_millis(2500));
+    sleep_until(first + window);
+    // At 0, 0.1, 0.3, 0.7, 1.1, 1.5, 1.9 and 2.3 s from the first.
+    let tries = service.tries_within(first, window);
     assert!((5..=10).contains(&tries), "{tries} tries");
     assert_eq!(helper.log.count("refused this session's sound"), 1);
     assert!(runs(&dir).is_empty());
@@ -617,13 +650,13 @@ fn a_recorder_that_fails_at_once_is_started_again_only_after_the_timer() {
     let dir = case("fail");
     fs::write(dir.join("mode"), "fail").expect("the mode");
     let bus = bus(&dir);
-    let _service = FakeService::start(&bus, true);
+    let service = FakeService::start(&bus, true);
     let helper = Helper::start(
         &bus,
         config(&dir, Duration::from_millis(200), Duration::from_millis(800)),
     );
-    thread::sleep(Duration::from_millis(1700));
-    // At 0, 0.2, 0.6 and 1.4 s.
+    sleep_until(service.first_try() + Duration::from_millis(1700));
+    // Started at 0, 0.2, 0.6 and 1.4 s from the first try, each just after its own try.
     let started = runs(&dir).len();
     assert!((3..=5).contains(&started), "{started} starts");
     assert!(helper.log.count("pw-record ended") >= 1);
@@ -636,7 +669,8 @@ fn a_missing_pw_record_is_logged_once() {
     let mut settings = config(&dir, Duration::from_millis(100), Duration::from_millis(400));
     settings.program = dir.join("no-pw-record-here");
     let helper = Helper::start(&bus, settings);
-    thread::sleep(Duration::from_millis(1500));
+    sleep_until(service.first_try() + Duration::from_millis(1500));
+    // At 0, 0.1, 0.3, 0.7 and 1.1 s from the first.
     assert!(service.attaches() >= 3, "{} tries", service.attaches());
     assert_eq!(
         helper
