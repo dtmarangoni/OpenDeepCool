@@ -263,13 +263,19 @@ fn a_frame_watcher_that_stops_passing_gets_the_whole_state_with_the_readings_aga
             refused.main.watch_frames().await,
             Err(Error::NotAuthorized(_))
         ));
-        watcher.main.watch().await.expect("watches");
-        watcher.main.watch_frames().await.expect("watches frames");
+        // The stream first, so the whole `Readings` a new frame watcher is sent arrives in it here,
+        // and never after polkit refuses the watcher, where it would read as a signal sent to a
+        // watcher that fails its check (seen once in a workspace run, 2026-12-04).
         let mut changes = watcher
             .main
             .receive_state_changed()
             .await
             .expect("a stream");
+        watcher.main.watch().await.expect("watches");
+        watcher.main.watch_frames().await.expect("watches frames");
+        let (names, state) = next_changes(&mut changes, WAIT).await.expect("Readings");
+        assert_eq!(names, ["Readings"]);
+        assert_eq!(state.readings, Some(readings_of(50_000)));
         let h = &h;
         let until = |line: String| async move {
             for _ in 0..30 {
