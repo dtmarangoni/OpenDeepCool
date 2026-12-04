@@ -2,6 +2,7 @@
 
 **Specialist:** Subagent 1, software architecture and system design
 **Reviewed:** 2026-11-25, on branch `phase-12-deep-review`, from `113ad8f` (the baseline's code, `a27d4fa`, unchanged) to `41ad70d`
+**Follow-up (Sub-phase 9, 2026-12-04):** the owner's answers to Q1 and Q2 (plan D14), built from `d719760` to `20dcf9e` by a new architecture specialist, since the first one's session had ended; each addition below is marked "(Sub-phase 9, 2026-12-04)"
 **Prefix of the findings:** ARC
 **Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md), its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Technical Approach, Testing Strategy, Phase 12, Decisions Log), [`project-overview.review.md`](../solution-reviews/project-overview.review.md), the spec (`docs/spec/`), the Phase 7 plan and review on supervision, the Phase 11a report's "After the housekeeping", and the code of every crate. No specialist report existed before this one.
 
@@ -16,6 +17,8 @@ I found no Critical or High issue. I found three Medium ones and ten Low ones:
 - **Left as notes:** a missed `READY=1` leaves no journal line (ARC-11), the service's sensor port repeats the readings port (ARC-12), and each shipped program writes its own journal lines (ARC-13).
 
 Seven commits of changes, each through the guard, and this report's. Every password-free check passes as at the baseline, with two tests more (753), and the package still builds, installs and uninstalls with them.
+
+**(Sub-phase 9, 2026-12-04)** The owner answered Q1 and Q2 as recommended (plan D14), and both are built. The service's own D-Bus calls end at 5 s, so a polkit that doesn't answer gets the call refused with `NotAuthorized` and a warning; the D-Bus side's check each second is its progress for the watchdog, so a D-Bus side that stops ends in a restart (ARC-03). A lost bus ends the service with an error line and exit status 1, which systemd restarts as before, with no panic and no core dump (ARC-05). A test of a frame watcher that raced its first `Readings` failed once in a workspace run and is fixed (ARC-14). Four commits, each through the guard, and this addition's; 794 workspace tests pass (791 before), with the new lost-bus program beside them.
 
 ## 2. Review scope
 
@@ -136,6 +139,10 @@ None.
 - **Effect:** if polkit accepted a call and never answered, or the D-Bus side blocked for any other reason, the cooler would keep drawing while the settings app and the sound helper wait forever: no `StateChanged`, no attach, no restart. The app's calls have no timeout either, so its reconnect waits too. How likely a silent polkit is, is **unverified**; the gap is between "a hang must end in a restart" (the PRD's Decisions Log, Service threads and supervision, `opendeepcool-lp360.prd.md:677`) and what the watchdog sees.
 - **Recommendation:** a question for the owner (below), because it changes when the service restarts. My recommendation: give the service's own connection a method timeout, so a polkit check that never answers becomes a refusal with a journal line, and count the D-Bus side's once-a-second check as progress in `Progress::healthy`, so a D-Bus side that stops ends in a restart like the other threads. Then make the PRD's wording match.
 - **Done:** question for the owner (Q1).
+- **Done (Sub-phase 9, 2026-12-04):** fixed in `a3b489a` and `135f579`, as the owner answered on 2026-12-04 ("all as recommended", plan D14, Q1).
+  - **The time limit** (`a3b489a`): the service's connection has zbus's `method_timeout` of `CALL_LIMIT`, 5 s (`dbus.rs`, `set_up`). It covers every D-Bus call the service makes, since each goes through `Connection::call_method`, which applies it: polkit's `CheckAuthorization`, the bus's `GetConnectionCredentials`, `NameHasOwner` and `GetNameOwner`, and at start `AddMatch` and `RequestName`. The service calls no method of logind's: it only receives `PrepareForSleep` and asks the bus who owns logind's name, which the limit covers. A timed-out call fails with `zbus::Error::InputOutput` of kind `TimedOut`; `PolkitAuthorizer` names it ("polkit didn't answer within 5 s"), and `Shared::check` refuses the call with `NotAuthorized`, as the contract refuses any call, now written in `docs/spec/dbus.md` (Who may call, Errors). Every refused call's journal line is written in one function, `Shared::refusal`, a failed check's included, at warning, since then polkit is at fault, not the caller; the security specialist's limit on refusal lines (Q5) goes there.
+  - **Why 5 s:** polkit answers in milliseconds (a whole `pkcheck` run took 4.9 to 6.6 ms here), and 5 s is half the watchdog's 10 s progress window, which a compile-time assertion keeps, so a check each second that waits the whole limit still shows progress well within the window. D-Bus libraries' usual 25 s (sd-bus) would not fit in it. The price: a check that an administrator's own polkit rule makes longer than 5 s, up to polkit's own limits of 10 s for a helper and 15 s for a script, is refused.
+  - **The watchdog** (`135f579`): `Progress` has a third part, the D-Bus side, and `healthy` needs all three within the window. The D-Bus side marks it when its loop starts, when each check each second begins, and when each polkit check in it ends (`Shared::recheck`): with an answer, an error or none within the limit. So a D-Bus side that waits for a silent polkit progresses at least every 5 s, however many watchers it checks in turn, and one that stops, in the loop or anywhere on its thread, is restarted within about 25 s (the 10 s window, then `WatchdogSec=15`). The PRD's service model and its Decisions Log row "Service threads and supervision" name the D-Bus side among the watched parts; OV-03's and P7-01's outcomes are history and stay.
 
 ### Low
 
@@ -152,6 +159,7 @@ None.
 - **Effect:** an outside event looks like a crash in the journal and in `coredumpctl`; the dump holds the service's memory, in a Music mode its latest sound window among it. A bus that goes away while the system runs is rare (**unverified** how often on Arch).
 - **Recommendation:** a question for the owner, since the owner chose that a panic ends the process: end with an error line and a failure exit instead, which restarts the same way, without a dump.
 - **Done:** question for the owner (Q2).
+- **Done (Sub-phase 9, 2026-12-04):** fixed in `20dcf9e`, as the owner answered (plan D14, Q2): when the connection ends while the service isn't stopping, `dbus::lost` flushes the dev copy's recording, writes "the bus connection ended: the service ends with a failure, so that systemd starts it again" at priority 3, and exits with status 1, `ExitCode::FAILURE`, from the D-Bus side's thread, since the main thread waits for a signal that won't come. `Restart=on-failure` restarts an unclean exit code as it restarted the abort. Panics stay for bugs, and core dumps stay on. Nothing else needs saving: the settings are stored at each change. The standard library recommends returning from `main` when destructors must run; none must here, and its `exit` lets one thread exit at a time.
 
 #### ARC-06: Rule 5's table of entry points has stale rows
 
@@ -185,6 +193,7 @@ None.
 - **Evidence:** `crates/odc-service/src/main.rs:112` ignores the result of `sd_notify("READY=1")`; the function already returns `Ok` without `$NOTIFY_SOCKET` (`runtime.rs:584`), so an error means systemd is there and didn't get it. sd_notify(3)'s own implementation without libsystemd reports a failed `READY=1` and exits with a failure. The service would instead run until systemd's start timeout kills it, and the journal would say "timed out" without the cause.
 - **Recommendation:** at least an error line when `READY=1` can't be sent; whether to exit too is the owner's call, with ARC-05. Not done: no defect is proven, and a test would need to change `$NOTIFY_SOCKET`, which Rust 2024 makes `unsafe` and the workspace forbids; `sd_notify` would first need to take the socket as an argument.
 - **Done:** deferred, a recommendation.
+- **Done (Sub-phase 9, 2026-12-04):** the error line came with the Rust review's RST-02 (`a4204aa`), which gave `sd_notify` its socket as an argument. The exit the owner declined (plan D14, Q2): a failed `READY=1` keeps its error line, the service runs on, and systemd's start timeout still turns it into a failed start and a restart. Nothing changed here.
 
 #### ARC-12: The service's sensor port repeats the readings port
 
@@ -198,6 +207,12 @@ None.
 - **Effect:** three copies of about twenty lines. Sharing them would need a crate that all three could depend on, which is a new crate and the owner's call; it isn't worth one.
 - **Done:** a note only.
 
+#### ARC-14: A frame watcher's refusal test raced its first `Readings` (Sub-phase 9, 2026-12-04)
+
+- **Evidence:** in a workspace run on 2026-12-04, `frames::a_frame_watcher_that_stops_passing_gets_the_whole_state_with_the_readings_again` failed at its "skipped" check (`crates/odc-service/tests/dbus/frames.rs:286` at `d719760`); the D-Bus program alone then passed 6 times of 6. A new frame watcher is sent the whole `Readings` at once (`WatchFrames()` sends a pulse, and the D-Bus side's loop answers it). The test opened its `StateChanged` stream only after `WatchFrames()`, so when that first signal reached the client after the stream existed, the stream kept it, and the check that a refused watcher gets nothing read it. A 200 ms delay planted in the D-Bus side's loop made the old test fail at that line every time.
+- **Effect:** a failure with no defect behind it, which could stop a commit at the guard or a package build in its `check()`. The test is older than this phase (Phase 11a Task 13).
+- **Done:** fixed in `8fb1f69`: the stream opens first, and the test reads that first `Readings` (it must come, whole) before polkit refuses the watcher. With the planted delay the new test passes.
+
 ## 6. Evidence
 
 - **Dependency graph:** `cargo metadata --format-version 1 --offline` (edges in section 3); `cargo tree -p <crate> -e normal` for each shipped crate, counting the crate itself: the service links 69 packages, the GPU helper 23, the boot switch 1, the sound helper 35, the app 88, none of them a dev-only crate. `Cargo.lock`: 216 packages, two of them at two versions (`syn`, `zbus`).
@@ -207,6 +222,14 @@ None.
 - **Lock order** (no deadlock found): the D-Bus side takes the settings lock, then the sound's; the engine takes the sound's override, attachment and ring locks in that order; the audio reader takes only its ring, and lets it go before it reports an end.
 - **The new tests fail on the faults they're for:** `the_programs_that_ship_are_made_of_the_product_s_crates_alone` with a planted `odc-manifest` dependency of `odc-boot` (it listed `odc-manifest` among the linked crates); `its_interface_is_the_contract_s` with the fake's `SetMode` argument renamed (`[in number u]` against `[in mode u]`). Both plants were undone with the files' saved copies, and `git status` showed only the intended files.
 - **The guard's gap:** at `113ad8f`, `runs_rust_checks("README.md")` was false by its own test, while two packaging tests read the README; 52 commits in the history touched `README.md`, `music.md` or the checklist and no trigger path.
+- **(Sub-phase 9, 2026-12-04) Each new test failed on the fault it is for**, the fixed file saved, a plant of the old behaviour run, and the fixed file put back (`git status` showed only the intended files after each):
+  - `a_polkit_that_never_answers_gets_the_call_refused_at_the_time_limit_and_holds_up_no_one`, with the connection's `method_timeout` planted out: "refused at the limit, not later" (no answer within the 2 s limit and 1 s more). With the limit but the old check-failure line, written outside the refusal function: the line "SetMode(2) from :1.2: the polkit check failed: polkit didn't answer within 2 s" instead of "… refused: …".
+  - `the_watchdog_is_fed_only_while_every_watched_part_progresses`, with `healthy` planted back to the device and sensor threads alone: "the D-Bus side: stopped 10 s after the stall".
+  - `each_check_each_second_that_polkit_never_answers_ends_at_the_limit_as_progress`, with the mark at the end of each check planted out: "progress when the first check ends at the limit".
+  - `the_check_each_second_is_the_d_bus_side_s_progress_until_it_stops`, with every D-Bus mark planted out: "progress while it runs".
+  - `a_lost_bus_ends_the_service_with_an_error_line_and_a_failure_exit`, with the old `panic!` planted back: the child ended by signal 6, SIGABRT, its standard error holding the two `<2>` lines of the panic, and the test failed. The child's core dump was off, so the abort left none.
+  - ARC-14's test, the old version against a planted 200 ms delay in the D-Bus side's loop: the "skipped" failure of the workspace run; the new version passes against it.
+- **(Sub-phase 9, 2026-12-04) Timings on the development PC**, for the tests' margins (owner, 2026-11-17): a whole `pkcheck` of the service's `use` action took 4.9 to 6.6 ms (5 runs); a call refused at a 2 s limit came 0.5 to 0.7 ms after it, and the other caller's two calls were answered in 3.6 to 4.3 ms (the D-Bus program run 4 times); the lost-bus child served within 3.2 ms and ended within 10 ms of its bus stopping, the poll's step (3 runs).
 
 ## 7. Proposed improvements and their justification
 
@@ -216,10 +239,11 @@ None.
 | Run the guard's checks for every document the tests read | P5-08's rule; rule 4's "never commit failing tests" | Done, `140e94d` |
 | Check the fake service against the contract | Layer 4 of the app runs on it; a fake must match what it fakes | Done, `b4841f2` |
 | Correct the stale documents and comments | Documents that misdescribe the architecture mislead the next change | Done, `265f257`, `26a77f9`, `436eb51`, `41ad70d` |
-| Bound the service's own D-Bus calls, and watch the D-Bus side | "A hang must end in a restart" (PRD Decisions Log) | Question Q1 |
-| End on a lost bus with an error, not a panic | An outside event isn't a bug; no core dump | Question Q2 |
-| A dated update of the entry-points table | Rule 5's reference should list today's entry points | Question Q3 |
-| Log a failed `READY=1` | sd_notify(3)'s reference reports it | Recommendation (ARC-11) |
+| Bound the service's own D-Bus calls, and watch the D-Bus side | "A hang must end in a restart" (PRD Decisions Log) | Question Q1; done (Sub-phase 9, 2026-12-04), `a3b489a` and `135f579` |
+| End on a lost bus with an error, not a panic | An outside event isn't a bug; no core dump | Question Q2; done (Sub-phase 9, 2026-12-04), `20dcf9e` |
+| A dated update of the entry-points table | Rule 5's reference should list today's entry points | Question Q3; the security specialist's, last in Sub-phase 9 |
+| Log a failed `READY=1` | sd_notify(3)'s reference reports it | Recommendation (ARC-11); done by RST-02 (`a4204aa`), no exit (the owner, plan D14) |
+| A test that can't race its first `Readings` (Sub-phase 9, 2026-12-04) | A failure with no defect behind it stops a commit or a package build | Done, `8fb1f69` (ARC-14) |
 | `Sensors: Readings` | One definition of one port | For Sub-phase 6 (ARC-12) |
 
 ## 8. Changes actually implemented
@@ -233,6 +257,27 @@ None.
 7. **The app's client comment** (`41ad70d`).
 
 No product behaviour changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel. The only change in how a tool behaves is the guard running its checks for three more documents.
+
+**(Sub-phase 9, 2026-12-04)**, the owner's answers to Q1 and Q2 (plan D14) and one test fix:
+
+8. **A test that can't race its first `Readings`** (`8fb1f69`, ARC-14): `crates/odc-service/tests/dbus/frames.rs`.
+9. **The time limit on the service's own D-Bus calls** (`a3b489a`, ARC-03):
+   - `crates/odc-service/src/dbus.rs`: `CALL_LIMIT` (5 s, its reasons in its comment), `Parts::call_limit`, the connection's `method_timeout`, and `Shared::refusal`, which writes every refused call's line (`refused` at notice, a failed check at warning); `service.rs` passes `CALL_LIMIT`.
+   - `crates/odc-service/src/polkit.rs`: `PolkitAuthorizer` keeps the connection's limit and names a check that got no answer within it.
+   - `docs/spec/dbus.md` (Who may call, and `NotAuthorized` in Errors) and `odc-ipc`'s documentation of `NotAuthorized`: a check polkit doesn't answer within 5 s is a refusal.
+   - Tests: `HeldAuthority`, polkit served at its own name on the test's bus, which holds the checks of the callers it is told to; `Asks::Bus` and `Harness::start_with`, a D-Bus side that asks it over the bus within a limit; `tests/dbus/time_limit.rs`.
+   - The visible change: such a call is refused at 5 s with `NotAuthorized` and a warning, where it waited for good. `NotAuthorized` is the contract's own refusal, so no client changes.
+10. **The watchdog watches the D-Bus side** (`135f579`, ARC-03):
+    - `crates/odc-service/src/runtime.rs`: `Progress::dbus`, `Progress::dbus_at`, and `healthy` with three parts; `PROGRESS_WINDOW` public, for the assertion that the limit is at most half of it.
+    - `dbus.rs`: `Parts::progress`, the marks in `tell_watchers` and `Shared::recheck`; `service.rs` passes the service's `Progress`.
+    - The PRD: the service model and the Decisions Log row "Service threads and supervision".
+    - Tests: `tests/runtime.rs` (each watched part stalling in turn), `tests/dbus/watchdog.rs`, a second test in `time_limit.rs`, `Harness::progress_after` and `soon_within`.
+11. **A lost bus ends the service with an error line and a failure exit** (`20dcf9e`, ARC-05):
+    - `dbus.rs`: `lost`, in place of the `panic!`; a comment in `main.rs` where the main thread waits.
+    - The PRD's service model and the same Decisions Log row.
+    - `crates/odc-service/tests/lost_bus.rs`, a program of its own without libtest's harness (`[[test]] harness = false` in the crate's manifest), as the panic test is.
+
+No frame, D-Bus name, method, error name or state key, settings key, polkit action, installed path or pixel changed. Two behaviours changed, both the owner's (D14): the refusal at 5 s, and a lost bus's exit status 1 in place of an abort. The watchdog's window (10 s) and `WatchdogSec=15` are unchanged.
 
 ## 9. Tests and validation results
 
@@ -256,6 +301,34 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 
 **Deferred to Sub-phase 10:** none of my changes needs a real-cooler check: no service, device, drawing or sound code changed, only tests and documents. `app_real` and the full run stay deferred as for every specialist (plan D1).
 
+**(Sub-phase 9, 2026-12-04)** All on this PC, one at a time; the starting count was 791 passed, 0 failed, 6 ignored, 119 suites (the tracking file, on `ec7a8cc`).
+
+| Check | Result |
+|---|---|
+| `cargo test -p odc-service` on `d719760`, before any change | Passed; the D-Bus program 49 tests in 7.1 s |
+| `cargo test --workspace` with the time limit, before ARC-14's fix | Stopped at the D-Bus program: 1 failed, ARC-14's race; 602 passed in the programs before it |
+| `cargo test --workspace --no-fail-fast` before `a3b489a` | 792 passed, 0 failed, 6 ignored, 119 suites |
+| The same before `135f579` | 794 passed, 0 failed, 6 ignored, 119 suites |
+| The same before `20dcf9e` | 794 passed, 0 failed, 6 ignored, 119 suites; the four programs without libtest's harness (the panic tests of the service and of the two helpers, and the new lost-bus test) each printed ok |
+| The guard, at each of the four commits | Passed: fmt, clippy with every feature, the workspace tests, the udev rules (2 of 2) |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed before each commit |
+| `cargo fmt --all --check` | Passed |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | Passed before each code commit |
+| `cargo deny check` (`20dcf9e` adds a test target to the service's manifest) | advisories ok, bans ok, licenses ok, sources ok |
+| The D-Bus program alone | 6 runs of 50 tests, all passed, after ARC-14's failure; at the end 52 tests in about 10 s, two runs |
+| `coredumpctl list` | 73 entries before the first test and after every run, the planted panic's and the package test's included, the newest from 2026-12-02: no test left a core dump |
+| `cargo run -p odc-e2e -- --only package --require container`, on `20dcf9e` with a clean tree | Passed, 27 of 27, container real, about 11 minutes. It built the package the AUR way and the GitHub way with `check()`, which runs the new tests (205.6 s and 199.6 s), the AUR way's builds alike byte for byte; installed and uninstalled both ways; the upgrade; the signed tags; the root as before. No `packaging/` file changed, so the brief didn't require it; it ran because the new tests run inside `check()` on users' PCs |
+| Each new test against its planted fault | Each failed, then passed with the plant undone (section 6) |
+
+**Not run, and why:** layer 2 (no change to `odc-protocol`'s encoding or to what `odc-render` draws); `--only gpu-rank` and `--only sensors` (no change to those crates); `odc-bindings --check` (no change to its inputs); the app's weston tests and `--only app` (no change to the app or its driver; `odc-ipc` changed one documentation comment).
+
+**Deferred to Sub-phase 10** (the owner's password, plan D1):
+- the service's start check, and `--only service` (`odc-service` and `odc-ipc` changed): the real system bus and polkit within the 5 s limit, and the real D-Bus side feeding the real watchdog;
+- `--only music`: the D-Bus side's check each second of the attached sound helper now marks its progress;
+- `app_real` and the full run against the real service.
+
+No device or drawing code changed, so `--only device` and `--only display` need no rerun for these changes.
+
 ## 10. Remaining concerns and recommendations
 
 - ARC-03, ARC-05 and ARC-06 wait for the owner (below).
@@ -271,6 +344,26 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 3. **The entry-points table (ARC-06).** May the security specialist add a dated "Phase 12 update" under "Entry points after the cross-check" for its stale rows (the package scripts, the dev scripts, the app's `--report`, the settings file's device paths), the way its Phase 11a update did? **Recommendation:** yes.
 
 Implemented, but the owner may prefer otherwise: since `140e94d`, a commit that touches only the README runs the guard's checks (about two and a half minutes), because two packaging tests read it. If README commits should stay fast, the README can leave the list again, and its two tests then run only with code.
+
+### The questions now answered (Sub-phase 9, 2026-12-04)
+
+The owner answered all three on 2026-12-04, "all as recommended" (plan D14):
+
+1. **Q1 (ARC-03):** yes to both. Built in `a3b489a` (the time limit) and `135f579` (the watchdog), and the PRD's service model names the D-Bus side among the watched parts.
+2. **Q2 (ARC-05, ARC-11):** yes for a lost bus, built in `20dcf9e`; panics stay for bugs, and core dumps stay on. For a failed `READY=1`, no change: its error line (RST-02), and the service runs on.
+3. **Q3 (ARC-06):** yes, the security review's draft brought up to the end of the phase. That is the security specialist's, last in Sub-phase 9; it isn't changed here.
+
+The Note on README commits: they keep running the guard's checks.
+
+### What remains (Sub-phase 9, 2026-12-04)
+
+- **The watchers are still checked one after another.** With a polkit that answers no one, a round of n watchers takes n × 5 s, and no `StateChanged` and no readings go out meanwhile. The time limit bounds it now, and it happens only while polkit answers nobody. Concurrent checks would bound a round by one limit; that wasn't asked for, so it is a note for Phase 13 if wanted.
+- **A UI observation, no change proposed.** The settings app shows its own words for `NotAuthorized` ("This session may not change settings."), so a polkit that doesn't answer within 5 s reads as a refused session. The error's text says why, but the app doesn't show it, and the contract makes this a refusal on purpose (D14).
+- **For the security specialist, last in Sub-phase 9:**
+  - Q5's limit on refusal lines belongs in `Shared::refusal` (`dbus.rs`), which now writes every refused call's line, a check that got no answer included, at warning.
+  - Q3's update: the entry-points draft's "Calls whose polkit checks never answer keep only themselves waiting (SEC-14)" becomes a refusal at 5 s with `NotAuthorized` and a warning (D14); and a lost bus now ends the service with exit status 1 and an error line, not an abort.
+- **For the Arch Linux specialist:** the package's `check()` now runs three more D-Bus tests, of 3 to 7 s each in parallel with the rest, and the lost-bus program.
+- **Unverified:** how often the system bus goes away while Arch runs. Whether dbus-broker ever ends a pending call by itself no longer matters: the limit ends it.
 
 ### Scope overlap
 
@@ -290,6 +383,11 @@ Implemented, but the owner may prefer otherwise: since `140e94d`, a commit that 
 | `436eb51` | docs: Phase 12 architecture, the README names the settings app's flags as they are |
 | `41ad70d` | docs: Phase 12 architecture, the app's client says how zbus 6 runs its connection |
 | This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 architecture review, the report of Sub-phase 2 |
+| `8fb1f69` (Sub-phase 9, 2026-12-04) | test: Phase 12 architecture, a frame watcher's refusal test no longer races its first Readings |
+| `a3b489a` (Sub-phase 9) | fix: Phase 12 architecture, a polkit check with no answer within 5 s refuses the call instead of waiting for good |
+| `135f579` (Sub-phase 9) | fix: Phase 12 architecture, the watchdog restarts the service when its D-Bus side stops |
+| `20dcf9e` (Sub-phase 9) | fix: Phase 12 architecture, a lost bus ends the service with an error line and a failure exit, not a panic |
+| This addition's own commit (Sub-phase 9) | docs: Phase 12 architecture review, the Sub-phase 9 follow-up for Q1 and Q2 |
 
 ## 12. Official documentation and technical references
 
@@ -308,3 +406,20 @@ All read on 2026-11-25.
 - GTK 4, `gtk_widget_add_tick_callback`, <https://docs.gtk.org/gtk4/method.Widget.add_tick_callback.html>: called "usually at the frame rate of the output device or as quickly as the application can be repainted, whichever is slower".
 - zbus: the 6.2.0 and 6.1.0 READMEs, "Compatibility with async runtimes" ("a connection built outside a `zbus::block_on` call is simply run by that backend's own helper thread"), 6.2.0's `src/runtime/mod.rs` and `src/connection/builder.rs` (`method_timeout`, `None` by default), and the 5.19.0 README for comparison, as Cargo fetched the crates from crates.io; Context7 `/z-galaxy/zbus` for `method_timeout`.
 - **Unverified:** whether dbus-broker answers a caller's pending call with an error when the callee leaves the bus; whether polkit can accept a check and never answer; how often the system bus goes away while Arch runs.
+
+**(Sub-phase 9, 2026-12-04)** All read on 2026-12-04:
+
+- zbus 6.2.0, `connection::Builder::method_timeout`, <https://docs.rs/zbus/6.2.0/zbus/connection/struct.Builder.html#method.method_timeout>: "Method calls will return `zbus::Error::InputOutput(std::io::Error(kind: ErrorKind::TimedOut))` if a client does not receive an answer from a service in time". Context7 (`/z-galaxy/zbus`, which served 6.5.0's documents for 6.2.0) says the same of a timed-out call.
+- zbus 6.2.0's source, as Cargo fetched it from crates.io:
+  - `src/connection/mod.rs`: `call_method` applies the limit through the runtime's `timeout`; `Connection::method_timeout()`; `request_name_with_flags` calls `RequestName` through `call_method`.
+  - `src/runtime/timeout.rs`: the `TimedOut` error, the call's own outcome winning a tie.
+  - `src/proxy/mod.rs`: `Proxy::call` and `call_method` go through `Connection::call_method`; `call_with_flags` doesn't, and no proxy of the service sets a flag.
+  - `zbus_macros` 6.2.0, `src/proxy.rs`: a method without flags calls `Proxy::call`.
+  - `src/fdo/dbus.rs`: the bus's proxy, `GetConnectionCredentials`, `NameHasOwner`, `GetNameOwner` and `AddMatch` among its methods.
+  - `src/runtime/mod.rs` and the README, "Compatibility with async runtimes": a connection built inside `zbus::block_on` runs on that thread's runtime, and on a helper thread once no thread is inside `block_on`, which the tests' bus-served polkit relies on.
+- polkit(8), <https://polkit.pages.freedesktop.org/polkit/polkit.8.html>, and the installed manual page of polkit 128: a rule's script is killed after 15 s, a helper it spawns after 10 s, and "no other authorization check can be handled while the helper is running".
+- sd_bus_set_method_call_timeout(3), <https://www.freedesktop.org/software/systemd/man/latest/sd_bus_set_method_call_timeout.html> (systemd 262): "a predefined method call timeout of 25 seconds".
+- systemd.service(5), <https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html>: "The watchdog is activated when the start-up is completed", termination with `SIGABRT`; `Restart=on-failure` restarts "when the process exits with a non-zero exit code, is terminated by a signal (including on core dump …)", and when the watchdog timeout is triggered (its Table 1).
+- The Rust standard library, `std::process::exit`, <https://doc.rust-lang.org/std/process/fn.exit.html>: no destructors run; "preferably, simply return a type implementing `Termination` … from the `main` function" when a clean shutdown is needed; on Unix, "Rust mitigates this with a lock" against threads that exit at once. The toolchain's own source (1.99.1, `library/std/src/sys/exit.rs`, `unique_thread_exit`): the first thread exits, and any other waits.
+- PR_SET_DUMPABLE(2const), <https://man7.org/linux/man-pages/man2/PR_SET_DUMPABLE.2const.html>: the attribute "determines whether core dumps are produced for the calling process", which the lost-bus and panic tests' children turn off; and core(5), <https://man7.org/linux/man-pages/man5/core.5.html>, which refers to it.
+- `pkcheck --action-id io.github.dtmarangoni.OpenDeepCool1.use --process <the shell>`, five runs, for polkit's normal answer time (read-only; it changes nothing).
