@@ -4,7 +4,9 @@
 //! only compared with what the service found itself, and no file path is ever built from one
 //! (owner, 2026-10-26; solution review OV-14). The D-Bus side keeps the saved settings and meets
 //! the other threads only through the `Apply` mailbox, the device thread's control channel, the
-//! status and the pulse, so a slow polkit check never delays a frame.
+//! status and the pulse, so a slow polkit check never delays a frame. Its own calls end at a time
+//! limit ([`CALL_LIMIT`]), so a polkit that stops answering becomes a refused call, never a wait
+//! for good (owner, 2026-12-04; Phase 12 plan D14).
 
 use std::collections::{HashMap, HashSet};
 use std::future::{Future, poll_fn};
@@ -51,6 +53,18 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// How long the start waits for the bus.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long the service waits for the answer to each D-Bus call of its own (zbus's
+/// `method_timeout`, set on its connection): polkit's `CheckAuthorization`, and the bus's
+/// `GetConnectionCredentials`, `NameHasOwner` and `GetNameOwner`, and at start its `AddMatch` and
+/// `RequestName`. A polkit check with no answer by then is refused as any other is, with a
+/// journal line (owner, 2026-12-04; Phase 12 plan D14). polkit answers in milliseconds (a whole
+/// `pkcheck` run took about 5 ms on the development PC, 2026-12-04), so 5 s gives a slow one a
+/// thousand times that; a check an administrator's own rule makes longer, up to polkit's limits of
+/// 10 s for a helper and 15 s for a script (polkit(8)), is refused. D-Bus libraries wait 25 s by
+/// default (sd-bus, `sd_bus_set_method_call_timeout(3)`), too long for the D-Bus side's check
+/// each second.
+pub const CALL_LIMIT: Duration = Duration::from_secs(5);
 
 /// A string argument longer than this, in bytes, is refused before any lookup (owner, 2026-10-26;
 /// solution review OV-14).
@@ -136,21 +150,28 @@ fn within(what: &str, text: &str, limit: usize) -> Result<(), Error> {
 }
 
 impl Shared {
-    /// Writes the refusal of `call` from `sender` to the journal, with its reason, and returns it.
-    fn refused(&self, call: &str, sender: &str, error: Error) -> Error {
+    /// Writes the refusal of `call` from `sender` to the journal at `priority`, with its reason,
+    /// and returns it. Every refused call's line is written here.
+    fn refusal(&self, priority: Priority, call: &str, sender: &str, error: Error) -> Error {
         let why = error.description().unwrap_or("refused").to_owned();
-        self.journal.write(
-            Priority::Notice,
-            &format!("{call} from {sender} refused: {why}"),
-        );
+        self.journal
+            .write(priority, &format!("{call} from {sender} refused: {why}"));
         error
+    }
+
+    /// The refusal of a call its caller may not make, or makes with an argument outside what the
+    /// service allows, and the like: a notice.
+    fn refused(&self, call: &str, sender: &str, error: Error) -> Error {
+        self.refusal(Priority::Notice, call, sender, error)
     }
 
     fn logged<T>(&self, call: &str, sender: &str, result: Result<T, Error>) -> Result<T, Error> {
         result.map_err(|e| self.refused(call, sender, e))
     }
 
-    /// polkit's answer for `action`. A check that fails is a refusal, with a journal line.
+    /// polkit's answer for `action`, a refusal unless it allows the caller, each with a journal
+    /// line: a notice when polkit says no; a warning when the check fails or gets no answer within
+    /// [`CALL_LIMIT`], since then polkit is at fault, not the caller.
     async fn check(&self, sender: &str, action: Action, call: &str) -> Result<(), Error> {
         match self.authorizer.allowed(sender, action).await {
             Ok(true) => Ok(()),
@@ -159,15 +180,12 @@ impl Shared {
                 sender,
                 Error::NotAuthorized(format!("polkit doesn't allow {}", action.id())),
             )),
-            Err(why) => {
-                self.journal.write(
-                    Priority::Warning,
-                    &format!("{call} from {sender}: the polkit check failed: {why}"),
-                );
-                Err(Error::NotAuthorized(format!(
-                    "the polkit check failed: {why}"
-                )))
-            }
+            Err(why) => Err(self.refusal(
+                Priority::Warning,
+                call,
+                sender,
+                Error::NotAuthorized(format!("the polkit check failed: {why}")),
+            )),
         }
     }
 
@@ -1129,6 +1147,9 @@ pub enum Checks {
 /// What the D-Bus side starts with.
 pub struct Parts {
     pub bus: Bus,
+    /// How long each D-Bus call of the service's own may wait for its answer: [`CALL_LIMIT`], or a
+    /// shorter limit in a test.
+    pub call_limit: Duration,
     pub checks: Checks,
     pub store: SettingsStore,
     /// The saved settings, as loaded.
@@ -1248,6 +1269,7 @@ async fn set_up(parts: Parts) -> zbus::Result<(Connection, Arc<Shared>, NameWatc
         Bus::System => connection::Builder::system(),
         Bus::Address(address) => connection::Builder::address(address.as_str()),
     }
+    .method_timeout(parts.call_limit)
     .build()
     .await?;
     let (authorizer, credentials): (Box<dyn Authorizer>, Box<dyn Credentials>) = match parts.checks

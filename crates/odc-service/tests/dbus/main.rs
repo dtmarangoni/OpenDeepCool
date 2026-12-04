@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use std::task::{Poll, Waker};
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_core::Stream;
 
@@ -54,11 +54,11 @@ use odc_sensors::{
 
 use odc_service::audio::{AudioSource, PipeAudio};
 
-use odc_service::dbus::{Bus, Checks, Parts, Side};
+use odc_service::dbus::{Bus, CALL_LIMIT, Checks, Parts, Side};
 
 use odc_service::engine::{Apply, Choices, Engine, availability};
 
-use odc_service::log::{Journal, Recorded};
+use odc_service::log::{Journal, Priority, Recorded};
 
 use odc_service::polkit::{
     Action, Answer, Authorizer, BusCredentials, Credentials, Identity, PolkitAuthorizer,
@@ -208,6 +208,94 @@ impl Authorizer for FakePolkit {
             Ok(!self.refused.lock().expect("refused").contains(sender))
         })
     }
+}
+
+/// polkit's authority served on a test's bus at polkit's own name, so that the D-Bus side asks it
+/// over the bus as it asks polkit on the system bus (`Checks::Polkit`), within its time limit: it
+/// allows every caller, but answers none of the checks of a caller it holds until
+/// [`HeldAuthority::answer`], as a polkit that stopped answering.
+#[derive(Clone, Default)]
+struct HeldAuthority {
+    /// The callers held, and the checks waiting for an answer.
+    held: Arc<Mutex<(HashSet<String>, Vec<Waker>)>>,
+    /// Each check's caller, in order.
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl HeldAuthority {
+    /// Serves it on `bus` for as long as the connection returned is kept.
+    async fn serve(&self, bus: &PrivateBus) -> Connection {
+        connection::Builder::address(bus.address())
+            .name("org.freedesktop.PolicyKit1")
+            .serve_at("/org/freedesktop/PolicyKit1/Authority", self.clone())
+            .build()
+            .await
+            .expect("polkit's authority on the bus")
+    }
+
+    fn hold(&self, name: &str) {
+        self.held.lock().expect("held").0.insert(name.to_owned());
+    }
+
+    /// Answers every check held back, and holds no caller any more.
+    fn answer(&self) {
+        let mut held = self.held.lock().expect("held");
+        held.0.clear();
+        for waker in held.1.drain(..) {
+            waker.wake();
+        }
+    }
+
+    /// How many checks of `name` it was asked.
+    fn asked(&self, name: &str) -> usize {
+        self.asked
+            .lock()
+            .expect("asked")
+            .iter()
+            .filter(|asked| *asked == name)
+            .count()
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+impl HeldAuthority {
+    async fn check_authorization(
+        &self,
+        subject: (String, HashMap<String, OwnedVariant>),
+        _action_id: String,
+        _details: HashMap<String, String>,
+        _flags: u32,
+        _cancellation_id: String,
+    ) -> ((bool, bool, HashMap<String, String>),) {
+        let name: String = subject
+            .1
+            .get("name")
+            .and_then(|name| name.try_clone().ok())
+            .and_then(|name| name.try_into().ok())
+            .unwrap_or_default();
+        self.asked.lock().expect("asked").push(name.clone());
+        poll_fn(|cx| {
+            let mut held = self.held.lock().expect("held");
+            if held.0.contains(&name) {
+                held.1.push(cx.waker().clone());
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+        ((true, false, HashMap::new()),)
+    }
+}
+
+/// Who answers the D-Bus side's checks.
+#[derive(Clone, Copy)]
+enum Asks {
+    /// The fakes, in process: [`FakePolkit`] and [`FakeCredentials`].
+    Fakes,
+    /// polkit over the bus, at its own name there ([`HeldAuthority`]), and the bus's own
+    /// credentials, each call within the D-Bus side's time limit.
+    Bus,
 }
 
 /// The bus's credentials, faked: user [`USER`] in group [`GROUP`], unless a caller is given
@@ -363,6 +451,19 @@ struct Harness {
 
 impl Harness {
     fn start(name: &str, settings: Settings, status: Status, dev: bool) -> Harness {
+        Harness::start_with(name, settings, status, dev, Asks::Fakes, CALL_LIMIT)
+    }
+
+    /// [`Harness::start`], with the checks answered by `asks` and the D-Bus side's own calls
+    /// limited to `limit`.
+    fn start_with(
+        name: &str,
+        settings: Settings,
+        status: Status,
+        dev: bool,
+        asks: Asks,
+        limit: Duration,
+    ) -> Harness {
         let dir = dir(name);
         let bus = PrivateBus::start(&dir.join("bus")).expect("a private bus");
         let state = dir.join("state");
@@ -388,9 +489,13 @@ impl Harness {
         let pulse = Arc::new(Pulse::default());
         let side = Side::start(Parts {
             bus: Bus::Address(bus.address().to_owned()),
-            checks: Checks::Given {
-                authorizer: Box::new(polkit.clone()),
-                credentials: Box::new(credentials.clone()),
+            call_limit: limit,
+            checks: match asks {
+                Asks::Fakes => Checks::Given {
+                    authorizer: Box::new(polkit.clone()),
+                    credentials: Box::new(credentials.clone()),
+                },
+                Asks::Bus => Checks::Polkit,
             },
             store,
             settings,
@@ -755,4 +860,5 @@ mod service;
 mod setters;
 mod settings;
 mod state;
+mod time_limit;
 mod watchers;

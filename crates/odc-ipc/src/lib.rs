@@ -50,7 +50,8 @@ pub const ERROR_PREFIX: &str = "io.github.dtmarangoni.OpenDeepCool1.Error";
 pub enum Error {
     #[zbus(error)]
     ZBus(zbus::Error),
-    /// polkit refused the caller: it isn't the active local session.
+    /// polkit refused the caller, which isn't the active local session, or gave no answer within
+    /// 5 s (`docs/spec/dbus.md`, Who may call).
     NotAuthorized(String),
     /// The mode's metrics can't be read on this PC; the text says why.
     ModeUnavailable(String),

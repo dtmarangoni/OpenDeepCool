@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::io;
 use std::pin::Pin;
+use std::time::Duration;
 
 use serde::Deserialize;
 use zbus::Connection;
@@ -91,6 +93,8 @@ trait Authority {
 /// for a password (Phase 7 plan, Recommendation).
 pub struct PolkitAuthorizer {
     authority: AuthorityProxy<'static>,
+    /// The connection's time limit on each call, which a check that gets no answer names.
+    limit: Option<Duration>,
 }
 
 impl PolkitAuthorizer {
@@ -102,7 +106,19 @@ impl PolkitAuthorizer {
     pub async fn new(conn: &Connection) -> zbus::Result<PolkitAuthorizer> {
         Ok(PolkitAuthorizer {
             authority: AuthorityProxy::new(conn).await?,
+            limit: conn.method_timeout(),
         })
+    }
+}
+
+/// Why a check failed: polkit gave no answer within the connection's time limit, which zbus
+/// reports as an I/O error of kind `TimedOut` (its `Builder::method_timeout`), or its own error.
+fn failed(error: &zbus::Error, limit: Option<Duration>) -> String {
+    match (error, limit) {
+        (zbus::Error::InputOutput(e), Some(limit)) if e.kind() == io::ErrorKind::TimedOut => {
+            format!("polkit didn't answer within {} s", limit.as_secs_f64())
+        }
+        _ => format!("polkit: {error}"),
     }
 }
 
@@ -117,7 +133,7 @@ impl Authorizer for PolkitAuthorizer {
                 .authority
                 .check_authorization(&subject, action.id(), &HashMap::new(), 0, "")
                 .await
-                .map_err(|e| format!("polkit: {e}"))?;
+                .map_err(|e| failed(&e, self.limit))?;
             Ok(result.is_authorized)
         })
     }

@@ -21,6 +21,7 @@ The names start with the project's public address, its GitHub repository, as the
 ## Who may call
 
 - **Every call is checked with polkit**, reads and changes alike, and every action is granted to the active local session only: `allow_active` yes, `allow_inactive` no, `allow_any` no. No remote or inactive session reads or changes anything, or feeds the service sound (owner, 2026-10-26). polkit is asked before anything else, so a caller it refuses gets `NotAuthorized` from every method and learns nothing of the state, not even whether a Music mode is shown (Phase 12 security review, SEC-03).
+- **A check polkit doesn't answer within 5 s is a refusal:** the caller gets `NotAuthorized`, as from any refusal, and a warning in the journal says that polkit didn't answer. Each D-Bus call the service makes itself ends at that limit, so a polkit that stops answering never leaves a caller, or the service, waiting for good (owner, 2026-12-04; Phase 12 plan D14).
 - **Sound** (Phase 9): `AttachAudio()` is checked for `feed-audio`, and the attached caller is checked again every second. When it no longer passes, when its connection leaves the bus, when a newer authorized caller attaches, or when the display leaves the Music modes, the service closes the pipe and the spectrum hears silence. The journal names each attach by the caller's Unix user and PID from `GetConnectionCredentials`, and each close with its reason, never with any sound (owner, 2026-10-27; solution review P9-11).
 - **No D-Bus properties.** Anyone may read a property through `org.freedesktop.DBus.Properties`, and `PropertiesChanged` reaches every local process. The state is read with `GetState()` instead, and changes come as `StateChanged`, a signal addressed to each watcher alone.
 - **Watchers:** `Watch()` registers the caller for `StateChanged`, and `WatchFrames()` for `Frame` and `Levels`, and for the `Readings` key of `StateChanged` (Phase 10; Phase 11a Task 13); a caller doing both counts once, at most 8 per Unix user and 32 in all. A watcher is dropped on `Unwatch()`, or when its connection leaves the bus. Each one is checked again every second: one that isn't the active local session any more gets nothing until it passes again, then the whole state in one `StateChanged`.
@@ -149,7 +150,7 @@ Choosing what is already set succeeds and changes nothing: nothing is saved, sen
 
 | Name | When |
 |---|---|
-| `…Error.NotAuthorized` | polkit refused the caller |
+| `…Error.NotAuthorized` | polkit refused the caller, or didn't answer within 5 s |
 | `…Error.ModeUnavailable` | The mode's metrics can't be read on this PC; the text gives the reason |
 | `…Error.NotYetAvailable` | A mode this version of the service does not draw yet. Every mode is drawn since Phase 9, so the service never gives it now; the name stays in the contract for a client that talks to another version |
 | `…Error.InvalidArgument` | An argument outside what the service found or allows, or over its length limit |

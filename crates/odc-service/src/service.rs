@@ -298,6 +298,7 @@ impl Running {
         let dbus = started.and_then(|()| {
             dbus::Side::start(dbus::Parts {
                 bus: config.bus,
+                call_limit: dbus::CALL_LIMIT,
                 checks: config.checks,
                 store: config.store,
                 settings: config.settings,
