@@ -68,6 +68,25 @@ impl Ticker for FakeTicker {
     }
 }
 
+/// Until when each part the watchdog watches progresses: the device and sensor threads, and the
+/// D-Bus side's check each second.
+#[derive(Clone, Copy)]
+struct Until {
+    device: Instant,
+    sensors: Instant,
+    dbus: Instant,
+}
+
+impl Until {
+    fn all(at: Instant) -> Until {
+        Until {
+            device: at,
+            sensors: at,
+            dbus: at,
+        }
+    }
+}
+
 /// What the engine's loop sent, with the clock's time.
 struct Recorder<'a> {
     ticker: &'a dyn Ticker,
@@ -75,8 +94,8 @@ struct Recorder<'a> {
     notified: Vec<Instant>,
     skipped: Vec<(u64, u64)>,
     requests: Vec<Requests>,
-    /// Keeps both threads' progress fresh until this time, every this often.
-    progress: Option<(&'a Progress, Instant, Duration)>,
+    /// Keeps each watched part's progress fresh until its time, every this often.
+    progress: Option<(&'a Progress, Until, Duration)>,
     last_progress: Option<Instant>,
     /// The frames posted again for `Frame` watchers, as the service does.
     tap: Option<FrameTap>,
@@ -113,9 +132,16 @@ impl Outputs for Recorder<'_> {
         let now = self.ticker.now();
         if let Some((progress, until, every)) = self.progress {
             let due = self.last_progress.is_none_or(|at| now - at >= every);
-            if now <= until && due {
-                progress.device(now);
-                progress.sensors(now);
+            if due {
+                if now <= until.device {
+                    progress.device(now);
+                }
+                if now <= until.sensors {
+                    progress.sensors(now);
+                }
+                if now <= until.dbus {
+                    progress.dbus(now);
+                }
                 self.last_progress = Some(now);
             }
         }
@@ -246,26 +272,51 @@ fn ticks_stay_on_the_grid_past_two_to_the_32() {
     );
 }
 
-// The watchdog is fed once a second while both threads progress; it stops within 10 s of the
-// device thread stalling; a slow thread that still progresses keeps it fed.
+// The watchdog is fed once a second while the device and sensor threads and the D-Bus side all
+// progress; it stops within 10 s of any one of them stalling, the D-Bus side too (owner,
+// 2026-12-04; Phase 12 plan D14); a slow part that still progresses keeps it fed.
 #[test]
-fn the_watchdog_is_fed_only_while_both_threads_progress() {
-    let ticker = FakeTicker::new(&[]);
-    let start = ticker.now();
-    let progress = Progress::new(start);
-    let mut stalled = Recorder::new(&ticker);
-    stalled.progress = Some((&progress, start + Duration::from_secs(5), TICK));
-    run(&ticker, 300, &mut stalled, &progress);
-    let last = *stalled.notified.last().expect("fed at first");
-    assert!(
-        last - start >= Duration::from_secs(14),
-        "fed until the window ends"
-    );
-    assert!(
-        last - start <= Duration::from_secs(15),
-        "stopped 10 s after the stall"
-    );
-    assert_eq!(stalled.notified.len(), 16, "once a second, 0 s to 15 s");
+fn the_watchdog_is_fed_only_while_every_watched_part_progresses() {
+    for part in ["the device thread", "the sensor thread", "the D-Bus side"] {
+        let ticker = FakeTicker::new(&[]);
+        let start = ticker.now();
+        let progress = Progress::new(start);
+        let (stalls, later) = (
+            start + Duration::from_secs(5),
+            start + Duration::from_secs(60),
+        );
+        let until = match part {
+            "the device thread" => Until {
+                device: stalls,
+                ..Until::all(later)
+            },
+            "the sensor thread" => Until {
+                sensors: stalls,
+                ..Until::all(later)
+            },
+            _ => Until {
+                dbus: stalls,
+                ..Until::all(later)
+            },
+        };
+        let mut stalled = Recorder::new(&ticker);
+        stalled.progress = Some((&progress, until, TICK));
+        run(&ticker, 300, &mut stalled, &progress);
+        let last = *stalled.notified.last().expect("fed at first");
+        assert!(
+            last - start >= Duration::from_secs(14),
+            "{part}: fed until the window ends"
+        );
+        assert!(
+            last - start <= Duration::from_secs(15),
+            "{part}: stopped 10 s after the stall"
+        );
+        assert_eq!(
+            stalled.notified.len(),
+            16,
+            "{part}: once a second, 0 s to 15 s"
+        );
+    }
 
     let ticker = FakeTicker::new(&[]);
     let start = ticker.now();
@@ -273,7 +324,7 @@ fn the_watchdog_is_fed_only_while_both_threads_progress() {
     let mut slow = Recorder::new(&ticker);
     slow.progress = Some((
         &progress,
-        start + Duration::from_secs(60),
+        Until::all(start + Duration::from_secs(60)),
         Duration::from_secs(4),
     ));
     run(&ticker, 300, &mut slow, &progress);

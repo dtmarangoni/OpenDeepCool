@@ -77,3 +77,59 @@ fn a_polkit_that_never_answers_gets_the_call_refused_at_the_time_limit_and_holds
         authority.answer();
     });
 }
+
+// Phase 12 plan D14: the watchers' checks each second end at the limit too, each as the D-Bus
+// side's progress for the watchdog, so a D-Bus side that waits for a silent polkit within the
+// limit keeps progressing, however many watchers it checks in turn; the watcher is skipped, as
+// for any failed check. Two watchers whose checks polkit never answers: the progress comes at
+// the end of the first one's check, not only at the next round, two limits later.
+#[test]
+fn each_check_each_second_that_polkit_never_answers_ends_at_the_limit_as_progress() {
+    let h = Harness::start_with(
+        "silent-recheck",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+        Asks::Bus,
+        LIMIT,
+    );
+    zbus::block_on(async {
+        let authority = HeldAuthority::default();
+        let _polkit = authority.serve(&h.bus).await;
+        let (first, second) = (h.client().await, h.client().await);
+        first.main.watch().await.expect("watches");
+        second.main.watch().await.expect("watches");
+        let asked = || authority.asked(&first.name()) + authority.asked(&second.name());
+        authority.hold(&first.name());
+        authority.hold(&second.name());
+        let before = asked();
+        assert!(
+            soon_within(PROGRESS_WINDOW, || asked() > before).await,
+            "the check each second waits for polkit"
+        );
+        let waiting = h.progress.dbus_at();
+        let ended = h
+            .progress_after(waiting, LIMIT + LATE)
+            .await
+            .expect("progress when the first check ends at the limit");
+        assert!(
+            ended - waiting >= LIMIT,
+            "it waited the whole limit: {:?}",
+            ended - waiting
+        );
+        h.progress_after(ended, LIMIT + LATE)
+            .await
+            .expect("progress when the second check ends at the limit");
+        assert!(
+            [&first, &second]
+                .into_iter()
+                .any(|watcher| h.journal_has(&format!(
+                    "watcher {} no longer passes polkit's check",
+                    watcher.name()
+                ))),
+            "{:?}",
+            h.journal.lines()
+        );
+        authority.answer();
+    });
+}

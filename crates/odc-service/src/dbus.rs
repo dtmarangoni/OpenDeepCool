@@ -6,7 +6,8 @@
 //! the other threads only through the `Apply` mailbox, the device thread's control channel, the
 //! status and the pulse, so a slow polkit check never delays a frame. Its own calls end at a time
 //! limit ([`CALL_LIMIT`]), so a polkit that stops answering becomes a refused call, never a wait
-//! for good (owner, 2026-12-04; Phase 12 plan D14).
+//! for good, and its check each second feeds the watchdog, so a D-Bus side that stops ends in a
+//! restart (owner, 2026-12-04; Phase 12 plan D14).
 
 use std::collections::{HashMap, HashSet};
 use std::future::{Future, poll_fn};
@@ -39,7 +40,9 @@ use crate::engine::{Apply, Choices, Override, shown_mode, takes_sound};
 use crate::log::{Journal, Priority};
 use crate::polkit::{Action, Authorizer, BusCredentials, Credentials, Identity, PolkitAuthorizer};
 use crate::pulse::Pulse;
-use crate::runtime::{DeviceControl, Durations, FrameTap, LevelTap, SensorRequest, Slot};
+use crate::runtime::{
+    DeviceControl, Durations, FrameTap, LevelTap, PROGRESS_WINDOW, Progress, SensorRequest, Slot,
+};
 use crate::settings::{
     Fall, Settings, SettingsStore, TemperatureUnit, WindowCorners, WindowOpacity,
 };
@@ -63,8 +66,12 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// thousand times that; a check an administrator's own rule makes longer, up to polkit's limits of
 /// 10 s for a helper and 15 s for a script (polkit(8)), is refused. D-Bus libraries wait 25 s by
 /// default (sd-bus, `sd_bus_set_method_call_timeout(3)`), too long for the D-Bus side's check
-/// each second.
+/// each second, which feeds the watchdog: 5 s is half its progress window, so a check that waits
+/// the whole limit still ends well within the window, and only a D-Bus side that stops misses it.
 pub const CALL_LIMIT: Duration = Duration::from_secs(5);
+
+// A check each second that waits the whole limit must still show progress within the window.
+const _: () = assert!(2 * CALL_LIMIT.as_millis() <= PROGRESS_WINDOW.as_millis());
 
 /// A string argument longer than this, in bytes, is refused before any lookup (owner, 2026-10-26;
 /// solution review OV-14).
@@ -124,6 +131,8 @@ struct Shared {
     overrides: AtomicU64,
     /// The session's sound, and on the dev copy a test's (Phase 9).
     audio: Arc<PipeAudio>,
+    /// The watchdog's record, which the check each second feeds as the D-Bus side's progress.
+    progress: Arc<Progress>,
 }
 
 /// The caller's unique name. The bus sets it on every message; a message without one is refused.
@@ -444,6 +453,15 @@ impl Shared {
         }
     }
 
+    /// polkit's answer for `name` in the check each second. However it ends, with an answer, an
+    /// error or none within [`CALL_LIMIT`], the D-Bus side progressed: the watchdog then sees
+    /// that it waits for polkit, not that it stopped (Phase 12 plan D14).
+    async fn recheck(&self, name: &str, action: Action) -> Result<bool, String> {
+        let answer = self.authorizer.allowed(name, action).await;
+        self.progress.dbus(Instant::now());
+        answer
+    }
+
     /// The attached caller's check, every second on the D-Bus side's timer: one that no longer
     /// passes polkit's `feed-audio`, or whose check fails, has its pipe closed (Phase 9 plan,
     /// Task 3).
@@ -451,7 +469,7 @@ impl Shared {
         let Some((id, holder)) = self.audio.holder() else {
             return;
         };
-        let why = match self.authorizer.allowed(&holder, Action::FeedAudio).await {
+        let why = match self.recheck(&holder, Action::FeedAudio).await {
             Ok(true) => return,
             Ok(false) => format!("polkit no longer allows {}", Action::FeedAudio.id()),
             Err(e) => format!("the polkit check failed: {e}"),
@@ -604,7 +622,7 @@ impl Shared {
         let names = lock(&self.watchers).names();
         let mut again = Vec::new();
         for name in names {
-            let allowed = matches!(self.authorizer.allowed(&name, Action::Use).await, Ok(true));
+            let allowed = matches!(self.recheck(&name, Action::Use).await, Ok(true));
             match lock(&self.watchers).checked(&name, allowed) {
                 Checked::Again => {
                     self.journal.write(
@@ -1170,6 +1188,8 @@ pub struct Parts {
     pub dev: Option<(u32, RecordingHandle, Arc<Durations>)>,
     /// The sound the engine hears, which `AttachAudio()` and `OverrideAudio()` feed.
     pub audio: Arc<PipeAudio>,
+    /// The watchdog's record of progress, which the D-Bus side's check each second feeds.
+    pub progress: Arc<Progress>,
 }
 
 /// The running D-Bus side: its thread, inside one `zbus::block_on` call, and its timer.
@@ -1304,6 +1324,7 @@ async fn set_up(parts: Parts) -> zbus::Result<(Connection, Arc<Shared>, NameWatc
             .map(|(group, recording, durations)| DevSide::new(group, recording, durations)),
         overrides: AtomicU64::new(0),
         audio: parts.audio,
+        progress: parts.progress,
     });
     let server = conn.object_server();
     server
@@ -1347,13 +1368,17 @@ async fn first_of(mut tasks: Vec<Pin<Box<dyn Future<Output = ()> + Send + '_>>>)
 
 /// Sends each watcher the keys that changed, at every pulse: the status changed, a setting was
 /// saved, or a second passed, when every watcher is checked again. A watcher that passes again
-/// gets the whole state; one that fails gets nothing (owner, 2026-10-26).
+/// gets the whole state; one that fails gets nothing (owner, 2026-10-26). The check each second
+/// is the D-Bus side's progress for the watchdog, from its start and at the end of each polkit
+/// check in it, so a D-Bus side that stops, here or anywhere on its thread, ends in a restart
+/// (owner, 2026-12-04; Phase 12 plan D14).
 async fn tell_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBool) {
     let mut sent = shared.state();
     // The frame watchers that already have the current `Readings`.
     let mut with_readings: HashSet<String> = HashSet::new();
     let mut seen = shared.pulse.count();
     let mut check_at = Instant::now() + CHECK_EVERY;
+    shared.progress.dbus(Instant::now());
     loop {
         seen = shared.pulse.after(seen).await;
         if stop.load(Ordering::Relaxed) {
@@ -1361,6 +1386,7 @@ async fn tell_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBool) {
         }
         let again = if Instant::now() >= check_at {
             check_at = Instant::now() + CHECK_EVERY;
+            shared.progress.dbus(Instant::now());
             shared.check_audio().await;
             shared.check_watchers().await
         } else {

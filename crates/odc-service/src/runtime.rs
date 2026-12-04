@@ -32,9 +32,10 @@ pub const TICK: Duration = Duration::from_millis(100);
 /// The sensors are read once a second (`docs/spec/sensors.md`).
 const SNAPSHOT_EVERY: Duration = Duration::from_secs(1);
 
-/// The watchdog is fed only while the device and sensor threads both progressed this recently
-/// (Recommendation, Supervision); the unit's `WatchdogSec=15` then restarts a stuck service.
-const PROGRESS_WINDOW: Duration = Duration::from_secs(10);
+/// The watchdog is fed only while the device and sensor threads and the D-Bus side all progressed
+/// this recently (Recommendation, Supervision; the D-Bus side since the owner's answer of
+/// 2026-12-04, Phase 12 plan D14); the unit's `WatchdogSec=15` then restarts a stuck service.
+pub const PROGRESS_WINDOW: Duration = Duration::from_secs(10);
 
 /// The dev copy's durations (Phase 7 plan, Task 9; owner, 2026-11-04): each frame write's and
 /// each snapshot's, in µs, the newest [`Durations::KEPT`] of each. A test session's start clears
@@ -164,11 +165,13 @@ pub type FrameTap = Tap<Frame>;
 /// The levels the engine analyses in a Music mode, for the `Levels` watchers (Phase 11a Task 13).
 pub type LevelTap = Tap<[f64; COLUMNS]>;
 
-/// When the device and sensor threads last made progress, on the monotonic clock: a finished
-/// write attempt or wait, a finished snapshot.
+/// When the device and sensor threads and the D-Bus side last made progress, on the monotonic
+/// clock: a finished write attempt or wait, a finished snapshot, and the D-Bus side's check each
+/// second, at its start and at the end of each polkit check in it.
 pub struct Progress {
     device: Mutex<Instant>,
     sensors: Mutex<Instant>,
+    dbus: Mutex<Instant>,
 }
 
 impl Progress {
@@ -176,6 +179,7 @@ impl Progress {
         Progress {
             device: Mutex::new(now),
             sensors: Mutex::new(now),
+            dbus: Mutex::new(now),
         }
     }
 
@@ -187,10 +191,24 @@ impl Progress {
         *lock(&self.sensors) = now;
     }
 
-    /// Whether both threads progressed within the window before `now`.
+    /// The D-Bus side's check each second began, or one of its polkit checks ended: with an
+    /// answer, an error, or no answer at the time limit on the service's own calls
+    /// ([`crate::dbus::CALL_LIMIT`]). A D-Bus side that waits for a slow polkit within that limit
+    /// still progresses; one that stops doesn't (Phase 12 plan D14).
+    pub fn dbus(&self, now: Instant) {
+        *lock(&self.dbus) = now;
+    }
+
+    /// When the D-Bus side last progressed.
+    pub fn dbus_at(&self) -> Instant {
+        *lock(&self.dbus)
+    }
+
+    /// Whether the device and sensor threads and the D-Bus side all progressed within the window
+    /// before `now`.
     pub fn healthy(&self, now: Instant) -> bool {
         let fresh = |at: Instant| now.saturating_duration_since(at) <= PROGRESS_WINDOW;
-        fresh(*lock(&self.device)) && fresh(*lock(&self.sensors))
+        fresh(*lock(&self.device)) && fresh(*lock(&self.sensors)) && fresh(*lock(&self.dbus))
     }
 }
 
@@ -244,8 +262,8 @@ pub fn due_at(start: Instant, n: u64) -> Instant {
 
 /// The engine's loop: tick `n` is due at `start + n × 100 ms`. A late tick doesn't shift the ones
 /// after it; deadlines missed by more than one tick are skipped, never bunched up (S22). Once a
-/// second it feeds the watchdog while both other threads progress. It returns when `stop` is
-/// set, or after `limit` ticks.
+/// second it feeds the watchdog while the device and sensor threads and the D-Bus side progress.
+/// It returns when `stop` is set, or after `limit` ticks.
 #[expect(
     clippy::too_many_arguments,
     reason = "the loop's seams, each one a test's: the clock, the two mailboxes, the progress, the \

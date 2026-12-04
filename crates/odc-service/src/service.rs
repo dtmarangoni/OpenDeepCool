@@ -315,6 +315,7 @@ impl Running {
                     .zip(durations)
                     .map(|((group, recording), durations)| (group, recording, durations)),
                 audio,
+                progress,
             })
             .map_err(io::Error::other)
         });

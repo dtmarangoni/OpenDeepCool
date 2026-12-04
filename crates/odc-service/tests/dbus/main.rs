@@ -67,7 +67,8 @@ use odc_service::polkit::{
 use odc_service::pulse::Pulse;
 
 use odc_service::runtime::{
-    DeviceControl, Durations, FrameTap, LevelTap, SensorLoop, SensorRequest, Sensors, Slot,
+    DeviceControl, Durations, FrameTap, LevelTap, PROGRESS_WINDOW, Progress, SensorLoop,
+    SensorRequest, Sensors, Slot,
 };
 
 use odc_service::service::{Config, Running};
@@ -447,6 +448,8 @@ struct Harness {
     audio: Arc<PipeAudio>,
     /// The status, which the test writes in the engine's place.
     status: Arc<RwLock<Status>>,
+    /// The watchdog's record, whose D-Bus side's progress the D-Bus side feeds.
+    progress: Arc<Progress>,
 }
 
 impl Harness {
@@ -487,6 +490,7 @@ impl Harness {
         let audio = Arc::new(PipeAudio::new());
         let levels = LevelTap::default();
         let pulse = Arc::new(Pulse::default());
+        let progress = Arc::new(Progress::new(Instant::now()));
         let side = Side::start(Parts {
             bus: Bus::Address(bus.address().to_owned()),
             call_limit: limit,
@@ -509,6 +513,7 @@ impl Harness {
             journal: Arc::clone(&journal) as Arc<dyn Journal>,
             dev: dev.then(|| (GROUP, recording.handle(), Arc::clone(&durations))),
             audio: Arc::clone(&audio),
+            progress: Arc::clone(&progress),
         })
         .expect("the D-Bus side starts");
         Harness {
@@ -527,6 +532,22 @@ impl Harness {
             durations,
             audio,
             status,
+            progress,
+        }
+    }
+
+    /// The D-Bus side's next progress after `than`, once it comes within `limit`.
+    async fn progress_after(&self, than: Instant, limit: Duration) -> Option<Instant> {
+        let until = Instant::now() + limit;
+        loop {
+            let at = self.progress.dbus_at();
+            if at > than {
+                return Some(at);
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            sleep(Duration::from_millis(20)).await;
         }
     }
 
@@ -743,8 +764,13 @@ fn closed(pipe: &mut fs::File) -> bool {
 }
 
 /// Waits until `check` holds, at most [`WAIT`]; whether it did.
-async fn soon(mut check: impl FnMut() -> bool) -> bool {
-    for _ in 0..(WAIT.as_millis() / 20) {
+async fn soon(check: impl FnMut() -> bool) -> bool {
+    soon_within(WAIT, check).await
+}
+
+/// Waits until `check` holds, at most `limit`; whether it did.
+async fn soon_within(limit: Duration, mut check: impl FnMut() -> bool) -> bool {
+    for _ in 0..(limit.as_millis() / 20) {
         if check() {
             return true;
         }
@@ -861,4 +887,5 @@ mod setters;
 mod settings;
 mod state;
 mod time_limit;
+mod watchdog;
 mod watchers;
