@@ -4,6 +4,7 @@
 **Reviewed:** 2026-11-25, on branch `phase-12-deep-review`, from `9ee01d2` (Sub-phase 3 closed) to `4589c88`
 **Prefix of the findings:** RST
 **Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md), its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), the [architecture review](architecture-review.md) and the [security review](security-review.md) with their commits, `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Phase 12, Decisions Log), the Phase 11a report's "After the housekeeping", and the code of every crate and tool.
+**Follow-up (Sub-phase 9, 2026-12-04):** the owner's answer to Q8 (plan D14) and the correction of RST-18's counting tests, built from `1bb7ebe` to `c93b5df` by a new Rust specialist, since the first one's session had ended; each addition below is marked "(Sub-phase 9, 2026-12-04)"
 
 ## 1. Executive summary
 
@@ -24,6 +25,8 @@ I found one Medium issue and eight Low ones that I fixed, and ten Low points tha
 - **For the owner:** one question, whether CI should build the documentation with warnings as errors (RST-19).
 
 Ten commits of changes, each through the guard, and this report's. Every password-free check passes; the workspace has 765 tests, against 760 after Sub-phase 3. The renumbering of plan D6 is `48c8e38`.
+
+**(Sub-phase 9, 2026-12-04)** The owner answered Q8 as the orchestrator recommended, in CI and in the commit guard (plan D14), and both are built: the guard's checks are now fmt, clippy, the documentation, the tests and the udev rules, and the documentation is built with warnings as errors, private items included, in CI's test job too (RST-19). The sound helper's three counting tests now count from the helper's first try, not from its start, so a PC slow to start can't fail them in the package's `check()` (RST-18). Two commits, each through the guard, and this addition's. The workspace has 795 tests (794 before; the guard's new test), and the package test passed 27 of 27.
 
 ## 2. Review scope
 
@@ -227,11 +230,50 @@ None.
 - A few integration tests wait real time to show that something does not happen: the sound helper's, up to 2.5 s (`crates/odc-audio/tests/helper.rs:559`), the service's audio and the app's harness. They pass here at every guard run; on a much slower runner, a wait could be too short. Left, with the owner's wide-ceilings rule in mind.
 - proptest runs with random seeds; its properties hold for every input, so a failure would be a real bug, and the app's regressions file is committed, as proptest advises.
 - Doc tests: the two `compile_fail` ones that prove a report can't be forged.
+- **Done (Sub-phase 9, 2026-12-04): the sound helper's counting tests,** fixed in `c93b5df`. This is the correction of the Sub-phase 9 assessment (the code review's Appendix A), under the owner's rule for test margins (2026-11-17: about sixty times the measured figure, so that slower PCs pass).
+  - Three tests in `crates/odc-audio/tests/helper.rs` counted in a fixed window that began with the helper's start:
+    - `a_refused_attach_is_logged_once_and_tried_again_only_on_a_change_or_the_timer`: 5 to 10 tries in 2.5 s;
+    - `a_recorder_that_fails_at_once_is_started_again_only_after_the_timer`: 3 to 5 starts in 1.7 s;
+    - `a_missing_pw_record_is_logged_once`: at least 3 tries in 1.5 s.
+
+    A start later than about 1.1 to 1.4 s left too few tries or starts in the window, and the PKGBUILD's `check()` runs these tests on users' PCs.
+  - The fake service now keeps the time of each `AttachAudio()`, the helper's tries, and each window opens at the first. `first_try` waits up to 3 s for it (`FIRST_TRY`). The first test counts the tries in the window by their times; the second counts the starts, each just after its try, and the third the tries, at the window's end, as before. The windows, the bounds and the single log lines are unchanged.
+  - A floor now depends only on how long each try takes beyond the timer's wait. Measured here, that is 0.5 to 0.7 ms for a refused try, 2.0 to 2.6 ms for a start that fails, and 0.7 to 1.0 ms for a try with no `pw-record`. The room per try is 350, 550 and 600 ms, so at least 210 times those figures. A slow PC can't reach an upper bound: a try can't come before the timer allows it, and the first test counts by the tries' times.
+  - Measured today, the helper's start took 1.5 to 2.1 ms. So the old floors had held here up to roughly 500 to 900 times the start, where the code review estimated about twenty times. Either way, the start no longer counts.
+  - With `Watch()` answered 1.5 s late on purpose, the old counting failed all three and the new passed (section 6). Then `cargo test -p odc-audio --test helper` passed five times in a row, 11 of 11 each.
+  - The file's other waits, measured the same way, keep far more than sixty times their figures, so none changed (section 9).
 
 #### RST-19: Nothing builds the documentation in CI
 
 - **Evidence:** CI and the guard build, test, lint and format, but don't run `cargo doc` (`.github/workflows/ci.yml`); RST-05's warnings had built up unseen. rustdoc's lints (`broken_intra_doc_links` and the others) warn by default, and only `cargo doc` runs them.
 - **Recommendation:** a question for the owner (below), since it adds a check: `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` in CI's test job, at the sign-off, with Q7's CI changes. It takes about 2 s on a warm build.
+- **Done (Sub-phase 9, 2026-12-04):** fixed in `aee95b5`, as the owner answered on 2026-12-04 (plan D14, Q8: the documentation built with warnings as errors, in CI and in the commit guard). My recommendation had been CI alone; the owner took the orchestrator's, both. The code review's CRV-06 was the new evidence: the phase twice produced a public documentation link to a private item, and the one committed in `47dd9be` passed the guard.
+  - **The guard** runs `cargo doc --workspace --no-deps --document-private-items` between clippy and the tests, for the same commits as its other checks. A failure is named with the command to type again: `RUSTDOCFLAGS="-D warnings" cargo doc …`. On this PC it took:
+    - 0.08 s on a warm tree with nothing changed;
+    - 0.8 s after a change to the guard alone;
+    - 8.2 to 8.6 s after a change to `odc-metrics` or `odc-ipc`, which most crates use;
+    - 13.5 to 13.8 s to document the whole workspace again.
+  - **Private items are included, at no extra cost.** Documenting every crate again, the public build took 13.6 s and the private one 13.8 s; warm, each took 75 ms. In five planted cases the private build failed on every fault the public one failed on, and on two more: a broken link and an unclosed HTML tag in a private item's comment (section 6). Running both would document everything twice at each commit, since the flag changes what Cargo fingerprints.
+  - **How `-D warnings` reaches rustdoc.** I checked each candidate in Cargo's and rustdoc's documentation, and tried each on this PC with cargo 1.99.1:
+    - **`RUSTDOCFLAGS`, given to the documentation's cargo alone. This is the one used.**
+      - Cargo passes it to "all `rustdoc` invocations that Cargo performs" (the Cargo Book, Environment variables). `-D warnings` denies every lint that warns, including those a later rustdoc adds.
+      - Set for the guard's whole run, it would also reach `cargo test`'s doctests. With it, their `rustdoc --test` carried `-D warnings`, so a warning in a documentation example would fail the tests' check.
+      - Nothing was rebuilt for it: every crate stayed "Fresh", and doctests are compiled at each run anyway. So the brief's "would make cargo rebuild them" didn't show here.
+    - **`CARGO_ENCODED_RUSTDOCFLAGS`** is the first of four sources Cargo checks for rustdoc's flags, and the first one that is set is used (the Cargo Book, `build.rustdocflags`). An empty one turned a broken link back into a warning, so the guard removes it from that one cargo.
+    - **`[lints.rustdoc]`, in each manifest or the workspace's: not used.**
+      - Cargo gives the `[lints]` table to rustc as well as to rustdoc: `--warn=clippy::…` was on `rustc`'s command line for `cargo check`, and on the doctests' `rustdoc --test`. So it would change the command line of every check and of the package's build. A scratch crate given `[lints.rustdoc] broken_intra_doc_links = "deny"` turned "Dirty … the profile configuration changed" for `cargo check`, and rustc compiled it again, so every member would be rebuilt once.
+      - It names lints one by one, so a lint that a later rustdoc adds would stay a warning. The group `rustdoc::all` also turns on the lints that are allowed by default, such as `missing_crate_level_docs`, `private_doc_tests` and `unescaped_backticks` (the rustdoc book, Lints).
+      - `odc-gpu-rank` would also need the copy its lints test requires (RST-04).
+    - **The workspace lints with `warnings = "deny"`: not used.** They reach rustc too, so every warning of every build, the PKGBUILD's included, would become an error, and a newer compiler's new warning would stop a user's build.
+    - **`cargo doc --config 'build.rustdocflags=["-D", "warnings"]'`, a cargo flag in place of a variable: not used.** `build.rustdocflags` is the last of the four sources, so a `RUSTDOCFLAGS` or `CARGO_ENCODED_RUSTDOCFLAGS` in a developer's environment would silently replace it.
+    - **The owner's rule that options are flags, never environment variables,** covers OpenDeepCool's own programs. `RUSTDOCFLAGS` is Cargo's own interface for rustdoc's flags across a workspace (`cargo rustdoc` passes its flags to one package only). The guard takes no new option: the check always runs.
+  - **CI** runs the same build in its test job, after clippy: `cargo doc --locked …`, with `RUSTDOCFLAGS` in that step's own `env`, which GitHub applies only while that step runs (GitHub Docs, workflow syntax). A job of its own would install the packages and build every dependency again. The security specialist's `--locked` for every other cargo command comes with Q7. CI's run of the new step waits for the sign-off push, as RST-03's did.
+  - **The proof** is a new guard test, `a_broken_link_in_a_private_item_s_documentation_is_refused_at_commit`.
+    - In a throwaway repository, it commits a tiny crate whose private function's comment links to an item that doesn't exist, with an empty `CARGO_ENCODED_RUSTDOCFLAGS` in the environment. The commit is refused with the documentation check's line and rustdoc's "unresolved link to `three`". With the link mended, that check passes.
+    - Its cargo is the toolchain's own, beside the cargo that built the test, so rustup's settings aren't needed.
+    - It asserts only on the documentation check, so a toolchain without rustfmt or clippy runs it too.
+    - Each of four plants of a weaker guard made it fail (section 6). It also passed inside the package's `check()`, in the package test's clean root.
+  - **The documents:** AGENTS.md's Commands (149 lines), the README's Development section and the PRD's Enforcement passage (How Agents Work on This Project) name the check. The PRD's Testing Strategy lists the test layers and when they run, not the guard's checks, so it stays as it is.
 
 ## 6. Evidence
 
@@ -248,6 +290,27 @@ None.
 - **Casts in shipped code:** `odc-render`'s spectrum (float to `usize` and `u8` after a clamp or a `round`), the two `SIZE as i32` constants, `odc-gpu-rank`'s `usize`/`u32` widenings and `size_of` values, `Metric as usize`, `Priority as u8`, and the app's pixel math (`round().clamp()` before `as`); none can truncate a value that matters.
 - **The PanicHookInfo format:** the pinned toolchain's `library/std/src/panic.rs`, lines 199–208.
 - **Cargo's refusal:** a two-crate workspace in my scratch folder, `cargo metadata`: "cannot override `workspace.lints` in `lints`, either remove the overrides or `lints.workspace = true` and manually specify the lints".
+- **(Sub-phase 9, 2026-12-04) The guard's new test against four plants** in `tools/guard/src/main.rs`. Each ran on its own; the fixed file was saved, then put back after each, and its SHA-256 compared. The plants were:
+  - no documentation check;
+  - the check without `--document-private-items`;
+  - the check without `RUSTDOCFLAGS`;
+  - the check that kept the developer's `CARGO_ENCODED_RUSTDOCFLAGS`.
+
+  Each made the test fail with "accepted, expected "blocked: doc: …"".
+- **(Sub-phase 9) Private items, five planted cases** in a scratch crate, each built with and without `--document-private-items`, with warnings as errors:
+  - a broken link in a public item's comment, and a public item's link to a private one, failed both builds;
+  - a broken link and an unclosed HTML tag in a private item's comment failed the private build only;
+  - a crate whose links all resolve passed both.
+- **(Sub-phase 9) Where the flags go**, with cargo 1.99.1, `-v`:
+  - `RUSTDOCFLAGS="-D warnings" cargo test -p odc-protocol --doc` ran `rustdoc --test` with `-D warnings`, every crate "Fresh";
+  - `cargo check -v -p odc-metrics` ran `rustc` with the workspace's `[lints]`, as `--warn=rust_2018_idioms --forbid=unsafe_code '--warn=clippy::…'`, and the doctests' `rustdoc --test` had them too;
+  - in the scratch crate, `RUSTDOCFLAGS="-D warnings"` failed a broken link, and an empty `CARGO_ENCODED_RUSTDOCFLAGS` beside it let the build pass with the warning;
+  - the same crate given `[lints.rustdoc] broken_intra_doc_links = "deny"` turned "Dirty … the profile configuration changed" for `cargo check -v`, and rustc compiled it again.
+- **(Sub-phase 9) The slow start.** A plant answered the fake service's `Watch()` 1.5 s late (`sleep(1500 ms).await` at its top), and each of the three tests ran on its own with it.
+  - The old counting failed all three: "4 tries" (floor 5), "1 starts" (floor 3) and "0 tries" (floor 3).
+  - The new counting passed all three.
+
+  The plant was undone from the saved file, and its SHA-256 compared.
 
 ## 7. Proposed improvements and their justification
 
@@ -264,7 +327,8 @@ None.
 | Lookups the types prove | an `expect` is an abort | Done, `d2951ad` |
 | `O_NOFOLLOW` reads of the state files | SEC-09 | Judged, left (RST-10) |
 | A panic hook in each helper | as RST-01 | For Sub-phase 6, with ARC-13 (RST-11) |
-| `cargo doc -D warnings` in CI | RST-05's warnings built up unseen | Question for the owner (RST-19) |
+| `cargo doc -D warnings` in CI | RST-05's warnings built up unseen | Question for the owner (RST-19); done (Sub-phase 9, 2026-12-04) in CI and in the guard, private items included, `aee95b5` |
+| Counting tests that count from the first try (Sub-phase 9, 2026-12-04) | The owner's rule for test margins; the PKGBUILD's `check()` runs them | Done, `c93b5df` (RST-18) |
 
 ## 8. Changes actually implemented
 
@@ -280,6 +344,17 @@ None.
 10. **The tick's deadline** (`4589c88`): `runtime.rs` (`due_at`), `tests/runtime.rs`.
 
 **What changed in behaviour:** a panic's message line reaches the journal at critical priority; a failed `READY=1` writes an error line, and a non-UTF-8 notification socket is reached; the service no longer ends at its 2³²nd tick; the guard and CI lint more. The shipped programs no longer link zbus's tracing. No frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel changed.
+
+**(Sub-phase 9, 2026-12-04)**, the owner's answer to Q8 (plan D14) and RST-18's correction:
+
+11. **The documentation with warnings as errors, in the guard and in CI** (`aee95b5`, RST-19):
+    - `tools/guard/src/main.rs`: `Check`, `CHECKS` and `Check::shown`, with the documentation check between clippy and the tests;
+    - `tools/guard/tests/hooks.rs`: the new test, and the `stand_ins` and `path_with` helpers, which the removal test now shares;
+    - `.github/workflows/ci.yml`: a step in the test job;
+    - AGENTS.md (Commands), the README (Development) and the PRD (How Agents Work on This Project, Enforcement).
+12. **The sound helper's counting tests** (`c93b5df`, RST-18): `crates/odc-audio/tests/helper.rs`, with the fake service's `tries`, `first_try` and `tries_within`, `FIRST_TRY` and `sleep_until`, and the three tests.
+
+What changed in behaviour: the guard refuses a commit whose documentation has a rustdoc warning, and CI's test job fails on one. No program of the product changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel.
 
 ## 9. Tests and validation results
 
@@ -313,6 +388,67 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 - `--only music`: the sound helper and the service's sound path built with zbus's new features (RST-07);
 - `app_real`, `--only baseline` and the full run, as for every specialist: every program is built with the new zbus features.
 
+**(Sub-phase 9, 2026-12-04)** All on this PC, one at a time. The starting count was 794 passed, 0 failed, 6 ignored, 119 suites (the tracking file, after `d89b1d9`).
+
+| Check | Result |
+|---|---|
+| `cargo test -p odc-guard`, before `aee95b5` | Passed: 19 tests, 8 unit tests and 11 in the hooks program, the new one among them |
+| The guard's new test against its four plants | Each failed, then passed with the plant undone (section 6) |
+| `cargo test --workspace`, before `aee95b5` | Passed: 795 passed, 0 failed, 6 ignored, 119 suites |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo fmt --all --check` | Passed before each commit |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | Passed |
+| `cargo run --locked -p odc-guard -- history` | Passed: 510 commits checked before `aee95b5`, and 512 at `c93b5df`; 0 binary files in the tree |
+| The guard, committing `aee95b5` | It printed "odc-guard: Rust checks: fmt, clippy, doc, test, udev rules" and built the documentation ("Generated … and 25 other files"). Tests: 795 passed, 0 failed, 6 ignored, 119 suites. The udev rules: 2 of 2 |
+| The guard, committing `c93b5df` | The same, with "Documenting odc-audio" shown: 795 passed, 0 failed, 6 ignored, 119 suites; the udev rules 2 of 2 |
+| The three counting tests, with `Watch()` answered 1.5 s late | The old counting: 3 failed. The new: 3 passed (section 6) |
+| `cargo test -p odc-audio --test helper`, five times in a row, after the change | 11 of 11 each, 12.2 to 12.8 s a run |
+| `cargo test --workspace`, before `c93b5df` | Passed: 795 passed, 0 failed, 6 ignored, 119 suites |
+| `cargo run -p odc-e2e -- --only package --require container`, on `c93b5df` with a clean tree | Passed, 27 of 27, container real, about 11 minutes (details below the table) |
+| `coredumpctl list` | 73 entries at the start and after every run: no test left a core dump |
+| `/tmp` | The same 29 entries at the start and at the end. Two of my runs had left files there, which I removed (below) |
+
+The package test built the package the AUR way twice with `check()` (195.5 s and 194.0 s, alike byte for byte) and the GitHub way once (191.3 s). It installed, upgraded and uninstalled it both ways, checked the signed tags, and found the root as before. No `packaging/` file changed; it ran because both changed test programs run in `check()`, the guard's new test with a cargo of its own.
+
+**The waits in `helper.rs`, measured** with a temporary instrumented copy: each `within` timed and polling every 1 ms instead of 10, and the fake service's calls timed. Three runs gave the same figures. The owner's rule asks for about sixty times the measured figure:
+
+| The wait: test, what it waits for | Limit | Measured |
+|---|---|---|
+| `samples`: the first samples | 3 s | 3.2 to 4.3 ms |
+| `samples`: attached again after the service closed the pipe | 2 s | 2.2 ms |
+| `samples`: the first recorder gone; samples on the new pipe | 1 s; 2 s | at once; up to 1.1 ms |
+| `samples` and `wanted`: the recorder stopped after the display left Music | 1 s | 1.1 ms. The bound is the Phase 9 plan's own ("turning it false stops it within one second"), not a margin |
+| `wanted`: started on the change | 1 s | 2.1 ms |
+| `seat`: the first `Watch()` | 1 s | 2.1 ms (the call itself 1.2 ms after the start) |
+| `seat`: recording after the new active session | 1 s | 3.2 ms |
+| `wake`: the first recorder | 1 s | 3.2 ms |
+| `wake`: the first recorder ended; by design it runs 2.3 s | 4 s | 2309 ms, so 9 ms beyond its 2.3 s |
+| `wake`: started again; samples on the new pipe | 2 s; 2 s | 1.1 ms; up to 1.1 ms |
+| `wake`: it ran at least 2 s | at least 2 s | 2309 ms. The 300 ms of room hold the test's 10 ms poll and the time until it sees the start, 1.4 to 1.6 ms after the first try |
+| `missing`: the pipe closed | 1 s | at once |
+| `service`: the first recorder; stopped when it left; its journal line | 2 s; 1 s; 1 s | 3.2 ms; 1.1 ms; at once |
+| `service`: attached to the new service; its samples | 2 s; 2 s | 2.1 to 2.2 ms; up to 1.1 ms |
+| `forged`: the first `Watch()` | 1 s | 1.1 to 2.1 ms (the call itself 0.7 to 1.1 ms after the start) |
+| `program-watch`: each of its four changes | 1 s | 0.03 to 0.06 ms |
+| `program-replaced`: the recorder runs; the helper ends; the recorder stopped | 3 s; 2 s; 1 s | 3.2 ms; 0.32 to 0.34 ms; at once |
+
+The waits that show nothing happens (600, 500, 300, 500, 300 and 300 ms) can only pass on a slower PC, which does less in them, so they stay too.
+
+**What my runs left, and what I removed:**
+- My first instrumented copy locked one mutex twice in one statement (an `eprintln!` with two `lock()` guards alive at once), so its run hung in the `wake` case. It hung from 14:35 until 17:42, when the session resumed after the account's usage limit.
+  - I ended its test program with SIGTERM, so no core dump; its cargo and its private `dbus-daemon` (`setpriv --pdeathsig`) ended with it.
+  - I removed its socket folder, `odc-bus-<its PID>-4`, from `/tmp`.
+  - Nothing of it was committed.
+- The package test left 538 files in `/tmp`: pacman's downloads, 269 packages with their signatures, 482 MB. All were born between 18:03:00 and 18:03:14, during its `pacstrap`, and owned by my account. This is the tracking file's outstanding issue 7, which the Arch Linux follow-up fixes. I removed exactly those files, by name.
+
+**Not run, and why:**
+- layer 2: no change to `odc-protocol`'s encoding or to what `odc-render` draws;
+- `--only gpu-rank` and `--only sensors`: no change to those crates;
+- `odc-bindings --check`: no change to its inputs;
+- `cargo deny check`: no change to the dependencies;
+- the app's weston tests and `--only app`: no change to the app or its driver.
+
+**Deferred:** CI's run of the new step, to the sign-off push, as RST-03's (the tracking file's outstanding issue 4). Nothing needs Sub-phase 10's password: no program of the product changed, only the guard, CI, the documents and a test file.
+
 ## 10. Remaining concerns and recommendations
 
 - RST-10 (SEC-09): revisit if another account ever gets write access to the state folder.
@@ -327,12 +463,26 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 
 RST-02 adds to Q2's evidence: the failed `READY=1` is now logged, and whether the service also exits waits for the owner's answer.
 
+### The question now answered (Sub-phase 9, 2026-12-04)
+
+1. **Q8 (RST-19):** yes, in CI and in the commit guard (plan D14, "all as recommended", where the orchestrator's recommendation of both stands). Built in `aee95b5`, with private items included, which costs the same time and finds more.
+
+### What remains (Sub-phase 9, 2026-12-04)
+
+- **CI's new step** runs first at the sign-off push, with the other CI-only checks (the tracking file's outstanding issue 4).
+- **The package test still leaves pacman's downloads in `/tmp`** (outstanding issue 7), for the Arch Linux follow-up. I removed this run's 538 files.
+- **A developer's plain `cargo doc` and the guard's** don't share their output: the guard's flags change what Cargo fingerprints, so after one, the other documents everything again (13.6 to 13.8 s here). This is by design: a process-wide setting would reach `cargo test`'s doctests.
+- **Unverified:**
+  - whether a toolchain without rustfmt or clippy, such as rustup's minimal profile, passes the new guard test. It is written to: it asserts only on the documentation check, and the guard names every check that fails. It passed here and in the package test's root, but I didn't check whether that root's toolchain had both tools;
+  - whether the private-items build finds every fault the public build finds in every case. It did in all five planted cases, and the rustdoc book's `private_intra_doc_links` warns in both modes.
+
 ### Scope overlap
 
 - `tools/guard/`, CI's YAML, AGENTS.md's Commands and the README's Development section (RST-03): the lint command, which is this review's; no other rule changed.
 - `deny.toml` (RST-07): one comment, kept true after the dependency change.
 - The settings app (RST-05, RST-08, RST-04): comments, a `Mode` kept instead of a number, `#[must_use]` and `Weak::clone`; nothing of its look or behaviour.
 - `odc-metrics` and `odc-sensors`: none but RST-05's comment.
+- **(Sub-phase 9, 2026-12-04)** `tools/guard/`, CI's YAML, AGENTS.md's Commands, the README's Development section and the PRD's Enforcement passage: the documentation check, the owner's answer to Q8, which this review asked. `crates/odc-audio/tests/helper.rs`: RST-18's correction, a test file only; the sound helper itself is unchanged.
 
 ## 11. Git commit information
 
@@ -349,6 +499,9 @@ RST-02 adds to Q2's evidence: the failed `READY=1` is now logged, and whether th
 | `ed87eec` | ci: Phase 12 Rust, clippy also lints the settings app's display tests |
 | `4589c88` | fix: Phase 12 Rust, the engine's tick count no longer stops the service after 2^32 ticks |
 | This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 Rust review, the report of Sub-phase 4 |
+| `aee95b5` (Sub-phase 9, 2026-12-04) | ci: Phase 12 Rust, the commit guard and CI build the documentation with warnings as errors |
+| `c93b5df` (Sub-phase 9) | test: Phase 12 Rust, the sound helper's counting tests count from its first try, so a slow start can't fail them |
+| This addition's own commit (Sub-phase 9) | docs: Phase 12 Rust review, the Sub-phase 9 follow-up for Q8 and RST-18 |
 
 One note on `69f7463`'s message: it says the package's `cargo fetch` downloaded `tokio`, `mio` and `wasi`; `wasi` is a dependency for another target only, so for this platform it was `tokio` and `mio` (RST-07).
 
@@ -368,3 +521,25 @@ All read on 2026-11-25.
 - open(2), `O_NOFOLLOW` and `O_NONBLOCK`, <https://man7.org/linux/man-pages/man2/open.2.html>; fifo(7), <https://man7.org/linux/man-pages/man7/fifo.7.html>.
 - zbus 6.2.0, as Cargo fetched it from crates.io: its `Cargo.toml` (the default features), `src/log.rs` (the no-op logging without `tracing`), `src/fdo/object_manager.rs`.
 - **Unverified:** a `vsock:` notification socket, which sd_notify(3) allows and the service doesn't support, as before; systemd sets a path for a system service on the host. Whether a slower CI runner would ever outwait the tests' real-time waits (RST-18).
+
+**(Sub-phase 9, 2026-12-04)** All read on 2026-12-04:
+
+- The Cargo Book, Environment variables, <https://doc.rust-lang.org/cargo/reference/environment-variables.html>:
+  - `RUSTDOCFLAGS`, "A space-separated list of custom flags to pass to all `rustdoc` invocations that Cargo performs";
+  - `CARGO_ENCODED_RUSTDOCFLAGS`;
+  - `CARGO`, "Path to the `cargo` binary performing the build", which the guard's new test uses to find the toolchain.
+- The Cargo Book, Configuration, <https://doc.rust-lang.org/cargo/reference/config.html>:
+  - `build.rustdocflags`: "There are four mutually exclusive sources of extra flags. They are checked in order, with the first one being used", `CARGO_ENCODED_RUSTDOCFLAGS` first and `build.rustdocflags` last;
+  - Command-line overrides, `--config`.
+- The Cargo Book, the `[lints]` section, <https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section>: a lint's table is "the part before `::` in the lint name", with the levels `forbid`, `deny`, `warn` and `allow`.
+- The Cargo Book, `cargo doc`, <https://doc.rust-lang.org/cargo/commands/cargo-doc.html>:
+  - `--document-private-items`, "Include non-public items in the documentation. This will be enabled by default if documenting a binary target";
+  - `--no-deps` and `--workspace`;
+  - `--locked`, "It may be used in environments where deterministic builds are desired, such as in CI pipelines".
+- The rustdoc book, Lints, <https://doc.rust-lang.org/rustdoc/lints.html>:
+  - which lints warn by default and which are allowed;
+  - "except for `missing_docs`, these lints are only available when running `rustdoc`, not `rustc`";
+  - `private_intra_doc_links` "has different behavior depending on whether you pass `--document-private-items` or not", and warns either way.
+- GitHub Docs, Workflow syntax for GitHub Actions, `jobs.<job_id>.steps[*].env`, <https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsenv>: "an environment variable defined in a step will override job and workflow environment variables with the same name, while the step executes".
+- What I observed myself, with cargo 1.99.1, is in section 6: where `RUSTDOCFLAGS` and the `[lints]` table go, and the empty `CARGO_ENCODED_RUSTDOCFLAGS`.
+- **Unverified:** whether every toolchain that builds the package has rustfmt and clippy. The guard's new test doesn't need them (section 10).
