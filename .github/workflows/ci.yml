@@ -1,6 +1,7 @@
 # OpenDeepCool's CI (Phase 5 plan, Task 10): layers 1 and 3, the dependency audit, the udev rules,
 # and the privacy check, on every push; from Phase 10, the settings app's layers 3 and 4 in a
-# headless weston. Every job runs in Arch Linux, the only supported platform
+# headless weston; from Phase 12, the documentation with warnings as errors, as the commit guard
+# builds it (owner, 2026-12-04). Every job runs in Arch Linux, the only supported platform
 # (owner, 2026-10-27; solution review P4-05). The actions are pinned to full commit hashes, checked
 # for newer releases at each phase sign-off (AGENTS.md; solution review P5-06).
 name: CI
@@ -29,6 +30,13 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # Only rustdoc checks a comment's links and HTML, and private items' comments only with
+      # --document-private-items. The flags are this step's alone: Cargo passes RUSTDOCFLAGS to
+      # every rustdoc it runs, the doctests of the tests' step too.
+      - name: Documentation, with warnings as errors
+        run: cargo doc --locked --workspace --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: "-D warnings"
       - name: Layers 1 and 3, the expected-frame regeneration check and the guard's tests
         run: cargo test --workspace
       - name: udev rules

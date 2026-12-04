@@ -337,7 +337,8 @@ This project spans many sessions and possibly several coding agents, so the way 
   - Update the phase table whenever a phase changes state.
 - **Enforcement**: Claude Code's docs say instruction files are context, not enforced configuration. A git pre-commit guard therefore backs up the critical rules for any agent or person:
   - from Phase 2, it rejects DeepCool material and oversized files;
-  - from Phase 5, it also runs format, lint and tests, checks the identity git will record, and rejects binary files; a push-time check re-checks every commit and tag before it leaves the PC, and CI checks every commit's identity (owner, 2026-10-27; solution review P2-01 to P2-03). From then on the guard is a Rust program, `tools/guard/`, which git's hook files start (owner, 2026-10-28).
+  - from Phase 5, it also runs format, lint and tests, checks the identity git will record, and rejects binary files; a push-time check re-checks every commit and tag before it leaves the PC, and CI checks every commit's identity (owner, 2026-10-27; solution review P2-01 to P2-03). From then on the guard is a Rust program, `tools/guard/`, which git's hook files start (owner, 2026-10-28);
+  - from Phase 12, it also builds the documentation with warnings as errors, private items included, and so does CI (owner, 2026-12-04; Phase 12 plan D14).
 
 ---
 

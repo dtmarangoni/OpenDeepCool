@@ -195,13 +195,14 @@ Enable the commit guard once per clone. It's a Rust program (`tools/guard/`) tha
 git config core.hooksPath .githooks
 ```
 
-Build, test, lint and format the workspace:
+Build, test, lint, format and document the workspace; the documentation is built with warnings as errors, private items included:
 
 ```sh
 cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all --check
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 ```
 
 `cargo run -p odc-oracle -- docs/spec/frames` rebuilds the expected frames from the spec's rules. The tests on the real cooler need access to it without root, and so do the tests that read the CPU's power counter: `cargo run -p odc-dev -- setup` sets both up with one `pkexec` step, `check` reports them and `teardown` removes them. `cargo run -p odc-e2e` then runs the end-to-end checks, on the real cooler when one is attached.

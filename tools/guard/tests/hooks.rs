@@ -104,6 +104,32 @@ fn said(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
 }
 
+/// A `bin` folder beside the repository, in which each of `programs` is coreutils' `true`, so it
+/// runs and passes at once.
+fn stand_ins(repo: &Repo, programs: &[&str]) -> PathBuf {
+    let dir = repo.dir.parent().expect("the test's folder").join("bin");
+    fs::create_dir_all(&dir).expect("a folder");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let truth = std::env::split_paths(&path)
+        .map(|dir| dir.join("true"))
+        .find(|program| program.is_file())
+        .expect("coreutils' true");
+    for program in programs {
+        std::os::unix::fs::symlink(&truth, dir.join(program)).expect("a stand-in");
+    }
+    dir
+}
+
+/// This test's `PATH`, with `first` ahead of it.
+fn path_with(first: Vec<PathBuf>) -> String {
+    let mut dirs = first;
+    dirs.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(dirs).expect("a PATH");
+    path.into_string().expect("UTF-8")
+}
+
 fn refused(out: &Output, reason: &str) {
     assert!(
         !out.status.success(),
@@ -276,20 +302,8 @@ fn a_file_replaced_by_a_link_is_checked_at_commit_and_at_push() {
 #[test]
 fn a_commit_that_only_removes_files_runs_the_rust_checks_when_one_matters() {
     let repo = Repo::new("removal");
-    let stand_ins = repo.dir.parent().expect("the test's folder").join("bin");
-    fs::create_dir_all(&stand_ins).expect("a folder");
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let truth = std::env::split_paths(&path)
-        .map(|dir| dir.join("true"))
-        .find(|program| program.is_file())
-        .expect("coreutils' true");
-    for program in ["cargo", "udevadm"] {
-        std::os::unix::fs::symlink(&truth, stand_ins.join(program)).expect("a stand-in");
-    }
-    let mut dirs = vec![stand_ins];
-    dirs.extend(std::env::split_paths(&path));
-    let path = std::env::join_paths(dirs).expect("a PATH");
-    let path = path.to_str().expect("UTF-8");
+    let path = path_with(vec![stand_ins(&repo, &["cargo", "udevadm"])]);
+    let path = path.as_str();
     // The guard runs the Rust checks in a Cargo workspace only.
     let files = [
         "Cargo.toml",
@@ -312,12 +326,72 @@ fn a_commit_that_only_removes_files_runs_the_rust_checks_when_one_matters() {
         let out = repo.git(&["commit", "-q", "-m", "a removal"], &[("PATH", path)]);
         assert!(out.status.success(), "{file}: {}", said(&out));
         assert_eq!(
-            said(&out).contains("odc-guard: Rust checks: fmt, clippy, test, udev rules"),
+            said(&out).contains("odc-guard: Rust checks: fmt, clippy, doc, test, udev rules"),
             checks,
             "{file}: {}",
             said(&out)
         );
     }
+}
+
+/// A tiny crate's library, whose private function's comment links to `target`.
+fn planted(target: &str) -> String {
+    format!(
+        "//! A crate whose private function's comment links to another item.\n\n/// One.\npub fn \
+         one() -> u8 {{\n    two() - 1\n}}\n\n/// Two, one more than [`{target}`].\nfn two() -> u8 \
+         {{\n    2\n}}\n"
+    )
+}
+
+// The guard builds the documentation with warnings as errors, private items included (owner,
+// 2026-12-04; Phase 12 plan D14, Q8): only rustdoc reads a comment's links, and only with private
+// items does it read a private item's. A broken link there refuses the commit, even when the
+// developer's environment holds an empty `CARGO_ENCODED_RUSTDOCFLAGS`, which Cargo would take
+// instead of the guard's `RUSTDOCFLAGS`; mended, that check passes. The crate is real and tiny,
+// built by the toolchain beside the cargo that built this test, so rustup's settings aren't
+// needed; `udevadm` is coreutils' `true`. fmt and clippy may fail where a toolchain lacks them,
+// which doesn't matter here: the guard runs every check, and names each that fails.
+#[test]
+fn a_broken_link_in_a_private_item_s_documentation_is_refused_at_commit() {
+    let repo = Repo::new("documentation");
+    let toolchain = Path::new(env!("CARGO"))
+        .parent()
+        .expect("the toolchain's folder");
+    let path = path_with(vec![
+        toolchain.to_path_buf(),
+        stand_ins(&repo, &["udevadm"]),
+    ]);
+    let env = [("PATH", path.as_str()), ("CARGO_ENCODED_RUSTDOCFLAGS", "")];
+    // A workspace of its own: without `[workspace]`, cargo would look for one up to this
+    // repository's.
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"planted\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = \
+         false\n\n[workspace]\n",
+    );
+    repo.write("src/lib.rs", &planted("three"));
+    repo.ok(&["add", "Cargo.toml", "src/lib.rs"]);
+    let out = repo.git(&["commit", "-q", "-m", "a crate"], &env);
+    refused(
+        &out,
+        "blocked: doc: RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps \
+         --document-private-items",
+    );
+    assert!(
+        said(&out).contains("unresolved link to `three`"),
+        "{}",
+        said(&out)
+    );
+
+    repo.write("src/lib.rs", &planted("one"));
+    repo.ok(&["add", "src/lib.rs"]);
+    let out = repo.git(&["commit", "-q", "-m", "a crate"], &env);
+    let said = said(&out);
+    assert!(
+        said.contains("odc-guard: Rust checks: fmt, clippy, doc, test, udev rules"),
+        "{said}"
+    );
+    assert!(!said.contains("blocked: doc:"), "{said}");
 }
 
 #[test]

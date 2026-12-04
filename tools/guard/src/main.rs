@@ -139,52 +139,109 @@ fn pre_commit() -> Result<Vec<String>, String> {
     Ok(problems)
 }
 
-/// fmt, clippy, the tests and the udev rules, as in CI. git's own variables are kept from them,
-/// so a test that runs git works on its own repository, not this one. clippy reads every feature
-/// too, so the settings app's display tests, built only with `weston-tests`, are linted as well;
-/// they compile without a display.
-fn rust_checks(repo: &Path) -> Vec<String> {
-    let checks: [(&str, &str, &[&str]); 4] = [
-        ("fmt", "cargo", &["fmt", "--all", "--check"]),
-        (
+/// One of the Rust checks: its name, its command, and the rustdoc flags that it alone gets.
+struct Check {
+    name: &'static str,
+    program: &'static str,
+    args: &'static [&'static str],
+    /// `RUSTDOCFLAGS` for this check's cargo; `None` leaves the environment as it is.
+    rustdoc_flags: Option<&'static str>,
+}
+
+impl Check {
+    /// The command as a developer would type it, for the line that names a failure.
+    fn shown(&self) -> String {
+        let flags = self
+            .rustdoc_flags
+            .map(|flags| format!("RUSTDOCFLAGS=\"{flags}\" "))
+            .unwrap_or_default();
+        format!("{flags}{} {}", self.program, self.args.join(" "))
+    }
+}
+
+/// fmt, clippy, the documentation, the tests and the udev rules, as in CI. clippy reads every
+/// feature, so the settings app's display tests, built only with `weston-tests`, are linted as
+/// well; they compile without a display. The documentation is built with warnings as errors,
+/// private items included, since only rustdoc reads a comment's links and HTML (owner,
+/// 2026-12-04; Phase 12 plan D14, Q8).
+const CHECKS: [Check; 5] = [
+    Check {
+        name: "fmt",
+        program: "cargo",
+        args: &["fmt", "--all", "--check"],
+        rustdoc_flags: None,
+    },
+    Check {
+        name: "clippy",
+        program: "cargo",
+        args: &[
             "clippy",
-            "cargo",
-            &[
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                "--all-features",
-                "--",
-                "-D",
-                "warnings",
-            ],
-        ),
-        ("test", "cargo", &["test", "--workspace"]),
-        (
-            "udev rules",
-            "udevadm",
-            &[
-                "verify",
-                "--resolve-names=never",
-                "packaging/udev/70-opendeepcool.rules",
-                "tools/dev/reconnect.rules",
-            ],
-        ),
-    ];
-    println!("odc-guard: Rust checks: fmt, clippy, test, udev rules");
+            "--workspace",
+            "--all-targets",
+            "--all-features",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        rustdoc_flags: None,
+    },
+    Check {
+        name: "doc",
+        program: "cargo",
+        args: &[
+            "doc",
+            "--workspace",
+            "--no-deps",
+            "--document-private-items",
+        ],
+        rustdoc_flags: Some("-D warnings"),
+    },
+    Check {
+        name: "test",
+        program: "cargo",
+        args: &["test", "--workspace"],
+        rustdoc_flags: None,
+    },
+    Check {
+        name: "udev rules",
+        program: "udevadm",
+        args: &[
+            "verify",
+            "--resolve-names=never",
+            "packaging/udev/70-opendeepcool.rules",
+            "tools/dev/reconnect.rules",
+        ],
+        rustdoc_flags: None,
+    },
+];
+
+/// Runs the Rust checks in `repo`. git's own variables are kept from them, so a test that runs git
+/// works on its own repository, not this one. Only the documentation's cargo gets `RUSTDOCFLAGS`:
+/// set for the guard's whole run, it would also reach the doctests that `cargo test` builds, since
+/// Cargo passes it to "all `rustdoc` invocations" (the Cargo Book, Environment variables). That
+/// cargo gets no `CARGO_ENCODED_RUSTDOCFLAGS`, which Cargo would take instead (the Cargo Book,
+/// `build.rustdocflags`).
+fn rust_checks(repo: &Path) -> Vec<String> {
+    let names: Vec<&str> = CHECKS.iter().map(|check| check.name).collect();
+    println!("odc-guard: Rust checks: {}", names.join(", "));
     let mut problems = Vec::new();
-    for (name, program, args) in checks {
-        let mut command = Command::new(program);
-        command.args(args).current_dir(repo);
+    for check in &CHECKS {
+        let mut command = Command::new(check.program);
+        command.args(check.args).current_dir(repo);
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("GIT_") {
                 command.env_remove(key);
             }
         }
+        if let Some(flags) = check.rustdoc_flags {
+            command
+                .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+                .env("RUSTDOCFLAGS", flags);
+        }
         match command.status() {
             Ok(status) if status.success() => {}
-            Ok(status) => problems.push(format!("{name}: {program} {}: {status}", args.join(" "))),
-            Err(e) => problems.push(format!("{name}: {program}: {e}")),
+            Ok(status) => problems.push(format!("{}: {}: {status}", check.name, check.shown())),
+            Err(e) => problems.push(format!("{}: {}: {e}", check.name, check.program)),
         }
     }
     problems
