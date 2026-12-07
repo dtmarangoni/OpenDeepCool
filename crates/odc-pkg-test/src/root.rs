@@ -112,8 +112,8 @@ impl Root {
 
     /// Builds the root with `pacstrap -N`, with `packages`, from the host's package cache where
     /// it can and into this run's own cache otherwise (`pacman_conf`), then gives it the host's
-    /// resolver. pacman runs in the C locale, so the lines read from it, its warning included,
-    /// are the same on every PC.
+    /// resolver. Its exit status can't tell a failure, so its output is read (`pacstrap_said`);
+    /// pacman runs in the C locale, so the lines read from it are the same on every PC.
     pub fn build(&self, packages: &[String]) -> Result<Ran, String> {
         fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let config = self.pacman_config()?;
@@ -128,16 +128,7 @@ impl Root {
             "pacstrap",
         )
         .check("pacstrap -N -c")?;
-        if ran.said().contains(NO_CACHE) {
-            return Err(format!(
-                "pacstrap: pacman found no cache it could write and downloaded into /tmp, \
-                 which this run would leave behind: {}",
-                ran.said()
-                    .lines()
-                    .find(|line| line.contains(NO_CACHE))
-                    .unwrap_or_default()
-            ));
-        }
+        pacstrap_said(&ran.said())?;
         let resolver =
             fs::read("/etc/resolv.conf").map_err(|e| format!("/etc/resolv.conf: {e}"))?;
         let inside = self.path("/etc/resolv.conf");
@@ -273,6 +264,32 @@ const HOST_CONFIG: &str = "/etc/pacman.conf";
 /// (pacman's `lib/libalpm/util.c`, `_alpm_filecache_setup`, read 2026-12-07).
 const NO_CACHE: &str = "couldn't find or create package cache";
 
+/// The start of the line pacstrap prints when it gives up, just before it exits (`die`,
+/// arch-install-scripts 31). With `-N` its exit status doesn't show it: the work runs in a child
+/// `bash`, and the script's last command, which removes its copy of the configuration, gives
+/// pacstrap's status (read in `/usr/bin/pacstrap`, and seen: 0 after a failed install,
+/// 2026-12-07).
+const PACSTRAP_ERROR: &str = "==> ERROR:";
+
+/// `Ok` unless what `pacstrap -N -c` said shows a failure its exit status hides: pacstrap's own
+/// error, given with the output's last lines, or libalpm's fallback to `/tmp`.
+fn pacstrap_said(said: &str) -> Result<(), String> {
+    if said.lines().any(|line| line.starts_with(PACSTRAP_ERROR)) {
+        let lines: Vec<&str> = said.lines().collect();
+        return Err(format!(
+            "pacstrap -N -c failed, though it exits 0 then:\n{}",
+            lines[lines.len().saturating_sub(15)..].join("\n")
+        ));
+    }
+    if let Some(warning) = said.lines().find(|line| line.contains(NO_CACHE)) {
+        return Err(format!(
+            "pacstrap: pacman found no cache it could write and downloaded into /tmp, which this \
+             run would leave behind: {warning}"
+        ));
+    }
+    Ok(())
+}
+
 /// The pacman configuration `pacstrap` builds the root with: the host's own, `host`, so the root
 /// gets the host's repositories and options, behind an `[options]` section that lists `cache`,
 /// this run's own cache folder, before `host_caches`, the host's. pacman downloads into the first
@@ -389,5 +406,52 @@ mod tests {
             let refused = pacman_conf("[options]\n", Path::new(path), &[]).expect_err(path);
             assert!(refused.contains("a space or another blank"), "{refused}");
         }
+    }
+
+    /// The lines every rootless `pacstrap -N -c` prints first: the host's keyring files only
+    /// root can read aren't copied, which pacstrap doesn't check (arch-install-scripts 31).
+    const PACSTRAP_START: &str = "==> Creating install root at /work/root\n\
+         cp: cannot open '/etc/pacman.d/gnupg/secring.gpg' for reading: Permission denied\n\
+         cp: cannot access '/etc/pacman.d/gnupg/private-keys-v1.d': Permission denied\n\
+         ==> Installing packages to /work/root\n";
+
+    /// A root built well passes, the keyring's lines included.
+    #[test]
+    fn a_root_pacstrap_built_passes() {
+        let said = format!(
+            "{PACSTRAP_START}:: Synchronizing package databases...\n\
+             resolving dependencies...\n\
+             :: Retrieving packages...\n\
+             installing base...\n"
+        );
+        assert_eq!(pacstrap_said(&said), Ok(()));
+    }
+
+    /// `pacstrap -N` exits 0 when its pacman fails, as it did here with a configuration that lists
+    /// no repository; only its own error line shows it (verbatim, 2026-12-07).
+    #[test]
+    fn a_failed_pacstrap_fails_though_it_exits_0() {
+        let said = format!(
+            "{PACSTRAP_START}error: no usable package repositories configured.\n\
+             ==> ERROR: Failed to install packages to new root\n"
+        );
+        let failed = pacstrap_said(&said).expect_err("a failed pacstrap");
+        assert!(
+            failed.contains("==> ERROR: Failed to install packages to new root")
+                && failed.contains("error: no usable package repositories configured."),
+            "{failed}"
+        );
+    }
+
+    /// A download into `/tmp`, libalpm's fallback, fails the root: the files would stay there.
+    #[test]
+    fn a_download_into_tmp_fails() {
+        let said = format!(
+            "{PACSTRAP_START}:: Retrieving packages...\n\
+             warning: couldn't find or create package cache, using /tmp/ instead\n\
+             installing base...\n"
+        );
+        let failed = pacstrap_said(&said).expect_err("a download into /tmp");
+        assert!(failed.contains("using /tmp/ instead"), "{failed}");
     }
 }
