@@ -355,9 +355,23 @@ impl Test {
             .lines()
             .filter(|l| l.starts_with("installing "))
             .count();
+        // The packages the host's cache lacked, which pacman downloaded into this run's.
+        let downloaded = fs::read_dir(self.root.cache())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        name.contains(".pkg.tar.") && !name.ends_with(".sig")
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
         self.pristine = self.root.snapshot(&[])?;
         Ok(format!(
-            "pacstrap -N: {} and {} dependencies of the package; {installed} packages, {} paths",
+            "pacstrap -N: {} and {} dependencies of the package; {installed} packages, \
+             {downloaded} downloaded into this run's cache, {} paths",
             tools.join(", "),
             packages.len() - tools.len(),
             self.pristine.len()

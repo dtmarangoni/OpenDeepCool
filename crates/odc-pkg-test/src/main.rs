@@ -9,8 +9,8 @@
 //!
 //! Each check prints one line, `ok <name> <seconds> <note>` or `FAILED <name> <seconds> <why>`,
 //! as the settings app's driver does, and the program ends with a failure if any check failed.
-//! Nothing on the host changes: the root is under `--work`, and every command that changes it
-//! runs inside it.
+//! Nothing on the host changes: the root, and pacman's downloads for it, are under `--work`, and
+//! every command that changes the root runs inside it.
 
 mod candidate;
 mod namcap;

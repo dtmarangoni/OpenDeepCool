@@ -15,6 +15,10 @@
 //! Every command gets `SYSTEMD_IN_CHROOT=1`, systemd's own override of its chroot check, so
 //! pacman's hooks and the scriptlets act as in a chroot. A fresh `/proc` would otherwise hide it:
 //! its PID 1 is inside the root. `sudo` keeps it for the build user's `makepkg -si`.
+//!
+//! `pacstrap -c` reads the host's package cache, which the user namespace can't write, so the
+//! packages it lacks go into a cache of this run's own beside the root, never into `/tmp`, where
+//! libalpm put them before (Phase 12 Arch review, ARL-15).
 
 use std::ffi::OsStr;
 use std::fs;
@@ -101,19 +105,39 @@ impl Root {
         self.dir.join(inside.trim_start_matches('/'))
     }
 
-    /// Builds the root with `pacstrap -N`, from the host's package cache where it can, with
-    /// `packages`, then gives it the host's resolver.
+    /// This run's own package cache, beside the root, which the cleanup removes with it.
+    pub fn cache(&self) -> PathBuf {
+        self.dir.parent().unwrap_or(&self.dir).join("cache")
+    }
+
+    /// Builds the root with `pacstrap -N`, with `packages`, from the host's package cache where
+    /// it can and into this run's own cache otherwise (`pacman_conf`), then gives it the host's
+    /// resolver. pacman runs in the C locale, so the lines read from it, its warning included,
+    /// are the same on every PC.
     pub fn build(&self, packages: &[String]) -> Result<Ran, String> {
         fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        let config = self.pacman_config()?;
         let ran = Ran::from(
             Command::new("pacstrap")
-                .args(["-N", "-c"])
+                .args(["-N", "-c", "-C"])
+                .arg(&config)
                 .arg(&self.dir)
                 .args(packages)
+                .env("LC_ALL", "C")
                 .output(),
             "pacstrap",
         )
         .check("pacstrap -N -c")?;
+        if ran.said().contains(NO_CACHE) {
+            return Err(format!(
+                "pacstrap: pacman found no cache it could write and downloaded into /tmp, \
+                 which this run would leave behind: {}",
+                ran.said()
+                    .lines()
+                    .find(|line| line.contains(NO_CACHE))
+                    .unwrap_or_default()
+            ));
+        }
         let resolver =
             fs::read("/etc/resolv.conf").map_err(|e| format!("/etc/resolv.conf: {e}"))?;
         let inside = self.path("/etc/resolv.conf");
@@ -121,6 +145,27 @@ impl Root {
         let _ = fs::remove_file(&inside);
         fs::write(&inside, resolver).map_err(|e| format!("{}: {e}", inside.display()))?;
         Ok(ran)
+    }
+
+    /// Writes `pacstrap`'s pacman configuration beside the root (`pacman_conf`), with the host's
+    /// own and this run's cache, and returns its path once pacman reads this run's cache first.
+    fn pacman_config(&self) -> Result<PathBuf, String> {
+        let cache = self.cache();
+        fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+        let host = fs::read_to_string(HOST_CONFIG).map_err(|e| format!("{HOST_CONFIG}: {e}"))?;
+        let text = pacman_conf(&host, &cache, &cache_dirs(None)?)?;
+        let config = self.dir.parent().unwrap_or(&self.dir).join("pacman.conf");
+        fs::write(&config, text).map_err(|e| format!("{}: {e}", config.display()))?;
+        let read = cache_dirs(Some(&config))?;
+        let first = format!("{}/", cache.display());
+        if read.first() == Some(&first) {
+            Ok(config)
+        } else {
+            Err(format!(
+                "{}: pacman reads the caches {read:?}, not {first} first",
+                config.display()
+            ))
+        }
     }
 
     fn chroot(&self, argv: &[&OsStr]) -> Ran {
@@ -221,6 +266,56 @@ impl Root {
     }
 }
 
+/// The host's pacman configuration, which `pacstrap` reads unless it's given another.
+const HOST_CONFIG: &str = "/etc/pacman.conf";
+
+/// libalpm's warning when no cache folder it can write is listed: it then downloads into `/tmp`
+/// (pacman's `lib/libalpm/util.c`, `_alpm_filecache_setup`, read 2026-12-07).
+const NO_CACHE: &str = "couldn't find or create package cache";
+
+/// The pacman configuration `pacstrap` builds the root with: the host's own, `host`, so the root
+/// gets the host's repositories and options, behind an `[options]` section that lists `cache`,
+/// this run's own cache folder, before `host_caches`, the host's. pacman downloads into the first
+/// cache folder it can write (pacman.conf(5), CacheDir), so it downloads into this run's, even
+/// where the host's would be writable, and reads the host's for what is there already. The
+/// host's cache is root's and can't be written in the user namespace: without a folder of its
+/// own, libalpm downloads into `/tmp` and leaves the packages there. pacman splits a `CacheDir`
+/// value at each space (`src/pacman/conf.c`, `setrepeatingoption`), so a path with whitespace is
+/// refused.
+fn pacman_conf(host: &str, cache: &Path, host_caches: &[String]) -> Result<String, String> {
+    let cache = cache
+        .to_str()
+        .filter(|path| !path.chars().any(|c| c.is_whitespace() || c.is_control()))
+        .ok_or_else(|| {
+            format!(
+                "{}: pacman can't name a cache folder whose path has a space or another blank; \
+                 move the work folder",
+                cache.display()
+            )
+        })?;
+    let mut text = String::from(
+        "# odc-pkg-test: pacman downloads into this run's cache, the first, and reads the host's.\n\
+         [options]\n",
+    );
+    for dir in std::iter::once(format!("{cache}/")).chain(host_caches.iter().cloned()) {
+        text.push_str(&format!("CacheDir = {dir}\n"));
+    }
+    text.push('\n');
+    text.push_str(host);
+    Ok(text)
+}
+
+/// The cache folders pacman reads from `config`, or from the host's configuration, in order, as
+/// `pacman-conf` prints them.
+fn cache_dirs(config: Option<&Path>) -> Result<Vec<String>, String> {
+    let mut command = Command::new("pacman-conf");
+    if let Some(config) = config {
+        command.arg("--config").arg(config);
+    }
+    let ran = Ran::from(command.arg("CacheDir").output(), "pacman-conf").check("pacman-conf")?;
+    Ok(ran.stdout.lines().map(str::to_owned).collect())
+}
+
 /// Whether this account can build a rootless root here: the tools, and a user namespace with
 /// `pacstrap`'s mapping. `Err` says what's missing.
 pub fn usable() -> Result<(), String> {
@@ -240,4 +335,59 @@ pub fn usable() -> Result<(), String> {
     )
     .check("a user namespace with subordinate IDs")
     .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh folder for `name` in the build's own `tmp` folder, where `CARGO_TARGET_TMPDIR`
+    /// puts the integration tests' files: a unit test's program is
+    /// `<target>/<profile>/deps/<name>`.
+    fn scratch(name: &str) -> PathBuf {
+        let program = std::env::current_exe().expect("the test program's path");
+        let target = program.ancestors().nth(3).expect("the build's folder");
+        let dir = target.join("tmp").join(format!("odc-pkg-test-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a scratch folder");
+        dir
+    }
+
+    /// pacman reads this run's cache first, so it downloads there, then the host's, then any the
+    /// host's own configuration lists, which follows whole: `pacman-conf`, pacman's own parser,
+    /// reads the configuration as `pacstrap` hands it to pacman.
+    #[test]
+    fn pacman_downloads_into_this_runs_cache_and_reads_the_hosts() {
+        let dir = scratch("pacman-conf");
+        let cache = dir.join("cache");
+        let host = "[options]\nArchitecture = auto\nCacheDir = /srv/made-up/pkg/\n\n\
+                    [core]\nServer = https://mirror.invalid/$repo/os/$arch\n";
+        let text = pacman_conf(host, &cache, &["/var/cache/pacman/pkg/".to_owned()])
+            .expect("a configuration");
+        assert!(text.ends_with(host), "{text}");
+        let config = dir.join("pacman.conf");
+        fs::write(&config, &text).expect("the configuration");
+        assert_eq!(
+            cache_dirs(Some(&config)).expect("pacman-conf"),
+            [
+                format!("{}/", cache.display()),
+                "/var/cache/pacman/pkg/".to_owned(),
+                "/srv/made-up/pkg/".to_owned()
+            ]
+        );
+    }
+
+    /// pacman splits a `CacheDir` value at each space, so a path with a blank is refused, never
+    /// split into folders pacman would make.
+    #[test]
+    fn a_cache_path_with_a_blank_is_refused() {
+        for path in [
+            "/work folder/cache",
+            "/work\tfolder/cache",
+            "/work\nfolder/cache",
+        ] {
+            let refused = pacman_conf("[options]\n", Path::new(path), &[]).expect_err(path);
+            assert!(refused.contains("a space or another blank"), "{refused}");
+        }
+    }
 }
