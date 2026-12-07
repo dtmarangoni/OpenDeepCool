@@ -5,13 +5,13 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use odc_manifest::{Entry, GROUP, Manifest, SystemHost, UNIT, USER, USER_UNIT};
 
 use crate::system::{
     APP_FILES, BINARIES, DIRS, FILES, Install, RECONNECT_RULE, SERVICE_FILES, Tool, effective_uid,
-    lp360_node, lp360_usb_device, package_zones, user_name,
+    lp360_node, lp360_nodes, lp360_usb_device, package_zones, user_name,
 };
 
 /// Refuses to run unless the effective user is root.
@@ -199,8 +199,34 @@ fn reload_policies_and_units() -> Result<(), String> {
     Tool::Systemctl.run(&["daemon-reload"])
 }
 
-/// Removes what the manifest lists, checked whole first, then ends the cooler's access at once.
-/// The manifest stays when something couldn't be removed, so a second run can finish.
+/// The cooler's nodes this teardown gives back to the kernel's root:root 0600 itself, before the
+/// account and the group go (plan D14, Q9): udev keeps a node's group and mode once no rule sets
+/// them, so its reload after the rule's removal can't. Only when the manifest lists the group,
+/// which the teardown deletes; the test access leaves the package's group and rule alone. Then
+/// each of the cooler's nodes still in the group, whose number `gid` gives (`None` once the group
+/// is gone), so a node an administrator's own rule gave another group stays as it is.
+fn nodes_to_reset(
+    manifest: &Manifest,
+    gid: impl FnOnce() -> Result<Option<u32>, String>,
+    sys: &Path,
+    dev: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    if !manifest.contains(&Entry::Group) {
+        return Ok(Vec::new());
+    }
+    let Some(gid) = gid()? else {
+        return Ok(Vec::new());
+    };
+    Ok(lp360_nodes(sys, dev)
+        .into_iter()
+        .filter(|node| fs::metadata(node).is_ok_and(|meta| meta.gid() == gid))
+        .collect())
+}
+
+/// Removes what the manifest lists, checked whole first, and gives back to root what udev's
+/// rules changed on the devices, which a re-trigger can't: the cooler's nodes before the account
+/// and the group go, the USB switch and the power counters once the rules are gone. The manifest
+/// stays when something couldn't be removed, so a second run can finish.
 pub fn remove_root() -> Result<(), String> {
     require_root(effective_uid()?)?;
     let Some(manifest) = load_manifest()? else {
@@ -210,6 +236,17 @@ pub fn remove_root() -> Result<(), String> {
         );
         return Ok(());
     };
+    let group = || {
+        odc_manifest::group_entry(GROUP)
+            .map(|entry| entry.map(|(gid, _)| gid))
+            .map_err(|e| format!("the group {GROUP}: {e}"))
+    };
+    for node in nodes_to_reset(&manifest, group, Path::new("/sys"), Path::new("/dev"))? {
+        chown(&node, Some(0), Some(0))
+            .and_then(|()| fs::set_permissions(&node, fs::Permissions::from_mode(0o600)))
+            .map_err(|e| format!("{}: {e}", node.display()))?;
+        println!("reset {}", node.display());
+    }
     let failures = manifest.remove_all(&mut SystemHost);
     reload_policies_and_units()?;
     Tool::Udevadm.run(&["control", "--reload"])?;
@@ -332,6 +369,7 @@ fn retrigger() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use odc_testkit::fake_tree::FakeTree;
 
     #[test]
     fn the_root_steps_refuse_to_run_without_root() {
@@ -366,5 +404,77 @@ mod tests {
             assert!(refused.contains("odc-dev teardown"), "{refused}");
             assert!(refused.contains("Nothing was changed"), "{refused}");
         }
+    }
+
+    /// A fresh fake tree for `name` in the build's own `tmp` folder, where `CARGO_TARGET_TMPDIR`
+    /// puts the integration tests' files: a unit test's program is
+    /// `<target>/<profile>/deps/<name>`.
+    fn tree(name: &str) -> FakeTree {
+        let program = std::env::current_exe().expect("the test program's path");
+        let target = program.ancestors().nth(3).expect("the build's folder");
+        FakeTree::create(target.join("tmp").join(format!("odc-dev-{name}"))).expect("a fake tree")
+    }
+
+    /// The teardown gives back to root, before the account and the group go, each node of the
+    /// cooler still in the group, found as the udev rule finds it, when it deletes the group
+    /// (plan D14, Q9). Not another device's node, nor the IDs split between a hub and the
+    /// device behind it, nor a node not made yet, nor one in another group; nothing once the
+    /// group is gone, and nothing for the test access, which keeps the package's group, whose
+    /// number it doesn't even look up.
+    #[test]
+    fn the_teardown_gives_the_coolers_nodes_back_to_root_when_it_deletes_the_group() {
+        let tree = tree("nodes");
+        let hub = "pci0000:00/0000:00:0a.0/usb1";
+        // The root hub, and a hub with the cooler's vendor ID on port 3.
+        for (device, vendor, product) in [
+            (hub.to_owned(), "f00d", "0002"),
+            (format!("{hub}/1-3"), "3633", "0001"),
+        ] {
+            tree.file(
+                format!("sys/devices/{device}/idVendor"),
+                format!("{vendor}\n"),
+            )
+            .expect("idVendor");
+            tree.file(
+                format!("sys/devices/{device}/idProduct"),
+                format!("{product}\n"),
+            )
+            .expect("idProduct");
+        }
+        let hid = |usb: &str, vendor: &str, product: &str, number: u32| {
+            tree.usb_hid(&format!("{hub}/{usb}"), vendor, product, number, "")
+                .expect("a hidraw node")
+        };
+        // The cooler on a root hub's port and behind a hub.
+        let mut cooler = vec![
+            hid("1-6", "3633", "000c", 7),
+            hid("1-3/1-3.4", "3633", "000c", 12),
+        ];
+        cooler.sort();
+        // The cooler, its node not made yet.
+        hid("1-4", "3633", "000c", 9);
+        tree.remove("dev/hidraw9").expect("node 9 gone");
+        // The cooler's product ID behind the hub that has its vendor ID: two devices, not the
+        // cooler. Another product of the cooler's vendor, and another vendor's device.
+        hid("1-3/1-3.2", "beef", "000c", 5);
+        hid("1-2", "3633", "000b", 2);
+        hid("1-1", "beef", "0001", 0);
+        let (sys, dev) = (tree.root().join("sys"), tree.root().join("dev"));
+        let ours = fs::metadata(&cooler[0]).expect("a node").gid();
+        let full = manifest(
+            "file /etc/udev/rules.d/70-opendeepcool.rules\ngroup opendeepcool\n\
+             user opendeepcool\n",
+        );
+        let reset = |gid: Option<u32>| nodes_to_reset(&full, || Ok(gid), &sys, &dev);
+        assert_eq!(reset(Some(ours)), Ok(cooler));
+        // The nodes in another group, an administrator's; and the group gone already.
+        assert_eq!(reset(Some(ours.wrapping_add(1))), Ok(Vec::new()));
+        assert_eq!(reset(None), Ok(Vec::new()));
+        let access = manifest(
+            "file /etc/udev/rules.d/71-opendeepcool-dev-reconnect.rules\n\
+             member opendeepcool someone\n",
+        );
+        let looked_up = nodes_to_reset(&access, || panic!("the group was looked up"), &sys, &dev);
+        assert_eq!(looked_up, Ok(Vec::new()));
     }
 }

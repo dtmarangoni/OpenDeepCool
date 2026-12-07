@@ -276,6 +276,36 @@ pub fn lp360_node() -> Result<Option<HidrawNode>, String> {
         .map_err(|e| format!("{}: {}", e.path.display(), e.error))
 }
 
+/// Every hidraw node of the LP360, found as the udev rule finds the cooler: each hidraw device
+/// under `<sys>/class/hidraw` whose own folder, or a parent's below `<sys>`, has both the
+/// cooler's `idVendor` and `idProduct`, since the rule's `ATTRS` keys must all match on one
+/// device (udev(7)). Each node is `<dev>/<its name>`, sorted. Never by a node's number.
+pub fn lp360_nodes(sys: &Path, dev: &Path) -> Vec<PathBuf> {
+    let (Ok(top), Ok(entries)) = (sys.canonicalize(), fs::read_dir(sys.join("class/hidraw")))
+    else {
+        return Vec::new();
+    };
+    let has = |dir: &Path, name: &str, id: &str| {
+        fs::read_to_string(dir.join(name)).is_ok_and(|value| value.trim_end() == id)
+    };
+    let mut nodes: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| {
+            entry.path().canonicalize().is_ok_and(|folder| {
+                folder
+                    .ancestors()
+                    .take_while(|dir| dir.starts_with(&top) && *dir != top)
+                    .any(|dir| {
+                        has(dir, "idVendor", LP360_VENDOR) && has(dir, "idProduct", LP360_PRODUCT)
+                    })
+            })
+        })
+        .map(|entry| dev.join(entry.file_name()))
+        .collect();
+    nodes.sort();
+    nodes
+}
+
 /// The LP360's USB device folder, found by `idVendor` and `idProduct`.
 pub fn lp360_usb_device() -> Option<PathBuf> {
     usb_device(Path::new("/sys"), LP360_VENDOR, LP360_PRODUCT)
