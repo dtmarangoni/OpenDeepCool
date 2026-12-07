@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 
 /// A made-up Omarchy theme, every key present: the mockups' sample colours.
@@ -341,7 +343,6 @@ fn every_malformed_value_takes_the_default_and_never_reaches_the_css() {
     let colours = [
         "\"12abef\"",
         "\"red\"",
-        "\"#abc\"",
         "\"#12abe\"",
         "\"#12abef0\"",
         "\"#12abefgg\"",
@@ -350,16 +351,21 @@ fn every_malformed_value_takes_the_default_and_never_reaches_the_css() {
         "\"rgb(12abef80)\"",
         "\"rgba(12abef)\"",
         "\"rgba(12, 171, 239, 1)\"",
-        "\"0xff12abef\"",
-        "\"#12abef 45deg extra\"",
         "\"45deg\"",
-        "\"#12abef deg\"",
         "\"\"",
         "42",
         "true",
         "[\"#12abef\"]",
     ];
-    for value in colours {
+    // Forms Omarchy's shell takes, which `shell.toml` takes since D71 and `colors.toml` doesn't
+    // (`#RGB`, `0xAARRGGBB`, a gradient's first colour whatever follows it).
+    let shell_forms = [
+        "\"#abc\"",
+        "\"0xff12abef\"",
+        "\"#12abef 45deg extra\"",
+        "\"#12abef deg\"",
+    ];
+    for value in colours.into_iter().chain(shell_forms) {
         let got = theme(Some(&with(COLORS, "accent", value)), Some(SHELL));
         assert_eq!(got.tokens.accent, DARK.accent, "{value}");
         assert_eq!(got.problems.len(), 1, "{value}");
@@ -368,6 +374,8 @@ fn every_malformed_value_takes_the_default_and_never_reaches_the_css() {
             "{value}"
         );
         assert_only_written_values(&got.tokens.css(), value);
+    }
+    for value in colours {
         let got = theme(Some(COLORS), Some(&with(SHELL, "normal-border", value)));
         assert_eq!(got.problems.len(), 1, "{value}");
         assert_eq!(
@@ -416,6 +424,16 @@ fn every_malformed_value_takes_the_default_and_never_reaches_the_css() {
 /// Every token's value in `css` is one this module writes: a hex colour, an `rgba()` of
 /// numbers, px widths, or the two words `transparent` and `50%`; and nothing of `raw` got in.
 fn assert_only_written_values(css: &str, raw: &str) {
+    assert_root_written(css, raw);
+    let raw = raw.trim_matches('"');
+    if raw.len() > 3 {
+        assert!(!css.contains(raw), "{raw} reached the CSS");
+    }
+}
+
+/// Every token's value in `css` is one this module writes, the stylesheet after it as it is:
+/// `raw`, the theme's text, names the case.
+fn assert_root_written(css: &str, raw: &str) {
     let (root, rest) = css.split_once("}\n").expect("the :root block");
     for line in root.lines().skip(1) {
         let value = line
@@ -439,10 +457,6 @@ fn assert_only_written_values(css: &str, raw: &str) {
         assert!(ok, "{raw}: {line}");
     }
     assert_eq!(rest, STYLESHEET);
-    let raw = raw.trim_matches('"');
-    if raw.len() > 3 {
-        assert!(!css.contains(raw), "{raw} reached the CSS");
-    }
 }
 
 #[test]
@@ -1263,9 +1277,14 @@ fn without_shell_toml_or_its_controls_the_default_controls_in_the_theme_s_foregr
         assert_eq!(got.problems, problems);
         assert_eq!(got.tokens.radius, 0);
     }
+    // A line the reader doesn't take, `[controls` without its bracket, is skipped (D71): no
+    // "not TOML" line, and the file has no [controls].
     let got = theme(Some(COLORS), Some("[controls"));
     assert_eq!(got.tokens.controls, default_controls(fg, &DARK));
-    assert!(got.problems[0].starts_with("shell.toml: not TOML ("));
+    assert_eq!(
+        got.problems[0],
+        "shell.toml: no [controls]; the default controls are used"
+    );
 }
 
 // The CSS has no opacity, no transition but `none`, no animation, no colour literal or
@@ -1556,5 +1575,622 @@ fn the_default_theme_has_the_contrast_the_design_states() {
         // The banners' tints keep their text readable.
         assert!(ratio(t.fg, blend(t.red, t.bg, 0.16)) >= 4.5);
         assert!(ratio(t.fg, blend(t.yellow, t.bg, 0.14)) >= 4.5);
+    }
+}
+
+// D71 and D72 (design, Answers decided on 2026-12-07): `shell.toml`'s colour forms, its lines
+// and its references. Every value is made up.
+
+/// The fixture's accent, muted and red, as `COLORS` gives them.
+const ACCENT: Rgb = Rgb([0xd9, 0xa3, 0x5b]);
+const MUTED: Rgb = Rgb([0x9c, 0x95, 0x85]);
+const RED: Rgb = Rgb([0xe0, 0x7a, 0x6e]);
+
+/// The theme with `value` as `[controls]` `normal-color` at `normal-fill-alpha = 1.0`, and with it
+/// as `[popups]` `background` at `background-alpha = 1.0`: the tokens `--ctl-normal-fill` and
+/// `--pop-bg` are then the colour as read, with its own alpha.
+fn in_both(value: &str) -> (Theme, Theme) {
+    let controls = in_section(SHELL, "controls", "normal-color", Some(value));
+    let controls = in_section(&controls, "controls", "normal-fill-alpha", Some("1.0"));
+    let popups = in_section(SHELL, "popups", "background", Some(value));
+    let popups = in_section(&popups, "popups", "background-alpha", Some("1.0"));
+    (
+        theme(Some(COLORS), Some(&controls)),
+        theme(Some(COLORS), Some(&popups)),
+    )
+}
+
+// D71: every form Omarchy's shell takes, in `[controls]` and in `[popups]`, gives its colour with
+// its own alpha, no problem line, and only numbers in the `:root`.
+#[test]
+fn every_form_omarchy_s_shell_takes_is_read() {
+    let hex = rgba([0x12, 0x34, 0x56], 1.0);
+    let half = 128.0 / 255.0;
+    let cases = [
+        // F1 to F5: the hex forms.
+        ("\"#1a2\"", rgba([0x11, 0xaa, 0x22], 1.0)),
+        ("\"#1A2\"", rgba([0x11, 0xaa, 0x22], 1.0)),
+        ("\"#123456\"", hex),
+        ("\"#12345680\"", rgba([0x12, 0x34, 0x56], half)),
+        ("\"rgb(123456)\"", hex),
+        ("\"RGB(123456)\"", hex),
+        ("\"rgba(12345680)\"", rgba([0x12, 0x34, 0x56], half)),
+        ("\"Rgba(12345680)\"", rgba([0x12, 0x34, 0x56], half)),
+        // F6 and F7: decimal, each channel 255 when it is more, the alpha 1 when it is more.
+        ("\"rgb(18,52,86)\"", hex),
+        ("\"rgb(018,052,086)\"", hex),
+        ("\"rgb(300,0,0)\"", rgba([0xff, 0, 0], 1.0)),
+        (
+            "\"rgb(123456789012345678901234567890,0,0)\"",
+            rgba([0xff, 0, 0], 1.0),
+        ),
+        ("\"rgba(18,52,86,0.5)\"", rgba([0x12, 0x34, 0x56], 0.5)),
+        ("\"rgba(18,52,86,2)\"", hex),
+        ("\"rgba(18,52,86,.5)\"", rgba([0x12, 0x34, 0x56], 0.5)),
+        ("\"rgba(18,52,86,1.)\"", hex),
+        // F8: 0xAARRGGBB.
+        ("\"0x80123456\"", rgba([0x12, 0x34, 0x56], half)),
+        ("\"0x80ABCDEF\"", rgba([0xab, 0xcd, 0xef], half)),
+        // F9: the roles, in the theme's own colours, quoted or bare, any case, trimmed.
+        ("\"foreground\"", rgba(FG.0, 1.0)),
+        ("\"text\"", rgba(FG.0, 1.0)),
+        ("\"accent\"", rgba(ACCENT.0, 1.0)),
+        ("\"urgent\"", rgba(RED.0, 1.0)),
+        ("\"muted\"", rgba(MUTED.0, 1.0)),
+        ("\"background\"", rgba(BG.0, 1.0)),
+        ("\"Accent\"", rgba(ACCENT.0, 1.0)),
+        ("\" accent \"", rgba(ACCENT.0, 1.0)),
+        ("accent", rgba(ACCENT.0, 1.0)),
+        // F10: transparent.
+        ("\"transparent\"", rgba([0, 0, 0], 0.0)),
+        ("\"TRANSPARENT\"", rgba([0, 0, 0], 0.0)),
+        // F11: a gradient's first part that isn't an angle, wherever the angle stands.
+        (
+            "\"rgba(33ccffee) rgba(00ff99ee) 45deg\"",
+            rgba([0x33, 0xcc, 0xff], 238.0 / 255.0),
+        ),
+        ("\"45deg #123456\"", hex),
+        ("\"-22.5deg accent\"", rgba(ACCENT.0, 1.0)),
+        ("\"#123456 banana\"", hex),
+        ("\"  #123456   45deg \"", hex),
+    ];
+    for (value, want) in cases {
+        let (controls, popups) = in_both(value);
+        assert_eq!(controls.problems, Vec::<String>::new(), "{value}");
+        assert_eq!(controls.tokens.controls.normal_fill, want, "{value}");
+        assert_eq!(popups.problems, Vec::<String>::new(), "{value}");
+        assert_eq!(popups.tokens.popups.bg, want, "{value}");
+        assert_root_written(&controls.tokens.css(), value);
+        assert_root_written(&popups.tokens.css(), value);
+    }
+}
+
+// D71: what no form gives is refused, with its line and the key's fallback, in `[controls]` and in
+// `[popups]`; P10-05's injected text among them never reaches the CSS.
+#[test]
+fn what_no_form_gives_is_refused_and_named() {
+    let refused = [
+        // R1: `#` with another number of digits, or a digit that isn't one.
+        "\"#12\"",
+        "\"#1234\"",
+        "\"#12345\"",
+        "\"#1234567\"",
+        "\"#123456789\"",
+        "\"#12345g\"",
+        // R2: Hyprland's forms with another number of digits.
+        "\"rgb(12345)\"",
+        "\"rgb(1234567)\"",
+        "\"rgba(123456)\"",
+        "\"rgba(1234567890)\"",
+        // R3: decimal forms that aren't D71's.
+        "\"rgb(18, 52, 86)\"",
+        "\"rgb(18,52)\"",
+        "\"rgb(18,52,86,1)\"",
+        "\"rgba(18,52,86)\"",
+        "\"rgb(-1,0,0)\"",
+        "\"rgb(1.5,0,0)\"",
+        "\"rgba(18,52,86,x)\"",
+        "\"rgba(18,52,86,0.5.5)\"",
+        "\"rgba(18,52,86,.)\"",
+        // R4: 0x in capitals, or with another number of digits.
+        "\"0X80123456\"",
+        "\"0x123456\"",
+        "\"0x8012345\"",
+        // R5: names that are no role, other functions, angles alone, a number.
+        "\"red\"",
+        "\"white\"",
+        "\"hsl(0,0%,0%)\"",
+        "\"banana\"",
+        "\"45deg 90deg\"",
+        "5",
+        // R6: text written to break out of the CSS (P10-05).
+        "\"#123456;}\"",
+        "\"accent; color: red\"",
+        "\"rgb(1,2,3);\"",
+    ];
+    for value in refused {
+        let (controls, popups) = in_both(value);
+        assert_eq!(
+            controls.tokens.controls.normal_fill,
+            rgba(FG.0, 1.0),
+            "{value}"
+        );
+        assert_eq!(
+            controls.problems,
+            [format!(
+                "shell.toml: `normal-color` = {value} isn't accepted; the default theme's value \
+                 is used"
+            )]
+        );
+        assert_eq!(popups.tokens.popups.bg, rgba(BG.0, 1.0), "{value}");
+        assert_eq!(
+            popups.problems,
+            [format!(
+                "shell.toml: `popups.background` = {value} isn't accepted; the theme's \
+                 background is used"
+            )]
+        );
+        assert_only_written_values(&controls.tokens.css(), value);
+        assert_only_written_values(&popups.tokens.css(), value);
+    }
+}
+
+/// `SHELL`'s `[controls]` with `key`'s line as `line`, in place of the fixture's.
+fn controls_line(key: &str, line: &str) -> String {
+    SHELL
+        .lines()
+        .map(|l| {
+            if l.split('=').next().map(str::trim) == Some(key) {
+                line
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+// D71, the lines: S1 an unquoted `#` value is no line, so its key is missing and the rest is read;
+// S2 a file TOML refuses (a bare word, a bare list) is read; S3 an empty or blank quoted value is
+// missing; S4 a key before the first section is ignored.
+#[test]
+fn the_file_is_read_line_by_line_as_omarchy_s_shell_reads_it() {
+    let whole = theme(Some(COLORS), Some(SHELL)).tokens.controls;
+    let missing = "shell.toml: `normal-color` is missing; the default theme's value is used";
+    for line in [
+        "normal-color = #123456",
+        "normal-color = \"\"",
+        "normal-color = \"   \"",
+    ] {
+        let got = theme(Some(COLORS), Some(&controls_line("normal-color", line)));
+        assert_eq!(got.problems, [missing], "{line}");
+        assert_eq!(
+            got.tokens.controls.normal_border, whole.normal_border,
+            "{line}"
+        );
+    }
+    let shell = controls_line("normal-color", "normal-color = accent");
+    let shell = shell.replace("normal-border-width = 1", "normal-border-width = 1 2");
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.controls.normal_fill, rgba(ACCENT.0, 0.04));
+    assert_eq!(
+        got.tokens.controls.normal_border_width,
+        Widths([1.0, 2.0, 1.0, 2.0])
+    );
+    let before = format!(
+        "normal-color = \"#123456\"\n{}",
+        controls_line("normal-color", "")
+    );
+    let got = theme(Some(COLORS), Some(&before));
+    assert_eq!(got.problems, [missing]);
+    assert_eq!(got.tokens.controls.normal_fill, rgba(FG.0, 0.04));
+}
+
+// D71, the lines: S5 a key given twice takes its later line, and a section given twice adds to
+// the first; S6 a `# comment` after a section, a quoted value, a number, a word and a list is
+// ignored; S7 either quote opens or closes a value.
+#[test]
+fn later_lines_comments_and_quotes_read_as_in_omarchy_s_shell() {
+    let shell = format!(
+        "{}\n[controls]\nnormal-color = \"#123456\"\npressed-color = \"#654321\"\n",
+        in_section(SHELL, "controls", "normal-color", Some("\"#abcdef\""))
+    );
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(
+        got.tokens.controls.normal_fill,
+        rgba([0x12, 0x34, 0x56], 0.04)
+    );
+    assert_eq!(
+        got.tokens.controls.pressed_fill,
+        rgba([0x65, 0x43, 0x21], 0.22)
+    );
+    let commented = SHELL
+        .replace("[controls]", "[controls] # the controls")
+        .replace(
+            "normal-color        = \"#e4dccb\"",
+            "normal-color = \"#123456\" # a colour",
+        )
+        .replace(
+            "normal-fill-alpha   = 0.04",
+            "normal-fill-alpha = 0.5 # an alpha",
+        )
+        .replace(
+            "selected-color        = \"#e4dccb\"",
+            "selected-color = accent# a role",
+        )
+        .replace(
+            "normal-border-width = 1",
+            "normal-border-width = 2 1 # two widths",
+        );
+    let got = theme(Some(COLORS), Some(&commented));
+    assert_eq!(got.problems, Vec::<String>::new());
+    let c = got.tokens.controls;
+    assert_eq!(c.normal_fill, rgba([0x12, 0x34, 0x56], 0.5));
+    assert_eq!(c.selected_fill, rgba(ACCENT.0, 0.18));
+    assert_eq!(c.normal_border_width, Widths([2.0, 1.0, 2.0, 1.0]));
+    for line in [
+        "normal-color = '#123456'",
+        "normal-color = \"#123456'",
+        "normal-color = '#123456\"",
+    ] {
+        let shell = controls_line("normal-color", line);
+        let got = theme(Some(COLORS), Some(&shell));
+        assert_eq!(got.problems, Vec::<String>::new(), "{line}");
+        assert_eq!(
+            got.tokens.controls.normal_fill,
+            rgba([0x12, 0x34, 0x56], 0.04),
+            "{line}"
+        );
+    }
+}
+
+// D71, the lines: S8 a list of four numbers is four widths, and five is no line; S9 an alpha in
+// quotes is refused (P10-05); S15 `.5`, `+0.5` and `1e-1` are no line, so the alpha is missing.
+#[test]
+fn numbers_and_lists_take_omarchy_s_shapes() {
+    let got = theme(
+        Some(COLORS),
+        Some(&controls_line(
+            "normal-border-width",
+            "normal-border-width = 1 2 3 4",
+        )),
+    );
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(
+        got.tokens.controls.normal_border_width,
+        Widths([1.0, 2.0, 3.0, 4.0])
+    );
+    let got = theme(
+        Some(COLORS),
+        Some(&controls_line(
+            "normal-border-width",
+            "normal-border-width = 1 2 3 4 5",
+        )),
+    );
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `normal-border-width` is missing; the default theme's value is used"]
+    );
+    let got = theme(
+        Some(COLORS),
+        Some(&controls_line(
+            "normal-fill-alpha",
+            "normal-fill-alpha = \"0.5\"",
+        )),
+    );
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `normal-fill-alpha` = \"0.5\" isn't accepted; the default theme's value \
+             is used"
+        ]
+    );
+    assert_eq!(got.tokens.controls.normal_fill.alpha, DARK.alphas[0]);
+    for value in [".5", "+0.5", "1e-1"] {
+        let line = format!("normal-fill-alpha = {value}");
+        let got = theme(
+            Some(COLORS),
+            Some(&controls_line("normal-fill-alpha", &line)),
+        );
+        assert_eq!(
+            got.problems,
+            ["shell.toml: `normal-fill-alpha` is missing; the default theme's value is used"],
+            "{value}"
+        );
+        assert_eq!(
+            got.tokens.controls.normal_fill.alpha, DARK.alphas[0],
+            "{value}"
+        );
+    }
+}
+
+// D71, the lines: S10 a section's name is as written, so `[Controls]` isn't `[controls]`; S12 a
+// byte-order mark before the first line is trimmed; S13 `[a.b]` and `[[a]]` are no section line,
+// so the keys after them stay in the section before; S14 `\r\n` line ends are read.
+#[test]
+fn sections_marks_and_line_ends_read_as_in_omarchy_s_shell() {
+    let got = theme(
+        Some(COLORS),
+        Some(&SHELL.replace("[controls]", "[Controls]")),
+    );
+    assert_eq!(
+        got.problems,
+        ["shell.toml: no [controls]; the default controls are used"]
+    );
+    let whole = theme(Some(COLORS), Some(SHELL));
+    for (name, shell) in [
+        (
+            "a byte-order mark",
+            format!("\u{feff}{}", SHELL.trim_start()),
+        ),
+        ("\\r\\n", SHELL.replace('\n', "\r\n")),
+    ] {
+        let got = theme(Some(COLORS), Some(&shell));
+        assert_eq!(got, whole, "{name}");
+    }
+    let shell = format!(
+        "[controls]\nnormal-color = \"#123456\"\n[a.b]\nnormal-fill-alpha = 0.5\n[[a]]\n\
+         normal-border-alpha = 0.3\n{}",
+        without_section(SHELL, "controls")
+    );
+    let got = theme(Some(COLORS), Some(&shell));
+    let c = got.tokens.controls;
+    assert_eq!(c.normal_fill, rgba([0x12, 0x34, 0x56], 0.5));
+    assert_eq!(c.normal_border, rgba(FG.0, 0.3));
+}
+
+/// `SHELL` with `[popups]` `border = value`, then `more`, sections of its own.
+fn popups_border(value: &str, more: &str) -> Theme {
+    let shell = in_section(SHELL, "popups", "border", Some(value));
+    theme(Some(COLORS), Some(&format!("{shell}\n{more}")))
+}
+
+// D72: a reference is a `section.key` of the whole file, lowercased, followed through each key
+// it names to a colour (C1); in `[controls]` too (C2); the file's names as written (C3); after a
+// gradient's angle (C8); and the colour at the reading key's alpha, never the named key's (C10).
+#[test]
+fn a_reference_is_followed_to_its_colour() {
+    let hex = rgba([0x12, 0x34, 0x56], 0.6);
+    let got = popups_border("\"a.b\"", "[a]\nb = \"a.c\"\nc = \"#123456\"\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.popups.border, hex);
+    let got = popups_border("\"a.b\"", "[a]\nb = \"a.c\"\nc = \"accent\"\n");
+    assert_eq!(got.tokens.popups.border, rgba(ACCENT.0, 0.6));
+    let shell = in_section(
+        SHELL,
+        "hyprland",
+        "active-border",
+        Some("\"rgba(33ccffee) rgba(00ff99ee) 45deg\""),
+    );
+    let shell = in_section(
+        &shell,
+        "controls",
+        "normal-color",
+        Some("\"hyprland.active-border\""),
+    );
+    let got = theme(Some(COLORS), Some(&shell));
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert!(
+        same(
+            got.tokens.controls.normal_fill,
+            rgba([0x33, 0xcc, 0xff], 238.0 / 255.0 * 0.04)
+        ),
+        "{:?}",
+        got.tokens.controls.normal_fill
+    );
+    let got = popups_border("\"Palette.Card\"", "[palette]\ncard = \"#123456\"\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.popups.border, hex);
+    let got = popups_border("\"Palette.Card\"", "[Palette]\nCard = \"#123456\"\n");
+    assert_eq!(got.tokens.popups.border, rgba(ACCENT.0, 0.6));
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `popups.border` = \"Palette.Card\" isn't accepted; the theme's accent is \
+             used"
+        ]
+    );
+    let got = popups_border("\"45deg a.b\"", "[a]\nb = \"#123456\"\n");
+    assert_eq!(got.tokens.popups.border, hex);
+    let got = popups_border("\"a.b\"", "[a]\nb = \"-90deg #123456 #000000\"\n");
+    assert_eq!(got.tokens.popups.border, hex);
+    let shell = in_section(SHELL, "popups", "border-alpha", Some("0.5"));
+    let shell = in_section(&shell, "popups", "border", Some("\"a.b\""));
+    let got = theme(
+        Some(COLORS),
+        Some(&format!("{shell}\n[a]\nb = \"#123456\"\nb-alpha = 0.1\n")),
+    );
+    assert_eq!(got.tokens.popups.border, rgba([0x12, 0x34, 0x56], 0.5));
+}
+
+// D72: how a chain ends. A loop (C4, C5), a 17th reference (C6), a key the file lacks (C7) or a
+// value that is no colour (C9) refuses it, with its line and the key's fallback.
+#[test]
+fn a_chain_of_references_ends() {
+    let accent = rgba(ACCENT.0, 0.6);
+    let line = |value: &str, why: &str| {
+        format!(
+            "shell.toml: `popups.border` = {value} isn't accepted{why}; the theme's accent is used"
+        )
+    };
+    let got = popups_border("\"a.b\"", "[a]\nb = \"a.c\"\nc = \"a.b\"\n");
+    assert_eq!(got.tokens.popups.border, accent);
+    assert_eq!(got.problems, [line("\"a.b\"", ": its references loop")]);
+    let got = popups_border("\"popups.border\"", "");
+    assert_eq!(got.tokens.popups.border, accent);
+    assert_eq!(
+        got.problems,
+        [line("\"popups.border\"", ": its references loop")]
+    );
+    // Sixteen references, `c.k1` to `c.k16`, are followed; a seventeenth isn't.
+    let chain = |last: usize| {
+        let mut keys: String = (1..last)
+            .map(|k| format!("k{k} = \"c.k{}\"\n", k + 1))
+            .collect();
+        keys.push_str(&format!("k{last} = \"#123456\"\n"));
+        format!("[c]\n{keys}")
+    };
+    let got = popups_border("\"c.k1\"", &chain(16));
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.popups.border, rgba([0x12, 0x34, 0x56], 0.6));
+    let got = popups_border("\"c.k1\"", &chain(17));
+    assert_eq!(got.tokens.popups.border, accent);
+    assert_eq!(
+        got.problems,
+        [line("\"c.k1\"", ": more than 16 references")]
+    );
+    let got = popups_border("\"a.zzz\"", "[a]\nb = \"#123456\"\n");
+    assert_eq!(got.tokens.popups.border, accent);
+    assert_eq!(got.problems, [line("\"a.zzz\"", "")]);
+    let got = popups_border("\"controls.normal-fill-alpha\"", "");
+    assert_eq!(got.tokens.popups.border, accent);
+    assert_eq!(got.problems, [line("\"controls.normal-fill-alpha\"", "")]);
+}
+
+// D72: only colour keys follow references. An alpha or a width written as one is refused (C11),
+// and a reference without quotes is no line, so its key is missing (C12).
+#[test]
+fn only_colours_follow_references() {
+    let more = "[a]\nb = 0.5\nc = 2\n";
+    let shell = in_section(SHELL, "popups", "border-alpha", Some("\"a.b\""));
+    let got = theme(Some(COLORS), Some(&format!("{shell}\n{more}")));
+    assert_eq!(got.tokens.popups.border, rgba([0xc0, 0x80, 0x40], 1.0));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `popups.border-alpha` = \"a.b\" isn't accepted; 1.0 is used"]
+    );
+    let shell = controls_line("normal-border-width", "normal-border-width = \"a.c\"");
+    let got = theme(Some(COLORS), Some(&format!("{shell}\n{more}")));
+    assert_eq!(got.tokens.controls.normal_border_width, Widths([1.0; 4]));
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `normal-border-width` = \"a.c\" isn't accepted; the default theme's \
+             value is used"
+        ]
+    );
+    let got = popups_border("hyprland.active-border", "");
+    assert_eq!(got.tokens.popups.border, rgba(ACCENT.0, 0.6));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `popups.border` is missing; the theme's accent is used"]
+    );
+}
+
+/// Whether `line` is one of the problem lines the reader writes for `shell.toml`: no section, or
+/// a key missing or not accepted (the reason after it, if any, one of D72's), with what is used,
+/// on one line, the value shown in 40 characters at most.
+fn known_form(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("shell.toml: ") else {
+        return false;
+    };
+    if line.chars().any(char::is_control) {
+        return false;
+    }
+    if rest == "no [controls]; the default controls are used"
+        || ["tooltip", "popups", "image-picker"]
+            .iter()
+            .any(|s| rest == format!("no [{s}]; its fallbacks are used"))
+    {
+        return true;
+    }
+    let Some((key, after)) = rest.strip_prefix('`').and_then(|r| r.split_once('`')) else {
+        return false;
+    };
+    let key_ok = !key.is_empty()
+        && key.matches('.').count() <= 1
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '-' || c == '.');
+    if !key_ok || !after.ends_with(" is used") {
+        return false;
+    }
+    if after.starts_with(" is missing; ") {
+        return true;
+    }
+    let Some(shown) = after.strip_prefix(" = ") else {
+        return false;
+    };
+    let Some(at) = shown.rfind(" isn't accepted") else {
+        return false;
+    };
+    let reason = &shown[at + " isn't accepted".len()..];
+    shown[..at].chars().count() <= 40
+        && [
+            "; ",
+            ": its references loop; ",
+            ": more than 16 references; ",
+        ]
+        .iter()
+        .any(|why| reason.starts_with(why))
+}
+
+/// A `shell.toml` line, of the shapes the reader takes and of others: sections, keys the app reads
+/// and others, values of every kind, references among the keys, comments, and any text.
+fn shell_line() -> impl Strategy<Value = String> {
+    let sections = prop::sample::select(vec![
+        "controls",
+        "style",
+        "tooltip",
+        "popups",
+        "image-picker",
+        "hyprland",
+        "a",
+        "Controls",
+    ]);
+    let keys = prop::sample::select(vec![
+        "normal-color",
+        "normal-border",
+        "normal-fill-alpha",
+        "normal-border-width",
+        "normal-border-width-left",
+        "hover-cursor-color",
+        "focus-color",
+        "pressed-color",
+        "selected-border-width",
+        "background",
+        "background-alpha",
+        "text",
+        "border",
+        "border-alpha",
+        "border-width",
+        "selected-border",
+        "unselected-border",
+        "active-border",
+        "b",
+    ]);
+    let value = prop_oneof![
+        any::<String>().prop_map(|s| format!("\"{s}\"")),
+        "[#0-9a-fA-FxXrgbRGBA(),. -]{0,14}".prop_map(|s| format!("\"{s}\"")),
+        (sections.clone(), keys.clone()).prop_map(|(s, k)| format!("\"{s}.{k}\"")),
+        "-?[0-9]{1,3}(\\.[0-9]{1,3})?( -?[0-9]{1,2}){0,4}",
+        "[a-zA-Z][a-z-]{0,9}",
+        any::<String>(),
+    ];
+    prop_oneof![
+        sections.prop_map(|s| format!("[{s}]")),
+        (keys, "[ \t]{0,2}", value, "( #.*)?")
+            .prop_map(|(k, space, v, comment)| format!("{k}{space}={space}{v}{comment}")),
+        any::<String>(),
+    ]
+}
+
+proptest! {
+    // D71, S11: any text, any lines, reads without a panic; every problem line has one of the
+    // known forms; and the `:root` holds only numbers.
+    #[test]
+    fn any_text_reads_and_names_its_problems_in_the_known_forms(
+        lines in prop::collection::vec(shell_line(), 0..40),
+        crlf: bool,
+    ) {
+        let text = lines.join(if crlf { "\r\n" } else { "\n" });
+        let got = theme(Some(COLORS), Some(&text));
+        for line in &got.problems {
+            prop_assert!(known_form(line), "{line:?}");
+        }
+        assert_root_written(&got.tokens.css(), &text);
     }
 }

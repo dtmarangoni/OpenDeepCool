@@ -4,14 +4,20 @@
 //! the design's tokens, and the CSS the app loads: a `:root` block of custom properties, then the
 //! app's stylesheet, which uses only `var(--…)`.
 //!
-//! Every value is parsed before it reaches the CSS (owner, 2026-10-27; solution review P10-05):
-//! a colour only as `#RRGGBB`, `#RRGGBBAA`, Hyprland's `rgb(RRGGBB)` or `rgba(RRGGBBAA)`, or a
-//! Hyprland gradient of those (its first colour), and outside `[controls]` also as
-//! `hyprland.<key>`, that key's colour; an alpha only as a number from 0 to 1. The CSS holds only
-//! the values written back from what was parsed. A missing or rejected key takes the fallback its
-//! section's reader gives it (`theme()`, `controls()`, `flyout()`, `picker()`), and a problem
-//! names it.
+//! Every value is parsed before it reaches the CSS (owner, 2026-10-27; solution review P10-05,
+//! widened for `shell.toml` by the design's D71 and D72 after the owner's answer of 2026-12-04).
+//! `colors.toml` is TOML, and a colour there is only `#RRGGBB`, `#RRGGBBAA`, Hyprland's
+//! `rgb(RRGGBB)` or `rgba(RRGGBBAA)`, or a Hyprland gradient of those (its first colour).
+//! `shell.toml` is read line by line as Omarchy's shell reads it (D71), and a colour there is any
+//! form Omarchy's shell takes: a role (`foreground`, `text`, `accent`, `urgent`, `muted`,
+//! `background`, `transparent`), `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(RRGGBB)`, `rgba(RRGGBBAA)`,
+//! decimal `rgb(r,g,b)` and `rgba(r,g,b,a)`, `0xAARRGGBB`, a gradient's first part that isn't an
+//! angle, or a reference to another key, followed to its colour for at most 16 references, a loop
+//! refused (D72). An alpha is only a number from 0 to 1. The CSS holds only the values written
+//! back from what was parsed. A missing or rejected key takes the fallback its section's reader
+//! gives it (`theme()`, `controls()`, `flyout()`, `picker()`), and a problem names it.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use odc_ipc::{WindowCorners, WindowOpacity};
@@ -360,10 +366,16 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     // A missing key takes this theme's own accent over its own background, at Omarchy's own
     // alpha, not the default theme's (D66).
     let selection = colour("selection", blend(accent, bg, OMARCHY_SELECTION_ALPHA));
-    let shell = shell_table(shell, &mut problems);
-    let read = controls(shell.as_ref(), fg, p, &mut problems);
+    let own = OwnColours {
+        bg,
+        fg,
+        accent,
+        red,
+        muted,
+    };
+    let shell = read_shell(shell, &mut problems);
+    let read = controls(shell.as_ref(), own, p, &mut problems);
     let controls = read.controls;
-    let own = OwnColours { bg, fg, accent };
     let width = controls.normal_border_width;
     let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, width, &mut problems);
     let popups = flyout(shell.as_ref(), Flyout::Popups, own, width, &mut problems);
@@ -398,22 +410,396 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     }
 }
 
-/// `shell.toml` as a table: `None`, with its one problem line, when it is missing or isn't TOML.
-/// Every section then takes its fallbacks under that one line.
-fn shell_table(shell: Option<&str>, problems: &mut Vec<String>) -> Option<toml::Table> {
-    match shell.map(str::parse::<toml::Table>) {
-        None => {
-            problems.push("shell.toml: missing; the default controls are used".to_owned());
-            None
+/// `shell.toml` read as Omarchy's shell reads it, or `None`, with its one problem line, when it is
+/// missing. Every file is read (design, D71): a line the reader doesn't take leaves its key
+/// missing. Every section then takes its fallbacks under that one line.
+fn read_shell<'a>(shell: Option<&'a str>, problems: &mut Vec<String>) -> Option<Shell<'a>> {
+    let shell = shell.map(Shell::parse);
+    if shell.is_none() {
+        problems.push("shell.toml: missing; the default controls are used".to_owned());
+    }
+    shell
+}
+
+/// One value of `shell.toml`, of the kind its line gives it, as the file writes it (design, D71):
+/// so an alpha written in quotes is still refused (P10-05), and a problem line shows the value as
+/// given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Value<'a> {
+    /// `key = "…"` or `key = '…'`: the text between the quotes.
+    Quoted(&'a str),
+    /// `key = 0.4`: a number, `-?\d+(\.\d+)?`.
+    Number(&'a str),
+    /// `key = 1 2`: two to four such numbers, separated by white space.
+    List(&'a str),
+    /// `key = accent`: a word, a letter then letters, digits, `_` or `-`.
+    Word(&'a str),
+}
+
+impl Value<'_> {
+    /// The value as a problem line shows it: as the file gives it, a quoted one in double
+    /// quotes, on one line, cut to 40 characters (design, D71).
+    fn shown(self) -> String {
+        let text = match self {
+            Value::Quoted(text) => format!("\"{text}\""),
+            Value::Number(text) | Value::List(text) | Value::Word(text) => text.to_owned(),
+        };
+        one_line(&text).chars().take(40).collect()
+    }
+
+    /// A number the file gives bare, when it is finite (one of hundreds of digits isn't).
+    fn number(self) -> Option<f64> {
+        let Value::Number(text) = self else {
+            return None;
+        };
+        text.parse::<f64>().ok().filter(|n| n.is_finite())
+    }
+}
+
+/// `shell.toml` read line by line as Omarchy's shell reads it (design, D71; its `Color.qml`,
+/// `parseShell`), not as TOML: each `section.key`, its section and key as written, with the value
+/// of its last line, in the order in which it first appears.
+struct Shell<'a> {
+    entries: Vec<(&'a str, &'a str, Value<'a>)>,
+    /// Where each section and key is in `entries`.
+    index: HashMap<(&'a str, &'a str), usize>,
+}
+
+impl<'a> Shell<'a> {
+    /// Each line trimmed of white space as JavaScript's `\s` counts it; an empty line or a `#`
+    /// comment skipped; `[name]` a section; `key = value` a key of the section before it, the
+    /// value of one of [`Value`]'s kinds, a `# comment` after either allowed. Any other line is
+    /// skipped, so a key with a value of another shape is missing; and a key before the first
+    /// section is too. A section line that isn't taken leaves the keys after it in the section
+    /// before it, as in Omarchy's shell.
+    fn parse(text: &'a str) -> Shell<'a> {
+        let mut shell = Shell {
+            entries: Vec::new(),
+            index: HashMap::new(),
+        };
+        let mut section = None;
+        for line in text.split('\n') {
+            let line = line.trim_matches(js_space);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(name) = section_line(line) {
+                section = Some(name);
+            } else if let (Some(section), Some((key, value))) = (section, key_line(line)) {
+                match shell.index.get(&(section, key)) {
+                    Some(&at) => shell.entries[at].2 = value,
+                    None => {
+                        shell.index.insert((section, key), shell.entries.len());
+                        shell.entries.push((section, key, value));
+                    }
+                }
+            }
         }
-        Some(Err(error)) => {
-            problems.push(format!(
-                "shell.toml: not TOML ({}); the default controls are used",
-                one_line(&error.to_string())
-            ));
-            None
+        shell
+    }
+
+    /// `key` of `[section]`, as written. A quoted text of white space alone is missing, as
+    /// Omarchy's `[controls]` reader takes it (design, D71).
+    fn get(&self, section: &str, key: &str) -> Option<Value<'a>> {
+        let &at = self.index.get(&(section, key))?;
+        match self.entries[at].2 {
+            Value::Quoted(text) if text.chars().all(js_space) => None,
+            value => Some(value),
         }
-        Some(Ok(table)) => Some(table),
+    }
+
+    /// Whether the file gives `[section]` at least one key.
+    fn has(&self, section: &str) -> bool {
+        self.entries.iter().any(|(name, _, _)| *name == section)
+    }
+
+    /// The colour a colour key's `value` gives (design, D71 and D72): its first part that isn't
+    /// an angle; that part, lowercased, as a `section.key` of the file, whose value is read again
+    /// the same way; else a role, lowercased, in the theme's own colours; else one of D71's
+    /// literal forms. A number or a list is no colour. The chain must end: a reference to a key
+    /// it has already followed, starting with `start`, the key being read, is a loop, and a 17th
+    /// reference is refused. The colour keeps its own alpha; the reading key's own alpha, never
+    /// a followed key's, multiplies it.
+    fn colour(
+        &self,
+        start: (&str, &str),
+        value: Value<'a>,
+        own: OwnColours,
+    ) -> Result<Rgba, Refusal> {
+        let mut followed = vec![start];
+        let mut value = value;
+        loop {
+            let (Value::Quoted(text) | Value::Word(text)) = value else {
+                return Err(Refusal::Malformed);
+            };
+            let part = first_part(text).ok_or(Refusal::Malformed)?;
+            let name = part.to_lowercase();
+            let Some((key, next)) = self.reference(&name) else {
+                return own
+                    .role(&name)
+                    .or_else(|| literal(part))
+                    .ok_or(Refusal::Malformed);
+            };
+            if followed.contains(&key) {
+                return Err(Refusal::Loop);
+            }
+            if followed.len() > MAX_REFERENCES {
+                return Err(Refusal::TooLong);
+            }
+            followed.push(key);
+            value = next;
+        }
+    }
+
+    /// The key a lowercased `section.key` names, as the file writes it, and its value. A name
+    /// written otherwise names no key: `Palette.Card` is `palette.card`, never `[Palette]`'s
+    /// `Card`.
+    fn reference(&self, name: &str) -> Option<((&'a str, &'a str), Value<'a>)> {
+        let (section, key) = name.split_once('.')?;
+        let &at = self.index.get(&(section, key))?;
+        let (section, key, value) = self.entries[at];
+        Some(((section, key), value))
+    }
+}
+
+/// The most references a colour follows (design, D72): a 17th is refused.
+const MAX_REFERENCES: usize = 16;
+
+/// Why a `shell.toml` value gives nothing (design, D71 and D72).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Refusal {
+    /// It isn't of its key's kind: no colour of D71's, no number from 0 to 1, no widths; or a
+    /// reference to a key the file lacks, or to a value that is no colour.
+    Malformed,
+    /// A reference names a key the chain has already followed.
+    Loop,
+    /// The chain would follow a 17th reference.
+    TooLong,
+}
+
+/// White space as JavaScript's `\s` counts it, which Omarchy's shell trims and splits with: its
+/// white space and line terminators, that is Unicode's White_Space but U+0085, and U+FEFF, so a
+/// byte-order mark goes too (design, D71; MDN, Lexical grammar).
+fn js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+/// What a section's or a key's name is made of: an ASCII letter or digit, `_` or `-`.
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Whether `rest` ends a line: white space, then nothing or a `#` comment, which runs to the end
+/// with no line terminator in it (JavaScript's `.`).
+fn line_end(rest: &str) -> bool {
+    let rest = rest.trim_start_matches(js_space);
+    rest.is_empty() || (rest.starts_with('#') && !rest.contains(['\r', '\u{2028}', '\u{2029}']))
+}
+
+/// `[name]`'s name, a comment after it allowed.
+fn section_line(line: &str) -> Option<&str> {
+    let (name, rest) = line.strip_prefix('[')?.split_once(']')?;
+    (!name.is_empty() && name.chars().all(name_char) && line_end(rest)).then_some(name)
+}
+
+/// `key = value`: the key, and the value of one of [`Value`]'s kinds, a comment after it allowed.
+/// A quoted value is one or more characters, neither `"` nor `'` among them, and either quote
+/// opens or closes it, as in Omarchy's shell.
+fn key_line(line: &str) -> Option<(&str, Value<'_>)> {
+    let split = line.find(|c| !name_char(c)).unwrap_or(line.len());
+    let (key, rest) = line.split_at(split);
+    let rest = rest
+        .trim_start_matches(js_space)
+        .strip_prefix('=')?
+        .trim_start_matches(js_space);
+    let first = rest.chars().next()?;
+    let (value, after) = if first == '"' || first == '\'' {
+        let body = &rest[1..];
+        let end = body.find(['"', '\''])?;
+        if end == 0 {
+            return None;
+        }
+        (Value::Quoted(&body[..end]), &body[end + 1..])
+    } else if first == '-' || first.is_ascii_digit() {
+        let mut end = number_len(rest)?;
+        let mut count = 1;
+        while count < 4 {
+            let after = &rest[end..];
+            let gap = after.len() - after.trim_start_matches(js_space).len();
+            match number_len(&after[gap..]) {
+                Some(len) if gap > 0 => {
+                    end += gap + len;
+                    count += 1;
+                }
+                _ => break,
+            }
+        }
+        let text = &rest[..end];
+        let value = if count == 1 {
+            Value::Number(text)
+        } else {
+            Value::List(text)
+        };
+        (value, &rest[end..])
+    } else if first.is_ascii_alphabetic() {
+        let end = rest.find(|c| !name_char(c)).unwrap_or(rest.len());
+        (Value::Word(&rest[..end]), &rest[end..])
+    } else {
+        return None;
+    };
+    (!key.is_empty() && line_end(after)).then_some((key, value))
+}
+
+/// The length of the number `-?\d+(\.\d+)?` that `text` starts with, ASCII digits only.
+fn number_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        bytes.get(from..).map_or(0, |rest| {
+            rest.iter().take_while(|b| b.is_ascii_digit()).count()
+        })
+    };
+    let sign = usize::from(bytes.first() == Some(&b'-'));
+    let whole = digits(sign);
+    if whole == 0 {
+        return None;
+    }
+    let mut len = sign + whole;
+    if bytes.get(len) == Some(&b'.') {
+        let fraction = digits(len + 1);
+        if fraction > 0 {
+            len += 1 + fraction;
+        }
+    }
+    Some(len)
+}
+
+/// A gradient's or a colour's first part, between runs of white space, that isn't an angle,
+/// `-?\d+(\.\d+)?deg`, wherever the angle stands (Omarchy's `firstColorToken`); `None` when every
+/// part is one, or there is none.
+fn first_part(text: &str) -> Option<&str> {
+    text.split(js_space)
+        .filter(|part| !part.is_empty())
+        .find(|part| {
+            !part
+                .strip_suffix("deg")
+                .is_some_and(|n| number_len(n) == Some(n.len()))
+        })
+}
+
+/// A colour in one of D71's literal forms (Omarchy's `canonicalColor`), or `None`: `#RGB`,
+/// `#RRGGBB`, `#RRGGBBAA`; `rgb(RRGGBB)` and `rgba(RRGGBBAA)`, decimal `rgb(r,g,b)` and
+/// `rgba(r,g,b,a)`, `rgb` and `rgba` in any case; `0xAARRGGBB`, its `x` lowercase. Hex digits are
+/// `0`–`9`, `a`–`f` and `A`–`F`, and decimal ones `0`–`9`, never another script's.
+fn literal(part: &str) -> Option<Rgba> {
+    let opaque = |[r, g, b]: [u8; 3]| Rgba {
+        rgb: Rgb([r, g, b]),
+        alpha: 1.0,
+    };
+    let with_alpha = |[r, g, b, a]: [u8; 4]| Rgba {
+        rgb: Rgb([r, g, b]),
+        alpha: f64::from(a) / 255.0,
+    };
+    if let Some(hex) = part.strip_prefix('#') {
+        return match hex.len() {
+            3 => {
+                // Each digit doubled: `#1a2` is `#11aa22`.
+                let digit = |i: usize| {
+                    let d = hex.get(i..=i)?;
+                    if d.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        u8::from_str_radix(d, 16).ok().map(|n| n * 17)
+                    } else {
+                        None
+                    }
+                };
+                Some(opaque([digit(0)?, digit(1)?, digit(2)?]))
+            }
+            6 => hex_bytes(hex).map(opaque),
+            8 => hex_bytes(hex).map(with_alpha),
+            _ => None,
+        };
+    }
+    if let Some(hex) = part.strip_prefix("0x") {
+        let [a, r, g, b] = hex_bytes(hex)?;
+        return Some(with_alpha([r, g, b, a]));
+    }
+    let (name, inner) = part.strip_suffix(')')?.split_once('(')?;
+    if name.eq_ignore_ascii_case("rgb") {
+        hex_bytes(inner)
+            .map(opaque)
+            .or_else(|| decimal_colour(inner, false))
+    } else if name.eq_ignore_ascii_case("rgba") {
+        hex_bytes(inner)
+            .map(with_alpha)
+            .or_else(|| decimal_colour(inner, true))
+    } else {
+        None
+    }
+}
+
+/// `N` bytes of two hex digits each, when `hex` is exactly that.
+fn hex_bytes<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    if hex.len() != 2 * N || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; N];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+/// Decimal `r,g,b`, or `r,g,b,a` when `alpha` (design, D71): no spaces; each channel decimal
+/// digits, 255 when it is more, however many digits; the alpha a decimal number (`0.5`, `.5`,
+/// `1.`, `1`), 1 when it is more.
+fn decimal_colour(inner: &str, alpha: bool) -> Option<Rgba> {
+    let mut parts = inner.split(',');
+    let mut channel = || {
+        let digits = parts.next()?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let significant = digits.trim_start_matches('0');
+        Some(if significant.len() > 3 {
+            u8::MAX
+        } else {
+            significant
+                .parse::<u16>()
+                .map_or(0, |n| u8::try_from(n).unwrap_or(u8::MAX))
+        })
+    };
+    let rgb = Rgb([channel()?, channel()?, channel()?]);
+    let alpha = if alpha {
+        let text = parts.next()?;
+        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+        let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+        if whole.len() + fraction.len() == 0 || !digits(whole) || !digits(fraction) {
+            return None;
+        }
+        // Digits with at most one `.`, which `f64`'s parser takes; one too long is infinite,
+        // and more than 1.
+        text.parse::<f64>().ok()?.min(1.0)
+    } else {
+        1.0
+    };
+    parts.next().is_none().then_some(Rgba { rgb, alpha })
+}
+
+/// A `shell.toml` key's problem line (design, D71 to D73): missing, or its value as the file
+/// gives it and why it isn't accepted; then what is used in its place.
+fn shell_problem(key: &str, refused: Option<(Value<'_>, Refusal)>, used: &str) -> String {
+    match refused {
+        None => format!("shell.toml: `{key}` is missing; {used} is used"),
+        Some((value, why)) => {
+            let why = match why {
+                Refusal::Malformed => "",
+                Refusal::Loop => ": its references loop",
+                Refusal::TooLong => ": more than 16 references",
+            };
+            format!(
+                "shell.toml: `{key}` = {} isn't accepted{why}; {used} is used",
+                value.shown()
+            )
+        }
     }
 }
 
@@ -421,13 +807,14 @@ fn shell_table(shell: Option<&str>, problems: &mut Vec<String>) -> Option<toml::
 /// as Omarchy's template writes it, and an alpha or width the default theme's (decisions log
 /// D32).
 fn controls(
-    shell: Option<&toml::Table>,
-    fg: Rgb,
+    shell: Option<&Shell<'_>>,
+    own: OwnColours,
     p: &Palette,
     problems: &mut Vec<String>,
 ) -> ReadControls {
+    let fg = own.fg;
     let defaults = default_controls(fg, p);
-    let Some(table) = shell else {
+    let Some(shell) = shell else {
         return ReadControls {
             controls: defaults,
             // Omarchy's template's width, 0: no border.
@@ -437,18 +824,15 @@ fn controls(
             },
         };
     };
-    let empty = toml::Table::new();
-    let section = match table.get("controls") {
-        Some(toml::Value::Table(section)) => section,
-        _ => {
-            problems.push("shell.toml: no [controls]; the default controls are used".to_owned());
-            &empty
-        }
-    };
+    let present = shell.has("controls");
+    if !present {
+        problems.push("shell.toml: no [controls]; the default controls are used".to_owned());
+    }
     let mut read = Reader {
-        section,
+        shell,
+        own,
         problems,
-        quiet: section.is_empty(),
+        quiet: !present,
     };
     let normal = read.colour("normal-color", fg);
     let normal_border = read.colour("normal-border", fg);
@@ -546,12 +930,8 @@ const PICKER_FRAME: f64 = 3.0;
 /// read as `[tooltip]` is. A missing key takes Omarchy's own default, each on its own (revised
 /// 2026-12-02): the theme's accent at 1.0 for the chosen tile, its foreground at 0.28 for the
 /// others.
-fn picker(
-    shell: Option<&toml::Table>,
-    own: OwnColours,
-    problems: &mut Vec<String>,
-) -> (Rgba, Rgba) {
-    let mut read = Section::new(shell, "image-picker", problems);
+fn picker(shell: Option<&Shell<'_>>, own: OwnColours, problems: &mut Vec<String>) -> (Rgba, Rgba) {
+    let mut read = Section::new(shell, "image-picker", own, problems);
     let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
     let selected = read.colour("selected-border", opaque(own.accent), "the theme's accent");
     let selected_alpha = read.alpha("selected-border-alpha");
@@ -570,63 +950,80 @@ fn picker(
 
 /// Reads `[controls]` keys, noting each one missing or rejected.
 struct Reader<'a> {
-    section: &'a toml::Table,
+    shell: &'a Shell<'a>,
+    /// The roles a colour may name.
+    own: OwnColours,
     problems: &'a mut Vec<String>,
     /// No `[controls]` at all: one problem said so already.
     quiet: bool,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn value(&self, key: &str) -> Option<Value<'a>> {
+        self.shell.get("controls", key)
+    }
+
     fn note_missing(&mut self, key: &str) {
         if !self.quiet {
-            self.problems.push(missing("shell.toml", key));
+            self.problems
+                .push(shell_problem(key, None, "the default theme's value"));
         }
     }
 
-    /// A colour key, with its own alpha (from `#RRGGBBAA` or `rgba(…)`).
+    /// A colour key, any form D71 gives, a reference followed (D72), with its own alpha.
     fn colour(&mut self, key: &str, default: Rgb) -> Rgba {
         let fallback = Rgba {
             rgb: default,
             alpha: 1.0,
         };
-        match self.section.get(key) {
+        match self.value(key) {
             None => {
                 self.note_missing(key);
                 fallback
             }
-            Some(value) => value.as_str().and_then(parse_colour).unwrap_or_else(|| {
-                self.problems.push(rejected("shell.toml", key, value));
-                fallback
-            }),
+            Some(value) => self
+                .shell
+                .colour(("controls", key), value, self.own)
+                .unwrap_or_else(|why| {
+                    self.problems.push(shell_problem(
+                        key,
+                        Some((value, why)),
+                        "the default theme's value",
+                    ));
+                    fallback
+                }),
         }
     }
 
     /// A colour key Omarchy's template doesn't write (D70): `None`, and no problem, when it is
     /// missing; `None` with its problem line, `normal-color` standing in, when it isn't a colour.
     fn optional_colour(&mut self, key: &str) -> Option<Rgba> {
-        let value = self.section.get(key)?;
-        let parsed = value.as_str().and_then(parse_colour);
-        if parsed.is_none() {
-            self.problems.push(missing_or_bad(
-                "shell.toml",
-                key,
-                Some(value),
-                "`normal-color`",
-            ));
-        }
-        parsed
+        let value = self.value(key)?;
+        self.shell
+            .colour(("controls", key), value, self.own)
+            .map_err(|why| {
+                self.problems
+                    .push(shell_problem(key, Some((value, why)), "`normal-color`"));
+            })
+            .ok()
     }
 
+    /// An alpha, a number from 0 to 1 given bare: one written in quotes is refused (P10-05).
     fn alpha(&mut self, key: &str, default: f64) -> f64 {
-        match self.section.get(key) {
+        match self.value(key) {
             None => {
                 self.note_missing(key);
                 default
             }
-            Some(value) => number(value)
+            Some(value) => value
+                .number()
                 .filter(|a| (0.0..=1.0).contains(a))
                 .unwrap_or_else(|| {
-                    self.problems.push(rejected("shell.toml", key, value));
+                    self.problems.push(shell_problem(
+                        key,
+                        Some((value, Refusal::Malformed)),
+                        "the default theme's value",
+                    ));
                     default
                 }),
         }
@@ -642,29 +1039,27 @@ impl Reader<'_> {
     /// own comment describes; `fallback`, named `used` in the problem line, when it is missing or
     /// rejected.
     fn widths_or(&mut self, key: &str, fallback: Widths, used: &str) -> Widths {
-        let mut widths = match self.section.get(key) {
+        let mut widths = match self.value(key) {
             None => {
                 if !self.quiet {
-                    self.problems
-                        .push(missing_or_bad("shell.toml", key, None, used));
+                    self.problems.push(shell_problem(key, None, used));
                 }
                 fallback
             }
             Some(value) => four_sides(value).unwrap_or_else(|| {
                 self.problems
-                    .push(missing_or_bad("shell.toml", key, Some(value), used));
+                    .push(shell_problem(key, Some((value, Refusal::Malformed)), used));
                 fallback
             }),
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
             let side_key = format!("{key}-{name}");
-            if let Some(value) = self.section.get(&side_key) {
-                match number(value).filter(|w| width_ok(*w)) {
+            if let Some(value) = self.value(&side_key) {
+                match value.number().filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
-                    None => self.problems.push(missing_or_bad(
-                        "shell.toml",
+                    None => self.problems.push(shell_problem(
                         &side_key,
-                        Some(value),
+                        Some((value, Refusal::Malformed)),
                         used,
                     )),
                 }
@@ -674,12 +1069,39 @@ impl Reader<'_> {
     }
 }
 
-/// A theme's own colours, which the fallbacks of Omarchy's template are written in.
+/// A theme's own colours: the roles a `shell.toml` colour may name (design, D71), and the colours
+/// the fallbacks of Omarchy's template are written in.
 #[derive(Clone, Copy)]
 struct OwnColours {
     bg: Rgb,
     fg: Rgb,
     accent: Rgb,
+    /// The role `urgent`, Omarchy's name for the theme's red.
+    red: Rgb,
+    muted: Rgb,
+}
+
+impl OwnColours {
+    /// The colour of a role, its name lowercased (design, D71): `foreground` and `text` the
+    /// theme's foreground, `accent`, `urgent` its red, `muted` and `background`, each opaque; and
+    /// `transparent`, black at alpha 0.
+    fn role(self, name: &str) -> Option<Rgba> {
+        let rgb = match name {
+            "foreground" | "text" => self.fg,
+            "accent" => self.accent,
+            "urgent" => self.red,
+            "muted" => self.muted,
+            "background" => self.bg,
+            "transparent" => {
+                return Some(Rgba {
+                    rgb: Rgb([0, 0, 0]),
+                    alpha: 0.0,
+                });
+            }
+            _ => return None,
+        };
+        Some(Rgba { rgb, alpha: 1.0 })
+    }
 }
 
 /// The two sections of `shell.toml` that GTK draws on surfaces of their own (design, D58).
@@ -695,12 +1117,12 @@ enum Flyout {
 /// 2026-12-01, and D70). A missing or rejected key takes what Omarchy's shell falls back to, in
 /// this theme's own colours (its `Color.qml`): its background, its foreground, and for the border
 /// its foreground (a tooltip) or its accent (the list); an alpha is 1.0 (the own theme's,
-/// decisions log D32). A value `hyprland.<key>` the theme gives is still read from `[hyprland]`.
-/// The widths, which Omarchy's template doesn't write, are no problem when missing: a tooltip's
-/// is the normal width and at least 1 px on each side, as Omarchy's button tooltips, and the
-/// list's the normal width, as its dropdowns.
+/// decisions log D32). A reference the theme gives, such as the template's
+/// `hyprland.active-border`, is followed to its colour (D72). The widths, which Omarchy's template
+/// doesn't write, are no problem when missing: a tooltip's is the normal width and at least 1 px
+/// on each side, as Omarchy's button tooltips, and the list's the normal width, as its dropdowns.
 fn flyout(
-    shell: Option<&toml::Table>,
+    shell: Option<&Shell<'_>>,
     which: Flyout,
     own: OwnColours,
     normal_width: Widths,
@@ -723,7 +1145,7 @@ fn flyout(
         ),
     };
     let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
-    let mut read = Section::new(shell, name, problems);
+    let mut read = Section::new(shell, name, own, problems);
     let bg = read.colour("background", opaque(own.bg), "the theme's background");
     let bg_alpha = read.alpha("background-alpha");
     let fg = read.colour("text", opaque(own.fg), "the theme's foreground");
@@ -739,22 +1161,15 @@ fn flyout(
     }
 }
 
-/// `key`'s table in `shell`, when it is one.
-fn sub_table<'a>(shell: Option<&'a toml::Table>, key: &str) -> Option<&'a toml::Table> {
-    match shell?.get(key)? {
-        toml::Value::Table(table) => Some(table),
-        _ => None,
-    }
-}
-
 /// Reads a section of `shell.toml` other than `[controls]`, naming each key `<section>.<key>` in
-/// its problem lines. A colour written `hyprland.<key>`, the one reference Omarchy's template
-/// writes, is that key of `[hyprland]`, read once and parsed like any `shell.toml` colour; a key
-/// `[hyprland]` lacks is rejected like a bad colour.
+/// its problem lines.
 struct Section<'a> {
     name: &'static str,
-    table: Option<&'a toml::Table>,
-    hyprland: Option<&'a toml::Table>,
+    shell: Option<&'a Shell<'a>>,
+    /// Whether the file gives the section at least one key.
+    present: bool,
+    /// The roles a colour may name.
+    own: OwnColours,
     problems: &'a mut Vec<String>,
 }
 
@@ -762,67 +1177,53 @@ impl<'a> Section<'a> {
     /// The section `name` of `shell`. Without `shell.toml`, its one line was said; without the
     /// section, one line says so, and its keys take their fallbacks quietly.
     fn new(
-        shell: Option<&'a toml::Table>,
+        shell: Option<&'a Shell<'a>>,
         name: &'static str,
+        own: OwnColours,
         problems: &'a mut Vec<String>,
     ) -> Section<'a> {
-        let table = sub_table(shell, name);
-        if shell.is_some() && table.is_none() {
+        let present = shell.is_some_and(|shell| shell.has(name));
+        if shell.is_some() && !present {
             problems.push(format!("shell.toml: no [{name}]; its fallbacks are used"));
         }
         Section {
             name,
-            table,
-            hyprland: sub_table(shell, "hyprland"),
+            shell,
+            present,
+            own,
             problems,
         }
     }
 
-    fn value(&self, key: &str) -> Option<&'a toml::Value> {
-        self.table?.get(key)
+    fn value(&self, key: &str) -> Option<Value<'a>> {
+        self.shell?.get(self.name, key)
     }
 
     fn missing(&mut self, key: &str, used: &str) {
-        if self.table.is_some() {
+        if self.present {
             let key = format!("{}.{key}", self.name);
-            self.problems
-                .push(missing_or_bad("shell.toml", &key, None, used));
+            self.problems.push(shell_problem(&key, None, used));
         }
     }
 
-    fn rejected(&mut self, key: &str, value: &toml::Value, used: &str) {
+    fn rejected(&mut self, key: &str, value: Value<'_>, why: Refusal, used: &str) {
         let key = format!("{}.{key}", self.name);
         self.problems
-            .push(missing_or_bad("shell.toml", &key, Some(value), used));
+            .push(shell_problem(&key, Some((value, why)), used));
     }
 
-    /// `[hyprland]`'s colour `key`, when it has one that parses.
-    fn hyprland_colour(&self, key: &str) -> Option<Rgba> {
-        self.hyprland?.get(key)?.as_str().and_then(parse_colour)
-    }
-
-    /// A colour as `shell.toml` writes one, or the `[hyprland]` key it names.
-    fn resolve(&self, text: &str) -> Option<Rgba> {
-        match text.trim().strip_prefix("hyprland.") {
-            Some(key) => self.hyprland_colour(key),
-            None => parse_colour(text),
-        }
-    }
-
-    /// A colour key, with its own alpha (from `#RRGGBBAA` or `rgba(…)`).
+    /// A colour key, any form D71 gives, a reference followed (D72), with its own alpha.
     fn colour(&mut self, key: &str, fallback: Rgba, used: &str) -> Rgba {
-        match self.value(key) {
-            None => {
-                self.missing(key, used);
+        let (Some(shell), Some(value)) = (self.shell, self.value(key)) else {
+            self.missing(key, used);
+            return fallback;
+        };
+        match shell.colour((self.name, key), value, self.own) {
+            Ok(colour) => colour,
+            Err(why) => {
+                self.rejected(key, value, why, used);
                 fallback
             }
-            Some(value) => match value.as_str().and_then(|text| self.resolve(text)) {
-                Some(colour) => colour,
-                None => {
-                    self.rejected(key, value, used);
-                    fallback
-                }
-            },
         }
     }
 
@@ -838,10 +1239,11 @@ impl<'a> Section<'a> {
                 self.missing(key, used);
                 fallback
             }
-            Some(value) => number(value)
+            Some(value) => value
+                .number()
                 .filter(|a| (0.0..=1.0).contains(a))
                 .unwrap_or_else(|| {
-                    self.rejected(key, value, used);
+                    self.rejected(key, value, Refusal::Malformed, used);
                     fallback
                 }),
         }
@@ -854,18 +1256,18 @@ impl<'a> Section<'a> {
         let mut widths = match self.value(key) {
             None => fallback,
             Some(value) => four_sides(value).unwrap_or_else(|| {
-                self.rejected(key, value, used);
+                self.rejected(key, value, Refusal::Malformed, used);
                 fallback
             }),
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
             let side_key = format!("{key}-{name}");
             if let Some(value) = self.value(&side_key) {
-                match number(value).filter(|w| width_ok(*w)) {
+                match value.number().filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
                     None => {
                         let used = format!("`{}.{key}`", self.name);
-                        self.rejected(&side_key, value, &used);
+                        self.rejected(&side_key, value, Refusal::Malformed, &used);
                     }
                 }
             }
@@ -884,31 +1286,26 @@ impl Rgba {
     }
 }
 
-/// A TOML number, integer or float, when finite.
-fn number(value: &toml::Value) -> Option<f64> {
-    let n = match value {
-        toml::Value::Integer(n) => *n as f64,
-        toml::Value::Float(n) => *n,
-        _ => return None,
-    };
-    n.is_finite().then_some(n)
-}
-
 fn width_ok(width: f64) -> bool {
     (0.0..=MAX_BORDER_WIDTH).contains(&width)
 }
 
-/// A number, or a string of one to four numbers separated by spaces, as four sides.
-fn four_sides(value: &toml::Value) -> Option<Widths> {
+/// A number, a list of two to four numbers, or a quoted text of one to four numbers separated by
+/// spaces, as four sides; a word is none.
+fn four_sides(value: Value<'_>) -> Option<Widths> {
+    let finite = |part: &str| {
+        let n: f64 = part.parse().ok()?;
+        n.is_finite().then_some(n)
+    };
     let list: Vec<f64> = match value {
-        toml::Value::String(text) => text
-            .split_whitespace()
-            .map(|part| {
-                let n: f64 = part.parse().ok()?;
-                n.is_finite().then_some(n)
-            })
+        Value::Number(_) => vec![value.number()?],
+        Value::List(text) => text
+            .split(js_space)
+            .filter(|part| !part.is_empty())
+            .map(finite)
             .collect::<Option<_>>()?,
-        other => vec![number(other)?],
+        Value::Quoted(text) => text.split_whitespace().map(finite).collect::<Option<_>>()?,
+        Value::Word(_) => return None,
     };
     if !list.iter().all(|w| width_ok(*w)) {
         return None;
@@ -923,7 +1320,8 @@ fn four_sides(value: &toml::Value) -> Option<Widths> {
     Some(Widths(sides))
 }
 
-/// A colour in one of the accepted shapes (P10-05), or `None`.
+/// A `colors.toml` colour in one of P10-05's shapes, or `None`. `shell.toml` takes D71's forms
+/// ([`Shell::colour`]).
 fn parse_colour(text: &str) -> Option<Rgba> {
     let mut parts: Vec<&str> = text.split_whitespace().collect();
     // A gradient's trailing angle, such as `45deg`.
