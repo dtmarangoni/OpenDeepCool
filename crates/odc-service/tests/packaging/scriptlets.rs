@@ -1,5 +1,89 @@
 use super::*;
 
+use odc_testkit::fake_tree::FakeTree;
+use odc_testkit::fixtures::{rapl, rapl_mmio};
+
+/// The removal gives back to root what the udev rule changed on the devices, which a udev reload
+/// can't, before the account and the group go (plan D14, Q9): each CPU package counter's group
+/// and read, and each node of the cooler still in OpenDeepCool's group, back to the kernel's
+/// root:root 0600. It finds the cooler as the rule does, never by number: a hidraw device whose
+/// own device or a parent has both of the cooler's IDs. A cooler node an administrator's rule
+/// gave another group, another device's node in the group, the IDs split between a hub and the
+/// device behind it, and a node not made yet are left as they are. In a chroot, whose `/sys` and
+/// `/dev` are the host's, no device is touched.
+#[test]
+fn the_removal_gives_the_devices_back_to_root_before_the_account_goes() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packaging-post-remove");
+    fs::create_dir_all(&root).expect("the fake tree's folder");
+    // Canonical, as the walk up from each node compares its physical path with the tree's.
+    let root = root.canonicalize().expect("the fake tree's folder");
+    let tree = FakeTree::create(&root).expect("a fake tree");
+    rapl(
+        &tree,
+        &[
+            ("intel-rapl:0", "package-0", 11, 1_000),
+            ("intel-rapl:0:0", "core", 12, 1_000),
+            ("intel-rapl:1", "package-1", 13, 1_000),
+        ],
+    )
+    .expect("RAPL zones");
+    rapl_mmio(&tree, 14, 1_000).expect("an MMIO zone");
+    let ours = "opendeepcool";
+    let hub = "pci0000:00/0000:00:0a.0/usb1";
+    // The root hub, and a hub with the cooler's vendor ID on port 3.
+    for (device, vendor, product) in [
+        (hub.to_owned(), "f00d", "0002"),
+        (format!("{hub}/1-3"), "3633", "0001"),
+    ] {
+        tree.file(
+            format!("sys/devices/{device}/idVendor"),
+            format!("{vendor}\n"),
+        )
+        .expect("idVendor");
+        tree.file(
+            format!("sys/devices/{device}/idProduct"),
+            format!("{product}\n"),
+        )
+        .expect("idProduct");
+    }
+    let hid = |usb: &str, vendor: &str, product: &str, number: u32, group: &str| {
+        tree.usb_hid(&format!("{hub}/{usb}"), vendor, product, number, group)
+            .expect("a hidraw node")
+    };
+    // The cooler on a root hub's port and behind a hub: both nodes go back to root.
+    hid("1-6", "3633", "000c", 7, ours);
+    hid("1-3/1-3.4", "3633", "000c", 12, ours);
+    // The cooler, whose node an administrator's rule gave its own group; and one not made yet.
+    hid("1-5", "3633", "000c", 3, "admins");
+    hid("1-4", "3633", "000c", 9, ours);
+    tree.remove("dev/hidraw9").expect("node 9 gone");
+    // The cooler's product ID behind the hub that has its vendor ID: two devices, not the cooler.
+    hid("1-3/1-3.2", "beef", "000c", 5, ours);
+    // Another product of the cooler's vendor, and another vendor's device.
+    hid("1-2", "3633", "000b", 2, ours);
+    hid("1-1", "beef", "0001", 0, ours);
+    let (sys, dev) = (root.join("sys"), root.join("dev"));
+    let mut wanted = Vec::new();
+    for zone in ["intel-rapl:0", "intel-rapl:1"] {
+        let counter = sys.join("class/powercap").join(zone).join("energy_uj");
+        wanted.push(format!("chgrp root {}", counter.display()));
+        wanted.push(format!("chmod g-r {}", counter.display()));
+    }
+    // In the shell's C-locale glob order.
+    for node in ["hidraw12", "hidraw7"] {
+        wanted.push(format!("chown root:root {}", dev.join(node).display()));
+        wanted.push(format!("chmod 0600 {}", dev.join(node).display()));
+    }
+    let account = [
+        "rm -rf /var/lib/opendeepcool",
+        "userdel opendeepcool",
+        "groupdel opendeepcool",
+    ];
+    wanted.extend(account.map(str::to_owned));
+    assert_eq!(post_remove_runs(false, &root), wanted);
+    assert_eq!(post_remove_runs(true, &root), account.map(str::to_owned));
+}
+
 /// The removal undoes every change made to OpenDeepCool's units and files under its names
 /// (owner, 2026-11-11): first the files an administrator made (copies, masks and drop-ins, and
 /// same-named overrides), since `systemctl disable` skips a masked unit, then every link to the

@@ -267,6 +267,8 @@ fn the_scriptlets_enable_and_start_nothing() {
         "post_install",
         "post_remove",
         "_odc_power_counters",
+        "_odc_lp360",
+        "_odc_cooler_nodes",
         "_odc_overrides",
     ] {
         assert!(systemctl(name).is_empty(), "{name}()");

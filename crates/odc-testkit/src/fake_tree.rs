@@ -133,4 +133,48 @@ impl FakeTree {
         fs::write(dir.join("authorized"), authorized)?;
         Ok(dir)
     }
+
+    /// A USB HID device's hidraw node laid out as the kernel lays it out, for the lookups that
+    /// walk up from the node as udev's `ATTRS` keys do: the USB device's folder
+    /// `sys/devices/<usb>` with its `idVendor` and `idProduct` (four lowercase hex digits, as
+    /// sysfs writes them), its interface 0, the HID device in it with its `uevent`, and the
+    /// node's folder `hidraw/hidraw<number>` there, whose `device` links back to the HID device.
+    /// The class entry `sys/class/hidraw/hidraw<number>` links to the node's folder, and the
+    /// stand-in device file `dev/hidraw<number>` holds `contents`; it returns that file. `usb`
+    /// is a made-up path such as `pci0000:00/0000:00:0a.0/usb1/1-6`, or `…/usb1/1-3/1-3.2` behind
+    /// a hub, whose own IDs the caller writes with [`FakeTree::file`].
+    pub fn usb_hid(
+        &self,
+        usb: &str,
+        vendor: &str,
+        product: &str,
+        number: u32,
+        contents: &str,
+    ) -> io::Result<PathBuf> {
+        let device = format!("devices/{usb}");
+        self.file(format!("sys/{device}/idVendor"), format!("{vendor}\n"))?;
+        self.file(format!("sys/{device}/idProduct"), format!("{product}\n"))?;
+        let port = usb.rsplit('/').next().unwrap_or(usb);
+        let (vendor, product) = (vendor.to_uppercase(), product.to_uppercase());
+        let hid_name = format!("0003:{vendor}:{product}.{number:04X}");
+        let hid = format!("{device}/{port}:1.0/{hid_name}");
+        self.file(
+            format!("sys/{hid}/uevent"),
+            format!(
+                "DRIVER=hid-generic\nHID_ID=0003:0000{vendor}:0000{product}\n\
+                 HID_NAME=Made-up Device\n"
+            ),
+        )?;
+        let node = format!("{hid}/hidraw/hidraw{number}");
+        self.file(
+            format!("sys/{node}/uevent"),
+            format!("MAJOR=240\nMINOR={number}\nDEVNAME=hidraw{number}\n"),
+        )?;
+        self.symlink(format!("sys/{node}/device"), format!("../../../{hid_name}"))?;
+        self.symlink(
+            format!("sys/class/hidraw/hidraw{number}"),
+            format!("../../{node}"),
+        )?;
+        self.file(format!("dev/hidraw{number}"), contents)
+    }
 }

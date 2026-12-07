@@ -153,7 +153,7 @@ The system account and group `opendeepcool` are created by systemd's sysusers ho
 |---|---|
 | `/var/lib/opendeepcool/` (opendeepcool:opendeepcool, 0700), with `settings.toml` and `gpu-rank.json` | your settings and each GPU's kind |
 
-It also changes two things the udev rule controls, and the uninstall puts both back: the cooler's device node gets the group `opendeepcool` and mode 0660, and each CPU package's `energy_uj` power counter gets that group's read access.
+It also changes two things through the udev rule: the cooler's device node gets the group `opendeepcool` and mode 0660, and each CPU package's `energy_uj` power counter gets that group's read access. Reloading udev can't take either back, so the uninstall does it before it deletes the group: the node goes back to the kernel's `root:root` and mode 0600, and each counter's group back to root without its read access. A node that an administrator's own udev rule gave another group stays as it is.
 
 **Made by an administrator under OpenDeepCool's names.** pacman never deletes a file it didn't install, but these are read in front of, or beside, the package's own files, so one left behind would change the next install. The uninstall deletes them; each lives in `/etc`, or in `/run` for the current boot:
 

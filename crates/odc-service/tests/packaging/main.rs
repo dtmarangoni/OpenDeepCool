@@ -382,6 +382,54 @@ fn pre_remove_runs(chroot: bool, booted: bool) -> Vec<String> {
     said(&out.stdout).lines().map(str::to_owned).collect()
 }
 
+/// Each command that `post_remove` runs to change something, with its arguments, in a root that
+/// is a chroot or not, against the fake `sys` and `dev` of `tree`: bash sources the scriptlets,
+/// points their device trees at the fake ones, and replaces each command that changes the
+/// system, `getent`, `stat` and the chroot check with a shell function. The fake `getent` finds
+/// the account and the group, and the fake `stat` reports, as a device file's group, what the
+/// file holds. `PATH` holds only `cat`, which the scriptlets read sysfs with, so nothing else
+/// runs.
+fn post_remove_runs(chroot: bool, tree: &Path) -> Vec<String> {
+    let bin = tree.join("bin");
+    fs::create_dir_all(&bin).expect("the fake tree's bin");
+    if fs::symlink_metadata(bin.join("cat")).is_err() {
+        std::os::unix::fs::symlink("/usr/bin/cat", bin.join("cat")).expect("cat in bin");
+    }
+    let script = format!(
+        "chown() {{ echo chown \"$@\"; }}\n\
+         chmod() {{ echo chmod \"$@\"; }}\n\
+         chgrp() {{ echo chgrp \"$@\"; }}\n\
+         rm() {{ echo rm \"$@\"; }}\n\
+         userdel() {{ echo userdel \"$@\"; }}\n\
+         groupdel() {{ echo groupdel \"$@\"; }}\n\
+         getent() {{ return 0; }}\n\
+         stat() {{ for path; do :; done; cat \"$path\"; }}\n\
+         systemd-detect-virt() {{ return {}; }}\n\
+         . \"$1\"\n\
+         _odc_sys=$2\n\
+         _odc_dev=$3\n\
+         post_remove\n",
+        u8::from(!chroot)
+    );
+    let out = Command::new("/usr/bin/bash")
+        .args(["-c", &script, "post_remove"])
+        .arg(packaging("arch/opendeepcool.install"))
+        .arg(tree.join("sys"))
+        .arg(tree.join("dev"))
+        .env_clear()
+        .env("PATH", &bin)
+        .env("LC_ALL", "C")
+        .output()
+        .expect("bash");
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    assert!(
+        out.status.success() && out.stderr.is_empty(),
+        "post_remove: {}",
+        said(&out.stderr)
+    );
+    said(&out.stdout).lines().map(str::to_owned).collect()
+}
+
 /// Every path where the system reads a file under the same name as one the package installs,
 /// in front of it or beside it, in `/etc` and, outside a chroot, `/run`: a unit's copy or mask
 /// and its drop-in folders (systemd.unit(5), the load path; `set-property` writes

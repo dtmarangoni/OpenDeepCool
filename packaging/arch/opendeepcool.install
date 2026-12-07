@@ -74,6 +74,10 @@ pre_remove() {
 	fi
 }
 
+# The system's device trees, which the tests point at fake ones.
+_odc_sys=/sys
+_odc_dev=/dev
+
 # The CPU's package energy counters back to root alone: the udev rule gave them to the group
 # with chgrp and chmod, which a udev reload can't undo. Never in a chroot, whose /sys is the
 # host's.
@@ -81,7 +85,7 @@ _odc_power_counters() {
 	if _odc_chroot; then
 		return 0
 	fi
-	for _odc_zone in /sys/class/powercap/intel-rapl:*; do
+	for _odc_zone in "$_odc_sys"/class/powercap/intel-rapl:*; do
 		case $(cat "$_odc_zone/name" 2>/dev/null) in
 		package-*)
 			chgrp root "$_odc_zone/energy_uj"
@@ -91,10 +95,44 @@ _odc_power_counters() {
 	done
 }
 
+# Whether the device at $1 in sysfs, or a parent of it, is the LP360, USB 3633:000c: the udev
+# rule's match, whose ATTRS keys must all match on one device (udev(7)).
+_odc_lp360() {
+	_odc_up=$(cd -P "$1" 2>/dev/null && pwd -P) || return 1
+	while [ "${_odc_up#"$_odc_sys"/}" != "$_odc_up" ]; do
+		if [ "$(cat "$_odc_up/idVendor" 2>/dev/null)" = 3633 ] &&
+			[ "$(cat "$_odc_up/idProduct" 2>/dev/null)" = 000c ]; then
+			return 0
+		fi
+		_odc_up=${_odc_up%/*}
+	done
+	return 1
+}
+
+# The cooler's device nodes back to the kernel's root:root 0600: the udev rule gave them to the
+# group, and udev keeps a node's group and mode when no rule sets them, so its reload can't take
+# them back. Each node is /dev/<its hidraw name>. Only a node still in the group, so an
+# administrator's own rule for the cooler stays. Never in a chroot, whose /sys and /dev are the
+# host's.
+_odc_cooler_nodes() {
+	if _odc_chroot; then
+		return 0
+	fi
+	for _odc_entry in "$_odc_sys"/class/hidraw/hidraw*; do
+		_odc_node=$_odc_dev/${_odc_entry##*/}
+		if _odc_lp360 "$_odc_entry" &&
+			[ "$(stat -c %G "$_odc_node" 2>/dev/null)" = opendeepcool ]; then
+			chown root:root "$_odc_node"
+			chmod 0600 "$_odc_node"
+		fi
+	done
+}
+
 post_remove() {
-	# Files first, then the account, so nothing is left owned by a number a later account could
-	# be given.
+	# Files and devices first, then the account, so nothing is left owned by a number a later
+	# account could be given.
 	_odc_power_counters
+	_odc_cooler_nodes
 	rm -rf /var/lib/opendeepcool
 	if getent passwd opendeepcool >/dev/null; then
 		userdel opendeepcool

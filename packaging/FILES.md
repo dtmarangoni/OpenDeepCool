@@ -62,7 +62,7 @@ With the settings app's Start at boot switch, or `systemctl enable --now opendee
 | Item | Created by | Removed by |
 |---|---|---|
 | `/var/lib/opendeepcool/` (opendeepcool:opendeepcool, 0700), with `settings.toml` and `gpu-rank.json` | systemd, for the units' `StateDirectory=opendeepcool`; the service and the GPU-rank helper write the files | `post_remove`: `rm -rf` |
-| The LP360's hidraw node: group `opendeepcool`, mode 0660 | The udev rule | systemd's `35-systemd-udev-reload.hook` reloads udev and triggers a change once the rule is gone |
+| The LP360's hidraw node: group `opendeepcool`, mode 0660 | The udev rule | `post_remove` gives each of the cooler's nodes still in the group back to the kernel's root:root 0600, before the account and the group go: udev keeps a node's group and mode once no rule sets them, so the reload by systemd's `35-systemd-udev-reload.hook` can't. A node an administrator's own rule gave another group stays as it is |
 | The CPU's package energy counters (`energy_uj` of each powercap zone named `package-*`): group `opendeepcool`, the group's read added | The udev rule, through `chgrp` and `chmod` | `post_remove` gives the group back to root and takes the group's read away, which a udev reload can't undo |
 
 ## Made by an administrator under OpenDeepCool's names
