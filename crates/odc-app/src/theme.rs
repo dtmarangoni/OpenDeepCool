@@ -15,7 +15,9 @@
 //! angle, or a reference to another key, followed to its colour for at most 16 references, a loop
 //! refused (D72). An alpha is only a number from 0 to 1. The CSS holds only the values written
 //! back from what was parsed. A missing or rejected key takes the fallback its section's reader
-//! gives it (`theme()`, `controls()`, `flyout()`, `picker()`), and a problem names it.
+//! gives it (`theme()`, `controls()`, `flyout()`, `picker()`), and a problem names it: in
+//! `shell.toml`'s `[controls]`, read with `[style]`, its old name, Omarchy's own fallbacks (D73,
+//! after the owner's answer of 2026-12-04).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -374,7 +376,7 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
         muted,
     };
     let shell = read_shell(shell, &mut problems);
-    let read = controls(shell.as_ref(), own, p, &mut problems);
+    let read = controls(shell.as_ref(), own, &mut problems);
     let controls = read.controls;
     let width = controls.normal_border_width;
     let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, width, &mut problems);
@@ -412,11 +414,12 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
 
 /// `shell.toml` read as Omarchy's shell reads it, or `None`, with its one problem line, when it is
 /// missing. Every file is read (design, D71): a line the reader doesn't take leaves its key
-/// missing. Every section then takes its fallbacks under that one line.
+/// missing. Without the file, every section takes its fallbacks under that one line, `[controls]`
+/// Omarchy's own defaults (D73).
 fn read_shell<'a>(shell: Option<&'a str>, problems: &mut Vec<String>) -> Option<Shell<'a>> {
     let shell = shell.map(Shell::parse);
     if shell.is_none() {
-        problems.push("shell.toml: missing; the default controls are used".to_owned());
+        problems.push("shell.toml: missing; Omarchy's own defaults are used".to_owned());
     }
     shell
 }
@@ -511,6 +514,19 @@ impl<'a> Shell<'a> {
     /// Whether the file gives `[section]` at least one key.
     fn has(&self, section: &str) -> bool {
         self.entries.iter().any(|(name, _, _)| *name == section)
+    }
+
+    /// `key` of `[controls]` or of `[style]`, `[controls]`' old name, which Omarchy's shell reads
+    /// as one (design, D73; its `Style.qml`, `applyShellValues`): where both give it, the one
+    /// whose `section.key` first appears later in the file, with its own last value. With the
+    /// section it is read from, where a chain of references starts.
+    fn control(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
+        let at = ["controls", "style"]
+            .into_iter()
+            .filter_map(|section| self.index.get(&(section, key)).copied())
+            .max()?;
+        let (section, _, _) = self.entries[at];
+        Some((section, self.get(section, key)?))
     }
 
     /// The colour a colour key's `value` gives (design, D71 and D72): its first part that isn't
@@ -803,51 +819,49 @@ fn shell_problem(key: &str, refused: Option<(Value<'_>, Refusal)>, used: &str) -
     }
 }
 
-/// `shell.toml` `[controls]`. A missing or rejected colour key takes the theme's own foreground,
-/// as Omarchy's template writes it, and an alpha or width the default theme's (decisions log
-/// D32).
+/// `shell.toml` `[controls]`, read with `[style]`, its old name (design, D73). A missing or
+/// refused key falls back as Omarchy's shell does (its `Style.qml` and `Border.qml`; D73, the
+/// owner's answer to Q-UIX-5, in place of decisions log D32): a state's colour the theme's own
+/// foreground, the pressed and focus colours the hover colour, a state's border its state's
+/// colour, an alpha Omarchy's own default (the focus alphas the hover ones as read), and the
+/// widths Omarchy's chain (D70). Without the file or the section, all of them, under one line.
 fn controls(
     shell: Option<&Shell<'_>>,
     own: OwnColours,
-    p: &Palette,
     problems: &mut Vec<String>,
 ) -> ReadControls {
-    let fg = own.fg;
-    let defaults = default_controls(fg, p);
-    let Some(shell) = shell else {
-        return ReadControls {
-            controls: defaults,
-            // Omarchy's template's width, 0: no border.
-            toggle_border: Rgba {
-                alpha: 0.0,
-                ..defaults.selected_border
-            },
-        };
-    };
-    let present = shell.has("controls");
-    if !present {
-        problems.push("shell.toml: no [controls]; the default controls are used".to_owned());
+    let present = shell.is_some_and(|shell| shell.has("controls") || shell.has("style"));
+    if shell.is_some() && !present {
+        problems.push("shell.toml: no [controls]; Omarchy's own defaults are used".to_owned());
     }
+    // Without the file, an empty one: its one line was said, and every key takes its fallback.
+    let empty = Shell::parse("");
     let mut read = Reader {
-        shell,
+        shell: shell.unwrap_or(&empty),
         own,
         problems,
         quiet: !present,
     };
-    let normal = read.colour("normal-color", fg);
-    let normal_border = read.colour("normal-border", fg);
-    let hover = read.colour("hover-cursor-color", fg);
-    let hover_border = read.colour("hover-cursor-border", fg);
-    let focus = read.colour("focus-color", fg);
-    let focus_border = read.colour("focus-border", fg);
-    let selected = read.colour("selected-color", fg);
-    let selected_border = read.colour("selected-border", fg);
-    // The pressed fill (D70): a given `pressed-color`; without one, `normal-color`, as decisions
-    // log D32 chose, until the owner answers Q-UIX-5. Omarchy's template writes none, so a
-    // missing one is no problem.
-    let pressed = read.optional_colour("pressed-color").unwrap_or(normal);
-    let d = defaults;
-    let normal_width = read.widths("normal-border-width", d.normal_border_width);
+    let fg = Rgba {
+        rgb: own.fg,
+        alpha: 1.0,
+    };
+    let foreground = "the theme's foreground";
+    let normal = read.colour("normal-color", fg, foreground);
+    let normal_border = read.colour("normal-border", normal, "`normal-color`");
+    let hover = read.colour("hover-cursor-color", fg, foreground);
+    let hover_border = read.colour("hover-cursor-border", hover, "`hover-cursor-color`");
+    let focus = read.focus_colour(hover);
+    let focus_border = read.colour("focus-border", focus, "`focus-color`");
+    let selected = read.colour("selected-color", fg, foreground);
+    let selected_border = read.colour("selected-border", selected, "`selected-color`");
+    // The pressed fill (D70): a given `pressed-color`; without one, the hover colour (D73).
+    // Omarchy's template writes none, so a missing one is no problem.
+    let pressed = read
+        .optional_colour("pressed-color", "`hover-cursor-color`")
+        .unwrap_or(hover);
+    // Omarchy's own normal width, 1 px.
+    let normal_width = read.widths("normal-border-width", Widths([1.0; 4]));
     // A state's width, followed as on or off (D70): 0 on every side drops that state's border,
     // written at alpha 0 and drawn at the normal width, so nothing moves; any other width is the
     // normal width too. Missing, hover takes the normal width and focus the hover width, Omarchy's
@@ -872,29 +886,39 @@ fn controls(
             border
         }
     };
-    let normal_border_alpha = read.alpha("normal-border-alpha", d.normal_border.alpha);
-    let selected_border =
-        selected_border.times(read.alpha("selected-border-alpha", d.selected_border.alpha));
     // The chosen state's own width (D67): 0 in Omarchy's template, no border. Any other is drawn
     // at the normal width, so nothing moves.
     let selected_width = read.widths("selected-border-width", Widths([0.0; 4]));
+    // Omarchy's own alphas (D73); the focus ones the hover ones as read.
+    let normal_fill_alpha = read.omarchy_alpha("normal-fill-alpha", 0.04);
+    let normal_border_alpha = read.omarchy_alpha("normal-border-alpha", 0.4);
+    let hover_fill_alpha = read.omarchy_alpha("hover-cursor-fill-alpha", 0.08);
+    let hover_border_alpha = read.omarchy_alpha("hover-cursor-border-alpha", 0.25);
+    let focus_fill_alpha = read.alpha(
+        "focus-fill-alpha",
+        hover_fill_alpha,
+        "`hover-cursor-fill-alpha`",
+    );
+    let focus_border_alpha = read.alpha(
+        "focus-border-alpha",
+        hover_border_alpha,
+        "`hover-cursor-border-alpha`",
+    );
+    let selected_fill_alpha = read.omarchy_alpha("selected-fill-alpha", 0.18);
+    let selected_border_alpha = read.omarchy_alpha("selected-border-alpha", 1.0);
+    let pressed_fill_alpha = read.omarchy_alpha("pressed-fill-alpha", 0.22);
+    let selected_border = selected_border.times(selected_border_alpha);
     let controls = Controls {
-        normal_fill: normal.times(read.alpha("normal-fill-alpha", d.normal_fill.alpha)),
+        normal_fill: normal.times(normal_fill_alpha),
         normal_border: normal_border.times(normal_border_alpha),
         normal_border_width: normal_width,
-        hover_fill: hover.times(read.alpha("hover-cursor-fill-alpha", d.hover_fill.alpha)),
-        hover_border: unless_off(
-            hover_border.times(read.alpha("hover-cursor-border-alpha", d.hover_border.alpha)),
-            hover_width,
-        ),
-        focus_fill: focus.times(read.alpha("focus-fill-alpha", d.focus_fill.alpha)),
-        focus_border: unless_off(
-            focus_border.times(read.alpha("focus-border-alpha", d.focus_border.alpha)),
-            focus_width,
-        ),
-        selected_fill: selected.times(read.alpha("selected-fill-alpha", d.selected_fill.alpha)),
+        hover_fill: hover.times(hover_fill_alpha),
+        hover_border: unless_off(hover_border.times(hover_border_alpha), hover_width),
+        focus_fill: focus.times(focus_fill_alpha),
+        focus_border: unless_off(focus_border.times(focus_border_alpha), focus_width),
+        selected_fill: selected.times(selected_fill_alpha),
         selected_border,
-        pressed_fill: pressed.times(read.alpha("pressed-fill-alpha", d.pressed_fill.alpha)),
+        pressed_fill: pressed.times(pressed_fill_alpha),
     };
     ReadControls {
         controls,
@@ -948,90 +972,105 @@ fn picker(shell: Option<&Shell<'_>>, own: OwnColours, problems: &mut Vec<String>
     )
 }
 
-/// Reads `[controls]` keys, noting each one missing or rejected.
+/// Reads `[controls]` keys, `[style]`'s with them, noting each one missing or rejected.
 struct Reader<'a> {
     shell: &'a Shell<'a>,
     /// The roles a colour may name.
     own: OwnColours,
     problems: &'a mut Vec<String>,
-    /// No `[controls]` at all: one problem said so already.
+    /// No `[controls]` or `[style]` at all, or no file: one problem said so already.
     quiet: bool,
 }
 
 impl<'a> Reader<'a> {
-    fn value(&self, key: &str) -> Option<Value<'a>> {
-        self.shell.get("controls", key)
+    fn value(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
+        self.shell.control(key)
     }
 
-    fn note_missing(&mut self, key: &str) {
+    fn missing(&mut self, key: &str, used: &str) {
         if !self.quiet {
-            self.problems
-                .push(shell_problem(key, None, "the default theme's value"));
+            self.problems.push(shell_problem(key, None, used));
         }
     }
 
-    /// A colour key, any form D71 gives, a reference followed (D72), with its own alpha.
-    fn colour(&mut self, key: &str, default: Rgb) -> Rgba {
-        let fallback = Rgba {
-            rgb: default,
-            alpha: 1.0,
-        };
+    /// A colour key, any form D71 gives, a reference followed from its own section (D72), with
+    /// its own alpha; `fallback`, named `used` in the problem line, when it is missing or refused.
+    fn colour(&mut self, key: &str, fallback: Rgba, used: &str) -> Rgba {
         match self.value(key) {
             None => {
-                self.note_missing(key);
+                self.missing(key, used);
                 fallback
             }
-            Some(value) => self
+            Some((section, value)) => self
                 .shell
-                .colour(("controls", key), value, self.own)
+                .colour((section, key), value, self.own)
                 .unwrap_or_else(|why| {
-                    self.problems.push(shell_problem(
-                        key,
-                        Some((value, why)),
-                        "the default theme's value",
-                    ));
+                    self.problems
+                        .push(shell_problem(key, Some((value, why)), used));
                     fallback
                 }),
         }
     }
 
     /// A colour key Omarchy's template doesn't write (D70): `None`, and no problem, when it is
-    /// missing; `None` with its problem line, `normal-color` standing in, when it isn't a colour.
-    fn optional_colour(&mut self, key: &str) -> Option<Rgba> {
-        let value = self.value(key)?;
+    /// missing; `None` with its problem line, `used` standing in, when it isn't a colour.
+    fn optional_colour(&mut self, key: &str, used: &str) -> Option<Rgba> {
+        let (section, value) = self.value(key)?;
         self.shell
-            .colour(("controls", key), value, self.own)
+            .colour((section, key), value, self.own)
             .map_err(|why| {
                 self.problems
-                    .push(shell_problem(key, Some((value, why)), "`normal-color`"));
+                    .push(shell_problem(key, Some((value, why)), used));
             })
             .ok()
     }
 
-    /// An alpha, a number from 0 to 1 given bare: one written in quotes is refused (P10-05).
-    fn alpha(&mut self, key: &str, default: f64) -> f64 {
+    /// `focus-color`: its words `hover`, `hover-cursor` and `inherit`, trimmed and in any letter
+    /// case, name the hover colour with no problem line, as in Omarchy's shell; any other value is
+    /// a colour, the hover colour standing in when it is missing or refused (design, D73).
+    fn focus_colour(&mut self, hover: Rgba) -> Rgba {
+        let word = match self.value("focus-color") {
+            Some((_, Value::Quoted(text) | Value::Word(text))) => {
+                text.trim_matches(js_space).to_lowercase()
+            }
+            _ => String::new(),
+        };
+        if ["hover", "hover-cursor", "inherit"].contains(&word.as_str()) {
+            hover
+        } else {
+            self.colour("focus-color", hover, "`hover-cursor-color`")
+        }
+    }
+
+    /// An alpha, a number from 0 to 1 given bare: one written in quotes is refused (P10-05);
+    /// `fallback`, named `used` in the problem line, when it is missing or refused.
+    fn alpha(&mut self, key: &str, fallback: f64, used: &str) -> f64 {
         match self.value(key) {
             None => {
-                self.note_missing(key);
-                default
+                self.missing(key, used);
+                fallback
             }
-            Some(value) => value
+            Some((_, value)) => value
                 .number()
                 .filter(|a| (0.0..=1.0).contains(a))
                 .unwrap_or_else(|| {
-                    self.problems.push(shell_problem(
-                        key,
-                        Some((value, Refusal::Malformed)),
-                        "the default theme's value",
-                    ));
-                    default
+                    self.problems
+                        .push(shell_problem(key, Some((value, Refusal::Malformed)), used));
+                    fallback
                 }),
         }
     }
 
-    /// A border width, the default theme's when it is missing or rejected.
-    fn widths(&mut self, key: &str, default: Widths) -> Widths {
-        self.widths_or(key, default, "the default theme's value")
+    /// An alpha whose fallback is Omarchy's own `default` (its shell's `Style.qml`; design, D73),
+    /// named so in the problem line.
+    fn omarchy_alpha(&mut self, key: &str, default: f64) -> f64 {
+        self.alpha(key, default, &format!("Omarchy's {default:?}"))
+    }
+
+    /// A border width, `fallback` when it is missing or rejected: the same as the default theme's
+    /// for the widths read so (D70).
+    fn widths(&mut self, key: &str, fallback: Widths) -> Widths {
+        self.widths_or(key, fallback, "the default theme's value")
     }
 
     /// A border width: one to four widths, CSS's four sides (`N`, `"Y X"`, `"T X B"`,
@@ -1041,12 +1080,10 @@ impl<'a> Reader<'a> {
     fn widths_or(&mut self, key: &str, fallback: Widths, used: &str) -> Widths {
         let mut widths = match self.value(key) {
             None => {
-                if !self.quiet {
-                    self.problems.push(shell_problem(key, None, used));
-                }
+                self.missing(key, used);
                 fallback
             }
-            Some(value) => four_sides(value).unwrap_or_else(|| {
+            Some((_, value)) => four_sides(value).unwrap_or_else(|| {
                 self.problems
                     .push(shell_problem(key, Some((value, Refusal::Malformed)), used));
                 fallback
@@ -1054,7 +1091,7 @@ impl<'a> Reader<'a> {
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
             let side_key = format!("{key}-{name}");
-            if let Some(value) = self.value(&side_key) {
+            if let Some((_, value)) = self.value(&side_key) {
                 match value.number().filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
                     None => self.problems.push(shell_problem(
@@ -1116,8 +1153,8 @@ enum Flyout {
 /// `shell.toml` `[tooltip]` or `[popups]` as the theme gives it (design, D58, revised on
 /// 2026-12-01, and D70). A missing or rejected key takes what Omarchy's shell falls back to, in
 /// this theme's own colours (its `Color.qml`): its background, its foreground, and for the border
-/// its foreground (a tooltip) or its accent (the list); an alpha is 1.0 (the own theme's,
-/// decisions log D32). A reference the theme gives, such as the template's
+/// its foreground (a tooltip) or its accent (the list); an alpha is 1.0, as since D58 (D73's
+/// Omarchy alphas are `[controls]`' alone). A reference the theme gives, such as the template's
 /// `hyprland.active-border`, is followed to its colour (D72). The widths, which Omarchy's template
 /// doesn't write, are no problem when missing: a tooltip's is the normal width and at least 1 px
 /// on each side, as Omarchy's button tooltips, and the list's the normal width, as its dropdowns.
@@ -1227,7 +1264,9 @@ impl<'a> Section<'a> {
         }
     }
 
-    /// An alpha, 1.0 when it is missing or rejected (decisions log D32).
+    /// An alpha, 1.0 when it is missing or rejected: a tooltip's and the list's, as since D58, and
+    /// the picker's chosen frame, Omarchy's own (D67). `[controls]`' alphas take Omarchy's own
+    /// defaults instead (D73).
     fn alpha(&mut self, key: &str) -> f64 {
         self.alpha_or(key, 1.0, "1.0")
     }

@@ -236,27 +236,46 @@ const CONTROL_KEYS: [&str; 21] = [
     "pressed-fill-alpha",
 ];
 
+/// What a missing or refused `[controls]` key takes, as its problem line names it (design, D73's
+/// table; the widths as D70).
+fn omarchy_fallback(key: &str) -> &'static str {
+    match key {
+        "normal-color" | "hover-cursor-color" | "selected-color" => "the theme's foreground",
+        "normal-border" => "`normal-color`",
+        "hover-cursor-border" | "focus-color" | "pressed-color" => "`hover-cursor-color`",
+        "focus-border" => "`focus-color`",
+        "selected-border" => "`selected-color`",
+        "normal-fill-alpha" => "Omarchy's 0.04",
+        "normal-border-alpha" => "Omarchy's 0.4",
+        "hover-cursor-fill-alpha" => "Omarchy's 0.08",
+        "hover-cursor-border-alpha" => "Omarchy's 0.25",
+        "focus-fill-alpha" => "`hover-cursor-fill-alpha`",
+        "focus-border-alpha" => "`hover-cursor-border-alpha`",
+        "selected-fill-alpha" => "Omarchy's 0.18",
+        "selected-border-alpha" => "Omarchy's 1.0",
+        "pressed-fill-alpha" => "Omarchy's 0.22",
+        "hover-cursor-border-width" => "`normal-border-width`",
+        "focus-border-width" => "`hover-cursor-border-width`",
+        "normal-border-width" | "selected-border-width" => "the default theme's value",
+        _ => panic!("{key} isn't a [controls] key"),
+    }
+}
+
 #[test]
-fn each_missing_control_key_takes_its_default_and_names_it() {
+fn each_missing_control_key_takes_omarchy_s_fallback_and_names_it() {
     let whole = theme(Some(COLORS), Some(SHELL)).tokens.controls;
-    let fg = Rgb([0xe4, 0xdc, 0xcb]);
-    let d = default_controls(fg, &DARK);
     for key in CONTROL_KEYS {
         // Within [controls]: [image-picker] has keys of the same names.
         let got = theme(
             Some(COLORS),
             Some(&in_section(SHELL, "controls", key, None)),
         );
-        // A state's width takes the width before it in Omarchy's chain (D70); every other key
-        // the default theme's value.
-        let used = match key {
-            "hover-cursor-border-width" => "`normal-border-width`",
-            "focus-border-width" => "`hover-cursor-border-width`",
-            _ => "the default theme's value",
-        };
         assert_eq!(
             got.problems,
-            [format!("shell.toml: `{key}` is missing; {used} is used")],
+            [format!(
+                "shell.toml: `{key}` is missing; {} is used",
+                omarchy_fallback(key)
+            )],
             "{key}"
         );
         let c = got.tokens.controls;
@@ -273,28 +292,30 @@ fn each_missing_control_key_takes_its_default_and_names_it() {
             c.pressed_fill != whole.pressed_fill,
         ];
         match key {
-            // The fixture's alphas and colours mostly equal the default's; those that
-            // differ show the fall-back.
-            "hover-cursor-border-alpha" => {
-                assert_eq!(c.hover_border.alpha, d.hover_border.alpha);
-                assert!(changed[4]);
-            }
+            // The fixture's colours are all the foreground, and most of its alphas Omarchy's
+            // own; those that differ show the fallback.
             "focus-border" => {
-                assert_eq!(c.focus_border.rgb, fg);
+                // The focus colour, at the focus border's alpha.
+                assert_eq!(c.focus_border, rgba(FG.0, 0.5));
                 assert!(changed[6]);
             }
             "focus-border-alpha" => {
-                assert_eq!(c.focus_border.alpha, (238.0 / 255.0) * d.focus_border.alpha);
+                // The hover border's alpha as read, over the gradient's own alpha.
+                assert!(same(
+                    c.focus_border,
+                    rgba([0xd9, 0xa3, 0x5b], 238.0 / 255.0 * 0.25)
+                ));
+                assert!(changed[6]);
             }
             _ => {}
         }
-        // Nothing but the key's own token moves.
+        // Nothing but the key's own token moves; the pressed fill takes the hover colour (D73).
         let own = match key {
-            k if k.starts_with("normal-color") => [0, 9].as_slice(),
-            k if k.starts_with("normal-fill") => &[0],
+            k if k.starts_with("normal-color") || k.starts_with("normal-fill") => [0].as_slice(),
             k if k.starts_with("normal-border-width") => &[2],
             k if k.starts_with("normal-border") => &[1],
-            k if k.starts_with("hover-cursor-color") || k.starts_with("hover-cursor-fill") => &[3],
+            "hover-cursor-color" => &[3, 9],
+            k if k.starts_with("hover-cursor-fill") => &[3],
             k if k.starts_with("hover-cursor-border") => &[4],
             k if k.starts_with("focus-color") || k.starts_with("focus-fill") => &[5],
             k if k.starts_with("focus-border") => &[6],
@@ -387,10 +408,8 @@ fn every_malformed_value_takes_the_default_and_never_reaches_the_css() {
     let alphas = ["2", "-0.1", "\"x\"", "\"0.4\"", "nan", "inf", "true"];
     for value in alphas {
         let got = theme(Some(COLORS), Some(&with(SHELL, "normal-fill-alpha", value)));
-        assert_eq!(
-            got.tokens.controls.normal_fill.alpha, DARK.alphas[0],
-            "{value}"
-        );
+        // Omarchy's own 0.04 (D73).
+        assert_eq!(got.tokens.controls.normal_fill.alpha, 0.04, "{value}");
         assert_eq!(got.problems.len(), 1, "{value}");
         assert!(
             got.problems[0].starts_with("shell.toml: `normal-fill-alpha` = "),
@@ -846,17 +865,20 @@ fn a_tooltip_and_the_open_list_s_card_use_only_their_own_tokens() {
     assert!(seen >= 3, "the tooltip's and the card's rules: {seen}");
 }
 
-// The pressed fill (design, D70): a given `pressed-color` at `pressed-fill-alpha`, with the
-// colour's own alpha; without one, `normal-color` at the alpha (decisions log D32, until the owner
-// answers Q-UIX-5), never the hover colour, and no problem line, as Omarchy's template writes
-// none. A colour the reader refuses is named and leaves the normal colour.
+// The pressed fill (design, D70 and D73): a given `pressed-color` at `pressed-fill-alpha`, with
+// the colour's own alpha; without one, the hover colour at the alpha, Omarchy's own fallback (D73,
+// the owner's answer to Q-UIX-5; `normal-color` before, decisions log D32), never the normal
+// colour, and no problem line, as Omarchy's template writes none (K1). A colour the reader refuses
+// is named and leaves the hover colour (K2). Without a hover colour, both are the theme's
+// foreground, under the hover's one line (K3).
 #[test]
 fn a_given_pressed_colour_fills_a_pressed_control() {
     // A hover colour other than the normal one, so the two can't be confused.
     let shell = in_section(SHELL, "controls", "hover-cursor-color", Some("\"#a0b0c0\""));
+    let hover = [0xa0, 0xb0, 0xc0];
     let got = theme(Some(COLORS), Some(&shell));
     assert!(got.problems.is_empty(), "{:?}", got.problems);
-    assert!(same(got.tokens.controls.pressed_fill, rgba(FG.0, 0.22)));
+    assert!(same(got.tokens.controls.pressed_fill, rgba(hover, 0.22)));
     for (value, want) in [
         ("\"#c05040\"", rgba([0xc0, 0x50, 0x40], 0.22)),
         ("\"rgba(c05040cc)\"", rgba([0xc0, 0x50, 0x40], 0.8 * 0.22)),
@@ -870,12 +892,27 @@ fn a_given_pressed_colour_fills_a_pressed_control() {
             got.tokens.controls.pressed_fill
         );
     }
-    let refused = in_section(&shell, "controls", "pressed-color", Some("\"white\""));
-    let got = theme(Some(COLORS), Some(&refused));
-    assert!(same(got.tokens.controls.pressed_fill, rgba(FG.0, 0.22)));
+    for value in ["\"white\"", "\"#12\""] {
+        let refused = in_section(&shell, "controls", "pressed-color", Some(value));
+        let got = theme(Some(COLORS), Some(&refused));
+        assert!(same(got.tokens.controls.pressed_fill, rgba(hover, 0.22)));
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `pressed-color` = {value} isn't accepted; `hover-cursor-color` is used"
+            )]
+        );
+    }
+    let got = theme(
+        Some(COLORS),
+        Some(&in_section(SHELL, "controls", "hover-cursor-color", None)),
+    );
+    let c = got.tokens.controls;
+    assert_eq!(c.hover_fill, rgba(FG.0, 0.08));
+    assert_eq!(c.pressed_fill, rgba(FG.0, 0.22));
     assert_eq!(
         got.problems,
-        ["shell.toml: `pressed-color` = \"white\" isn't accepted; `normal-color` is used"]
+        ["shell.toml: `hover-cursor-color` is missing; the theme's foreground is used"]
     );
 }
 
@@ -1220,8 +1257,9 @@ fn a_light_theme_takes_the_light_defaults_and_gtk_s_light_scheme() {
     assert!(whole.problems.is_empty());
     let got = theme(Some(&without(&colors, "accent")), Some(SHELL));
     assert_eq!(got.tokens.accent, LIGHT.accent);
+    // A control's alpha is Omarchy's own in a light theme too: no palette in it (D73).
     let got = theme(Some(&colors), Some(&without(SHELL, "normal-border-alpha")));
-    assert_eq!(got.tokens.controls.normal_border.alpha, LIGHT.alphas[1]);
+    assert_eq!(got.tokens.controls.normal_border.alpha, 0.4);
 }
 
 #[test]
@@ -1254,37 +1292,80 @@ fn without_colors_toml_the_whole_default_dark_theme() {
     assert!(got.problems[0].starts_with("colors.toml: not TOML ("));
 }
 
+/// Omarchy's own `[controls]`, as its shell draws a theme that gives none (design, D73): the
+/// theme's foreground at Omarchy's alphas, the focus as the hover, 1 px, the selected border
+/// opaque.
+fn omarchy_controls(fg: Rgb) -> Controls {
+    let at = |alpha| Rgba { rgb: fg, alpha };
+    Controls {
+        normal_fill: at(0.04),
+        normal_border: at(0.4),
+        normal_border_width: Widths([1.0; 4]),
+        hover_fill: at(0.08),
+        hover_border: at(0.25),
+        focus_fill: at(0.08),
+        focus_border: at(0.25),
+        selected_fill: at(0.18),
+        selected_border: at(1.0),
+        pressed_fill: at(0.22),
+    }
+}
+
+// D73, K12 and K13: without `[controls]` and `[style]`, or without `shell.toml`, Omarchy's own
+// defaults in the theme's foreground, in a dark theme and a light one alike, under one line, and
+// a chosen toggle without a border; without the file, the tooltip, the list and the picker take
+// their fallbacks too.
 #[test]
-fn without_shell_toml_or_its_controls_the_default_controls_in_the_theme_s_foreground() {
-    let fg = Rgb([0xe4, 0xdc, 0xcb]);
+fn without_shell_toml_or_its_controls_omarchy_s_own_defaults() {
     for (shell, problems) in [
         (
             None,
-            &["shell.toml: missing; the default controls are used"][..],
+            &["shell.toml: missing; Omarchy's own defaults are used"][..],
         ),
         (
             Some("[spacing]\nscale = 1.0\n"),
             &[
-                "shell.toml: no [controls]; the default controls are used",
+                "shell.toml: no [controls]; Omarchy's own defaults are used",
                 "shell.toml: no [tooltip]; its fallbacks are used",
                 "shell.toml: no [popups]; its fallbacks are used",
                 "shell.toml: no [image-picker]; its fallbacks are used",
             ][..],
         ),
     ] {
-        let got = theme(Some(COLORS), shell);
-        assert_eq!(got.tokens.controls, default_controls(fg, &DARK));
-        assert_eq!(got.problems, problems);
-        assert_eq!(got.tokens.radius, 0);
+        for colors in [COLORS.to_owned(), with(COLORS, "mode", "\"light\"")] {
+            let got = theme(Some(&colors), shell);
+            assert_eq!(got.tokens.controls, omarchy_controls(FG));
+            assert_eq!(got.tokens.chosen.toggle_border, rgba(FG.0, 0.0));
+            assert_eq!(got.problems, problems);
+            assert_eq!(got.tokens.radius, 0);
+        }
     }
+    let got = theme(Some(COLORS), Some(&without_section(SHELL, "controls")));
+    assert_eq!(got.tokens.controls, omarchy_controls(FG));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: no [controls]; Omarchy's own defaults are used"]
+    );
     // A line the reader doesn't take, `[controls` without its bracket, is skipped (D71): no
     // "not TOML" line, and the file has no [controls].
     let got = theme(Some(COLORS), Some("[controls"));
-    assert_eq!(got.tokens.controls, default_controls(fg, &DARK));
+    assert_eq!(got.tokens.controls, omarchy_controls(FG));
     assert_eq!(
         got.problems[0],
-        "shell.toml: no [controls]; the default controls are used"
+        "shell.toml: no [controls]; Omarchy's own defaults are used"
     );
+    let t = theme(Some(COLORS), None).tokens;
+    let opaque = |rgb: Rgb| rgba(rgb.0, 1.0);
+    let card = |border| Surface {
+        bg: opaque(BG),
+        fg: FG,
+        border,
+        border_width: Widths([1.0; 4]),
+    };
+    assert_eq!(t.tooltip, card(opaque(FG)));
+    assert_eq!(t.popups, card(opaque(ACCENT)));
+    assert_eq!(t.chosen.pick_selected, opaque(ACCENT));
+    assert_eq!(t.chosen.pick_unselected, rgba(FG.0, 0.28));
 }
 
 // The CSS has no opacity, no transition but `none`, no animation, no colour literal or
@@ -1718,8 +1799,8 @@ fn what_no_form_gives_is_refused_and_named() {
         assert_eq!(
             controls.problems,
             [format!(
-                "shell.toml: `normal-color` = {value} isn't accepted; the default theme's value \
-                 is used"
+                "shell.toml: `normal-color` = {value} isn't accepted; the theme's foreground is \
+                 used"
             )]
         );
         assert_eq!(popups.tokens.popups.bg, rgba(BG.0, 1.0), "{value}");
@@ -1757,7 +1838,7 @@ fn controls_line(key: &str, line: &str) -> String {
 #[test]
 fn the_file_is_read_line_by_line_as_omarchy_s_shell_reads_it() {
     let whole = theme(Some(COLORS), Some(SHELL)).tokens.controls;
-    let missing = "shell.toml: `normal-color` is missing; the default theme's value is used";
+    let missing = "shell.toml: `normal-color` is missing; the theme's foreground is used";
     for line in [
         "normal-color = #123456",
         "normal-color = \"\"",
@@ -1883,12 +1964,9 @@ fn numbers_and_lists_take_omarchy_s_shapes() {
     );
     assert_eq!(
         got.problems,
-        [
-            "shell.toml: `normal-fill-alpha` = \"0.5\" isn't accepted; the default theme's value \
-             is used"
-        ]
+        ["shell.toml: `normal-fill-alpha` = \"0.5\" isn't accepted; Omarchy's 0.04 is used"]
     );
-    assert_eq!(got.tokens.controls.normal_fill.alpha, DARK.alphas[0]);
+    assert_eq!(got.tokens.controls.normal_fill.alpha, 0.04);
     for value in [".5", "+0.5", "1e-1"] {
         let line = format!("normal-fill-alpha = {value}");
         let got = theme(
@@ -1897,13 +1975,10 @@ fn numbers_and_lists_take_omarchy_s_shapes() {
         );
         assert_eq!(
             got.problems,
-            ["shell.toml: `normal-fill-alpha` is missing; the default theme's value is used"],
+            ["shell.toml: `normal-fill-alpha` is missing; Omarchy's 0.04 is used"],
             "{value}"
         );
-        assert_eq!(
-            got.tokens.controls.normal_fill.alpha, DARK.alphas[0],
-            "{value}"
-        );
+        assert_eq!(got.tokens.controls.normal_fill.alpha, 0.04, "{value}");
     }
 }
 
@@ -1918,7 +1993,7 @@ fn sections_marks_and_line_ends_read_as_in_omarchy_s_shell() {
     );
     assert_eq!(
         got.problems,
-        ["shell.toml: no [controls]; the default controls are used"]
+        ["shell.toml: no [controls]; Omarchy's own defaults are used"]
     );
     let whole = theme(Some(COLORS), Some(SHELL));
     for (name, shell) in [
@@ -1939,7 +2014,8 @@ fn sections_marks_and_line_ends_read_as_in_omarchy_s_shell() {
     let got = theme(Some(COLORS), Some(&shell));
     let c = got.tokens.controls;
     assert_eq!(c.normal_fill, rgba([0x12, 0x34, 0x56], 0.5));
-    assert_eq!(c.normal_border, rgba(FG.0, 0.3));
+    // Without `normal-border`, the normal colour (D73).
+    assert_eq!(c.normal_border, rgba([0x12, 0x34, 0x56], 0.3));
 }
 
 /// `SHELL` with `[popups]` `border = value`, then `more`, sections of its own.
@@ -2090,7 +2166,7 @@ fn known_form(line: &str) -> bool {
     if line.chars().any(char::is_control) {
         return false;
     }
-    if rest == "no [controls]; the default controls are used"
+    if rest == "no [controls]; Omarchy's own defaults are used"
         || ["tooltip", "popups", "image-picker"]
             .iter()
             .any(|s| rest == format!("no [{s}]; its fallbacks are used"))
@@ -2193,4 +2269,261 @@ proptest! {
         }
         assert_root_written(&got.tokens.css(), &text);
     }
+}
+
+// D73 (design, Answers decided on 2026-12-07): the `[controls]` keys a theme's own `shell.toml`
+// leaves out or gives badly fall back as Omarchy's shell does, and `[style]`, `[controls]`' old
+// name, is read with it. Every value is made up.
+
+/// Four state colours, distinct from one another and from the theme's foreground.
+const NORMAL: [u8; 3] = [0x10, 0x20, 0x30];
+const HOVER: [u8; 3] = [0x40, 0x50, 0x60];
+const FOCUS: [u8; 3] = [0x70, 0x80, 0x90];
+const SELECTED: [u8; 3] = [0xa0, 0xb0, 0xc0];
+
+/// A `[controls]` colour token, as a test reads it from the tokens.
+type ColourToken = fn(&Controls) -> Rgba;
+
+/// A `[controls]` token's alpha, as a test reads it from the tokens.
+type AlphaToken = fn(&Controls) -> f64;
+
+/// The theme with `SHELL`'s four state colours made distinct, then each of `edits` in
+/// `[controls]`: a key set to its value, or left out.
+fn states(edits: &[(&str, Option<&str>)]) -> Theme {
+    let mut shell = SHELL.to_owned();
+    for (key, [r, g, b]) in [
+        ("normal-color", NORMAL),
+        ("hover-cursor-color", HOVER),
+        ("focus-color", FOCUS),
+        ("selected-color", SELECTED),
+    ] {
+        let value = format!("\"#{r:02x}{g:02x}{b:02x}\"");
+        shell = in_section(&shell, "controls", key, Some(&value));
+    }
+    for (key, value) in edits {
+        shell = in_section(&shell, "controls", key, *value);
+    }
+    theme(Some(COLORS), Some(&shell))
+}
+
+// D73, K11: a missing normal, hover or selected colour is the theme's foreground, named.
+#[test]
+fn a_missing_state_colour_is_the_theme_s_foreground() {
+    let cases: [(&str, ColourToken, Rgba); 3] = [
+        ("normal-color", |c| c.normal_fill, rgba(FG.0, 0.04)),
+        ("hover-cursor-color", |c| c.hover_fill, rgba(FG.0, 0.08)),
+        ("selected-color", |c| c.selected_fill, rgba(FG.0, 0.18)),
+    ];
+    for (key, token, want) in cases {
+        let got = states(&[(key, None)]);
+        assert_eq!(token(&got.tokens.controls), want, "{key}");
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `{key}` is missing; the theme's foreground is used"
+            )]
+        );
+    }
+}
+
+// D73, K4 and K5: a missing focus colour is the hover colour, named; and its words `hover`,
+// `hover-cursor` and `inherit`, quoted or bare, trimmed, in any letter case, are the hover colour
+// too, with no line.
+#[test]
+fn a_missing_focus_colour_or_its_words_are_the_hover_colour() {
+    let got = states(&[("focus-color", None)]);
+    assert_eq!(got.tokens.controls.focus_fill, rgba(HOVER, 0.08));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `focus-color` is missing; `hover-cursor-color` is used"]
+    );
+    for word in [
+        "\"hover\"",
+        "\"Hover-Cursor\"",
+        "\" inherit \"",
+        "hover",
+        "INHERIT",
+    ] {
+        let got = states(&[("focus-color", Some(word))]);
+        assert_eq!(got.problems, Vec::<String>::new(), "{word}");
+        assert_eq!(got.tokens.controls.focus_fill, rgba(HOVER, 0.08), "{word}");
+    }
+    // Any other word is no colour: refused, the hover colour standing in.
+    let got = states(&[("focus-color", Some("\"hovering\""))]);
+    assert_eq!(got.tokens.controls.focus_fill, rgba(HOVER, 0.08));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `focus-color` = \"hovering\" isn't accepted; `hover-cursor-color` is used"]
+    );
+}
+
+// D73, K6 and K7: a missing or refused border colour is its state's colour, at the border's own
+// alpha, named.
+#[test]
+fn a_missing_or_refused_border_is_its_state_s_colour() {
+    let cases: [(&str, &str, ColourToken, Rgba); 4] = [
+        (
+            "normal-border",
+            "`normal-color`",
+            |c| c.normal_border,
+            rgba(NORMAL, 0.4),
+        ),
+        (
+            "hover-cursor-border",
+            "`hover-cursor-color`",
+            |c| c.hover_border,
+            rgba(HOVER, 0.25),
+        ),
+        (
+            "focus-border",
+            "`focus-color`",
+            |c| c.focus_border,
+            rgba(FOCUS, 0.5),
+        ),
+        (
+            "selected-border",
+            "`selected-color`",
+            |c| c.selected_border,
+            rgba(SELECTED, 1.0),
+        ),
+    ];
+    for (key, used, token, want) in cases {
+        let got = states(&[(key, None)]);
+        assert_eq!(token(&got.tokens.controls), want, "{key}");
+        assert_eq!(
+            got.problems,
+            [format!("shell.toml: `{key}` is missing; {used} is used")]
+        );
+        let got = states(&[(key, Some("\"#12\""))]);
+        assert_eq!(token(&got.tokens.controls), want, "{key}");
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `{key}` = \"#12\" isn't accepted; {used} is used"
+            )]
+        );
+    }
+}
+
+// D73, K8 and K10: a missing or refused alpha is Omarchy's own default, named, in a dark theme
+// and a light one alike: no palette in it.
+#[test]
+fn a_missing_or_refused_alpha_is_omarchy_s_own_default() {
+    let cases: [(&str, f64, &str, AlphaToken); 7] = [
+        ("normal-fill-alpha", 0.04, "Omarchy's 0.04", |c| {
+            c.normal_fill.alpha
+        }),
+        ("normal-border-alpha", 0.4, "Omarchy's 0.4", |c| {
+            c.normal_border.alpha
+        }),
+        ("hover-cursor-fill-alpha", 0.08, "Omarchy's 0.08", |c| {
+            c.hover_fill.alpha
+        }),
+        ("hover-cursor-border-alpha", 0.25, "Omarchy's 0.25", |c| {
+            c.hover_border.alpha
+        }),
+        ("selected-fill-alpha", 0.18, "Omarchy's 0.18", |c| {
+            c.selected_fill.alpha
+        }),
+        ("selected-border-alpha", 1.0, "Omarchy's 1.0", |c| {
+            c.selected_border.alpha
+        }),
+        ("pressed-fill-alpha", 0.22, "Omarchy's 0.22", |c| {
+            c.pressed_fill.alpha
+        }),
+    ];
+    let light = with(COLORS, "mode", "\"light\"");
+    for (key, default, used, token) in cases {
+        for colors in [COLORS, light.as_str()] {
+            let got = theme(
+                Some(colors),
+                Some(&in_section(SHELL, "controls", key, None)),
+            );
+            assert_eq!(token(&got.tokens.controls), default, "{key}");
+            assert_eq!(
+                got.problems,
+                [format!("shell.toml: `{key}` is missing; {used} is used")]
+            );
+            for value in ["1.5", "\"0.5\""] {
+                let got = theme(
+                    Some(colors),
+                    Some(&in_section(SHELL, "controls", key, Some(value))),
+                );
+                assert_eq!(token(&got.tokens.controls), default, "{key} = {value}");
+                assert_eq!(
+                    got.problems,
+                    [format!(
+                        "shell.toml: `{key}` = {value} isn't accepted; {used} is used"
+                    )]
+                );
+            }
+        }
+    }
+}
+
+// D73, K9: a missing focus alpha is the hover one as read, named; and when that is missing too,
+// the hover one's own default.
+#[test]
+fn a_missing_focus_alpha_is_the_hover_one() {
+    // The gradient `SHELL` gives `focus-border`: its first colour, at its own alpha.
+    let gradient = |alpha: f64| rgba([0xd9, 0xa3, 0x5b], 238.0 / 255.0 * alpha);
+    let shell = in_section(SHELL, "controls", "hover-cursor-fill-alpha", Some("0.3"));
+    let shell = in_section(&shell, "controls", "hover-cursor-border-alpha", Some("0.6"));
+    let shell = in_section(&shell, "controls", "focus-fill-alpha", None);
+    let shell = in_section(&shell, "controls", "focus-border-alpha", None);
+    let got = theme(Some(COLORS), Some(&shell));
+    let c = got.tokens.controls;
+    assert_eq!(c.focus_fill, rgba(FG.0, 0.3));
+    assert!(same(c.focus_border, gradient(0.6)), "{c:?}");
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `focus-fill-alpha` is missing; `hover-cursor-fill-alpha` is used",
+            "shell.toml: `focus-border-alpha` is missing; `hover-cursor-border-alpha` is used",
+        ]
+    );
+    let shell = in_section(&shell, "controls", "hover-cursor-fill-alpha", None);
+    let shell = in_section(&shell, "controls", "hover-cursor-border-alpha", None);
+    let got = theme(Some(COLORS), Some(&shell));
+    let c = got.tokens.controls;
+    assert_eq!(c.focus_fill, rgba(FG.0, 0.08));
+    assert!(same(c.focus_border, gradient(0.25)), "{c:?}");
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `hover-cursor-fill-alpha` is missing; Omarchy's 0.08 is used",
+            "shell.toml: `hover-cursor-border-alpha` is missing; Omarchy's 0.25 is used",
+            "shell.toml: `focus-fill-alpha` is missing; `hover-cursor-fill-alpha` is used",
+            "shell.toml: `focus-border-alpha` is missing; `hover-cursor-border-alpha` is used",
+        ]
+    );
+}
+
+// D73, K14: `[style]`, `[controls]`' old name, is read with it: alone, with no "no [controls]"
+// line; where both give a key, the one whose `section.key` first appears later in the file, with
+// its own last value; and a chain of references starts at the key it is read from.
+#[test]
+fn style_is_read_with_controls() {
+    let whole = theme(Some(COLORS), Some(SHELL));
+    let got = theme(Some(COLORS), Some(&SHELL.replace("[controls]", "[style]")));
+    assert_eq!(got, whole);
+    let normal_fill = |shell: &str| {
+        let got = theme(Some(COLORS), Some(shell));
+        assert_eq!(got.problems, Vec::<String>::new(), "{shell}");
+        got.tokens.controls.normal_fill
+    };
+    let style = "[style]\nnormal-color = \"#123456\"\n";
+    assert_eq!(
+        normal_fill(&format!("{SHELL}\n{style}")),
+        rgba([0x12, 0x34, 0x56], 0.04)
+    );
+    assert_eq!(normal_fill(&format!("{style}{SHELL}")), rgba(FG.0, 0.04));
+    // `[controls]` `k = a`, `[style]` `k = b`, `[controls]` again with `k = c` (SHELL's): `b`.
+    let three = format!(
+        "[controls]\nnormal-color = \"#aaaaaa\"\n[style]\nnormal-color = \"#bbbbbb\"\n{SHELL}"
+    );
+    assert_eq!(normal_fill(&three), rgba([0xbb; 3], 0.04));
+    // `[style]`'s key names `[controls]`' own, which is no loop.
+    let named = format!("{SHELL}\n[style]\nnormal-color = \"controls.normal-color\"\n");
+    assert_eq!(normal_fill(&named), rgba(FG.0, 0.04));
 }
