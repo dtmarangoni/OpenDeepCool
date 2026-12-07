@@ -24,6 +24,13 @@ I found no Critical or High issue. I found two Medium ones and twelve Low ones (
 
 Every password-free check passes. The workspace has 770 tests, against 765 after Sub-phase 4. The package test passed on the final commit, 27 of 27, namcap's new check included.
 
+**Sub-phase 9 follow-up (2026-12-07).** The owner answered both questions "all as recommended" (plan D14, 2026-12-04), and both are done. The uninstall and `odc-dev teardown` give the cooler's node back to root before the group goes (ARL-02, `bc8672e` and `aaf801b`). The Decisions Log cites the Arch Wiki's note on keeping a removed package's account, with the mitigation (ARL-09, `7bab9cc`). I found two more issues, both in the package test, and fixed both:
+
+- it left the packages pacman downloaded for its root in `/tmp`, hundreds of files and megabytes of memory a run (ARL-15, Medium, the orchestrator's outstanding issue 7, `a9ee8b3`);
+- its root step trusted `pacstrap -N`'s exit status, which is 0 even when pacstrap fails (ARL-16, Low, `b2d5d00`). My first fix also read a package scriptlet's own error line, and failed a good root; the package test caught it, and `78cdac7` corrects it.
+
+The workspace has 803 tests, against 795 at the start. The package test passed on the last commit that touches it, `78cdac7`, 27 of 27. No run of it left a new file in `/tmp`.
+
 ## 2. Review scope
 
 - **The PKGBUILD and its files** (`packaging/arch/`): every variable and function against PKGBUILD(5), the PKGBUILD article, Arch's package guidelines and the Rust package guidelines; makepkg.conf's flags; the dependency lists; `.SRCINFO`; the `.install` scriptlets; the pacman hook (alpm-hooks(5)); the package sources' license. namcap on the PKGBUILD and on the package the Phase 11a sign-off exported to `target/candidate/`; shellcheck on the scriptlets.
@@ -163,6 +170,44 @@ None.
 - **Not verified end to end:** no real uninstall ran (a system change). The package test runs in a chroot, where no udev runs and the host's devices aren't touched, so it can't show this. The evidence is udev's source and the kernel's `uevent` on this PC.
 - **Recommendation:** in `post_remove`, outside a chroot and before the account goes, give each hidraw node of the cooler (`3633:000c`) whose group is still `opendeepcool` back to root and take the group's read and write away: the kernel's own `root:root 0600`, the state before the install, as `_odc_power_counters` does for the counters. Only a node whose group is still OpenDeepCool's is touched, so an administrator's own rule for the cooler stays. Do the same in `odc-dev teardown`. Test it with a scriptlet test over a fake device tree, and check it at the next real uninstall (Phase 13's fresh install before the beta) with `stat` on the node. Alternatively, keep the behaviour and say in the three documents that the node keeps the number until the cooler is plugged in again or the PC restarts.
 - **Done:** not changed. It changes what the uninstall does, which the owner specified (rule 7; PRD, Uninstall), and the proof the brief asks for, a test that fails first, needs a real uninstall. A question for the owner (section 10).
+- **Done (Sub-phase 9, 2026-12-07):** fixed in `bc8672e` (the uninstall) and `aaf801b` (`odc-dev teardown`), as the owner answered: "all as recommended" (plan D14, Q9, 2026-12-04).
+  - **The uninstall:** `post_remove` gives each of the cooler's hidraw nodes whose group is still `opendeepcool` back to the kernel's `root:root 0600`. It does so after the power counters and before the state folder, the account and the group go, and never in a chroot, as `_odc_power_counters` does.
+    - It finds the nodes as the udev rule does: each `/sys/class/hidraw/hidrawN` whose device, or a parent of it, has `idVendor` 3633 and `idProduct` 000c on the same device (udev(7), `ATTRS`). The node is `/dev/hidrawN` by that name, never found by an index.
+    - A node that an administrator's own rule gave another group stays as it is.
+  - **The teardown:** `odc-dev teardown` does the same before its manifest's removals, comparing each node's group number with the group's, read before the group goes. It does so only when its manifest lists the group, the dev setup's own. The test access (`setup --test-access`) leaves the nodes: there the group is the package's, and it stays.
+  - **Tests:** a scriptlet test runs `post_remove` over a fake device tree, with the system's commands stubbed (`crates/odc-service/tests/packaging/scriptlets.rs`). The tree holds seven nodes:
+    - two of the cooler's in the group, one of them behind a hub;
+    - one of the cooler's in an administrator's group;
+    - one of the cooler's whose node is gone;
+    - another product of the same vendor, the same product number from another vendor, and another device.
+
+    Outside a chroot, the removal resets exactly the two, after the counters and before `rm`, `userdel` and `groupdel`; in a chroot it touches no device. `odc-dev`'s own test checks the same cases, plus a group with another number, a missing group and the test access's manifest. The test kit now lays a USB HID node out as the kernel does (`FakeTree::usb_hid`), and `odc-device`'s own lookup finds the cooler in it. Before each change, its test failed: the removal gave back only the counters before the folder, the account and the group went, and the teardown found no node to reset.
+  - **Documents:** the PRD's System Footprint (the udev rule's row and the dev rule's), `packaging/FILES.md` and the README now say what happens. udev keeps a node's group and mode once no rule sets them, so the removal gives the node back itself.
+  - **Evidence, read again today** rather than taken from the first reading:
+    - systemd's `update_devnode()` and `udev_node_apply_permissions_impl()` on `main`, as quoted above (`apply_gid = gid_is_valid(gid) && stats.st_gid != gid`; otherwise "Preserve permissions");
+    - the kernel's `devtmpfs_create_node()`, which gives a node root's user and group, and mode 0600 when its class names none; the hidraw class names only itself (`drivers/base/devtmpfs.c`, `drivers/hid/hidraw.c`, on `master`).
+  - **Deferred:** a real uninstall checks it in Phase 13, at the fresh install before the beta (`stat` on the node after `pacman -R`). A real `odc-dev teardown` waits for a PC with the dev setup installed. Both are system changes, not run here.
+
+#### ARL-15: The package test left pacman's downloads in `/tmp` (Sub-phase 9, 2026-12-07)
+
+- **Evidence:** the orchestrator's outstanding issue 7 (2026-12-04).
+  - After one package test, `/tmp` held 436 more files: 218 packages and their signatures, 255 MB of the PC's memory, since `/tmp` is a tmpfs. All were written while `pacstrap -N -c` built the root.
+  - A second run left 538 more (482 MB).
+  - It has happened since Phase 11 Task 5, while AGENTS.md says the test "changes nothing on the PC".
+- **The cause, read today in pacman's source** (`lib/libalpm/util.c`, `_alpm_filecache_setup()`):
+  - libalpm downloads into the first cache folder in its list that exists, or can be made, and that it can write.
+  - When there is none, it adds `/tmp` and warns "couldn't find or create package cache, using %s instead". Its `TMPDIR` branch takes that folder only when `stat()` fails, so it is always `/tmp`.
+  - With `-c`, pacstrap gives pacman no `--cachedir`, so the list is the host configuration's (`/usr/bin/pacstrap`, arch-install-scripts 31): the host's cache. That cache belongs to root, whom the user namespace doesn't map, so pacman can't write it.
+- **Fix:** `a9ee8b3`.
+  - The test writes its own pacman configuration beside the root, and pacstrap gets it with `-C`. It is an `[options]` section listing a cache of the run's own (`<work>/cache/`) first and the host's cache folders next, as `pacman-conf CacheDir` names them, then the host's configuration as it is.
+  - pacman.conf(5): cache folders "are tried in the order they are listed in the config file", and a package found in none "will be downloaded to the first cache directory with write access". So pacman reads what the host has already, and downloads the rest into the run's cache, even where the host's would be writable.
+  - pacman adds each `CacheDir` line to its list, and takes its default only when none is listed (`src/pacman/conf.c`). The unit test below shows that a second `[options]` section is read with the first.
+  - Before pacstrap runs, `pacman-conf` must read the run's cache first from the file. After it, the step fails on libalpm's warning.
+  - The cleanup removes the cache with the root, and a killed run's goes at the next run's start, as its root does.
+  - pacman splits a `CacheDir` value at spaces, so a work folder whose path has a blank is refused.
+  - The root step's note counts the packages downloaded into the run's cache.
+- **Tests:** a unit test writes such a configuration around a made-up host's, which lists a cache of its own, and has `pacman-conf` read it back: the run's cache, the host's default, the host's own, in that order. Another refuses a cache path with a space, a tab or a newline.
+- **Proof:** the package test on `a9ee8b3` passed, 27 of 27. Its root step downloaded 269 of the root's 331 packages into the run's own cache. `/tmp` held no package file before or after the run (0 and 0), and no new entry at all: only two of the desktop session's own were gone. The runs on `b2d5d00` (section 9) and `78cdac7` left no new entry either, and the one on `78cdac7` again downloaded 269 packages into its own cache.
 
 ### Low
 
@@ -204,6 +249,11 @@ None.
 - **Evidence:** the Arch Wiki, Users and groups: "A later removal of a package does not remove the automatically created user/group (UID/GID) again. This is intentional because any files created during its usage would otherwise be left orphaned as a potential security risk." The PRD's Decisions Log, "Packaging guidelines": "Arch's guidelines are silent on deleting the account and the saved data at uninstall, so that decision (2026-10-24) stands" (`opendeepcool-lp360.prd.md:653`). The package deletes both (`post_remove`), the owner's decision.
 - **The mitigation in place:** `post_remove` removes `/var/lib/opendeepcool` before `userdel` ("Files first, then the account", `opendeepcool.install:95–96`), and the account can leave no other file: `ProtectSystem=strict` makes everything read-only but the state directory and the API file systems, `PrivateTmp=yes` gives the units their own temporary folders, removed when they stop, and `RemoveIPC=yes` removes the account's shared memory and queues when the last unit stops (systemd.exec(5)); `pre_remove` stops the service. The one thing left behind is ARL-02's device node.
 - **Recommendation:** keep the decision; the wiki's risk is covered. But the Decisions Log's premise should name the wiki's note and the mitigation instead of "silent". A question for the owner (section 10).
+- **Done (Sub-phase 9, 2026-12-07):** fixed in `7bab9cc`, as the owner answered: keep deleting the account and the group, the decision of 2026-10-24 (plan D14, Q10).
+  - The Decisions Log's row "Packaging guidelines" no longer says Arch's guidelines are silent. It cites the wiki's note ([Users and groups, Group list](https://wiki.archlinux.org/title/Users_and_groups#Group_list), read 2026-12-07).
+  - It also gives the mitigation: the state folder goes before the account; the units' sandbox (`ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `RemoveIPC=yes`) lets the account keep nothing else; and since ARL-02's fix, the cooler's node goes back to root before the group goes.
+  - FILES.md and the README make no such claim.
+  - The Phase 11 solution review repeats the old premise in its list of the owner's decisions (`phase-11-packaging-final-validation.review.md:360`). It is history and stays as it is.
 
 #### ARL-10: The build flags, LTO and codegen units: judged, left
 
@@ -229,6 +279,20 @@ None.
 
 - **Evidence:** the dev service's drop-in sets `StateDirectoryMode=0750` (`tools/dev/opendeepcool-dev.conf:9`), and so does the parity run's drop-in in `/run` (`crates/odc-e2e/src/dev_interface.rs`, `DEV_LINES`), so the tests can read the frame recording. The dev GPU-rank drop-in names no mode (`tools/dev/opendeepcool-gpu-rank-dev.conf`), so since `a5b4e3f` each run of the helper sets 0700. The helper runs only while no ranking exists and before the service (`Before=`), so the service's start sets 0750 last; only a helper started by hand while the dev service runs would leave 0700 until the next restart.
 - **Recommendation:** none; development only, and consistent in the normal order. A note for the code review.
+
+#### ARL-16: `pacstrap -N` exits 0 when it fails, and the root step trusted its status (Sub-phase 9, 2026-12-07)
+
+- **Evidence:**
+  - In unshare mode, pacstrap does its work in a child `bash` (`$mount_unshare bash -c "$(declare_all); pacstrap"`). Then it removes its copy of the configuration (`rm "$tmpfile"`), the script's last command, whose status becomes pacstrap's (`/usr/bin/pacstrap`, arch-install-scripts 31).
+  - I ran `pacstrap -N -c` rootless in a scratch folder, with a configuration that lists no repository. It printed "error: no usable package repositories configured." and "==> ERROR: Failed to install packages to new root", and exited 0.
+  - `arch-chroot -N` ends with its unshare command, so it keeps the command's status.
+- **Effect:** a root that failed to build, with a mirror down or the network gone, passed the root step. The run then failed at a later step, for a reason that doesn't name the cause. The run as a whole still failed: no false pass.
+- **Fix:** `b2d5d00`, corrected in `78cdac7`.
+  - The root step also fails on pacstrap's own error line, `==> ERROR:`, which pacstrap prints only through `die`, just before it exits, and gives the last lines of its error output.
+  - `b2d5d00` read both outputs, and the package test on it failed at its root step, on a root pacstrap had built well (`/tmp` held no new file after that run either). pacman passes a package's scriptlet lines on to its standard output, and in every rootless root the keyring's scriptlet prints its own "==> ERROR: There is no secret key available to sign with.", because `pacman-key` finds no secret key there, while pacstrap goes on. A rootless `pacstrap -N -c` of `archlinux-keyring` alone, under `target/`, showed the two outputs apart: that line on the standard output; pacstrap's own errors and pacman's warnings, the fallback's among them, on the error output (pacstrap: `error() { out "==> ERROR:" "$@"; } >&2`).
+  - `78cdac7` reads only the error output, for both pacstrap's error and libalpm's fallback.
+  - **Tests:** unit tests hold both outputs apart, verbatim from these rootless runs, with a made-up root path. A good root with the keyring's line passes; the failed pacstrap fails; libalpm's fallback to `/tmp` fails (its warning as libalpm writes it, with pacman's prefix).
+  - **Before each change**, a test failed. At `a9ee8b3` the failed pacstrap's test failed, since the step read only the fallback's warning. At `b2d5d00` the good root's test failed, since the step read both outputs.
 
 ## 6. Evidence
 
@@ -258,6 +322,11 @@ None.
 | LTO, one codegen unit | smaller, slightly faster programs, longer builds | Not now; measure in Phase 13 (ARL-10) |
 | `systemd>=257` | the units' oldest systemd | Not now (ARL-12) |
 
+(Sub-phase 9, 2026-12-07.) The owner answered questions 1 and 2 "all as recommended" (plan D14). ARL-02 is done in `bc8672e` and `aaf801b`, and ARL-09 in `7bab9cc`. Two improvements were added:
+
+- the package test's own pacman cache (ARL-15, `a9ee8b3`), which keeps the test's promise to change nothing on the PC;
+- its reading of pacstrap's own error (ARL-16, `b2d5d00` and `78cdac7`), so that a failed root build fails where it happens.
+
 ## 8. Changes actually implemented
 
 1. **graphene** (`caf3e9b`): `packaging/arch/PKGBUILD` (`depends`), `packaging/arch/.SRCINFO`.
@@ -269,6 +338,24 @@ None.
 7. **The launcher entry and the icon** (`c6fe535`): `crates/odc-e2e/tests/arch_tools.rs`, `.github/workflows/ci.yml`.
 
 **What changed in behaviour:** the package depends on `graphene` and, for its tests, on `libxml2` and `util-linux`, which every Arch system has; the package test installs namcap in its root and runs one more check; the Arch tools test checks two more files. No unit, rule, policy, installed path or program changed, and the scriptlets run the same commands. No frame, D-Bus name, method, error or state key, settings key, polkit action or pixel changed.
+
+**Sub-phase 9 follow-up (2026-12-07):**
+
+8. **The cooler's node at the uninstall** (`bc8672e`):
+   - `packaging/arch/opendeepcool.install`: `_odc_sys` and `_odc_dev`, the device trees, which the tests point at fake ones; `_odc_lp360`; `_odc_cooler_nodes`, which `post_remove` calls after the counters;
+   - `crates/odc-service/tests/packaging/main.rs` (`post_remove_runs`), `scriptlets.rs` (the test) and `pkgbuild.rs` (the two new functions in the list of what the scriptlets may run);
+   - `crates/odc-testkit/src/fake_tree.rs` (`usb_hid`) and `crates/odc-testkit/tests/sysfs_usb.rs` (its layout, which `odc-device`'s lookup finds);
+   - `packaging/FILES.md`, the PRD's System Footprint and the README.
+9. **The cooler's node at the teardown** (`aaf801b`): `tools/dev/src/system.rs` (`lp360_nodes`); `tools/dev/src/install.rs` (`nodes_to_reset`, the reset in `remove_root` before the manifest's removals, a test); the PRD's dev rule row.
+10. **The account's decision** (`7bab9cc`): the PRD's Decisions Log, "Packaging guidelines".
+11. **The package test's own cache** (`a9ee8b3`): `crates/odc-pkg-test/src/root.rs` (`Root::cache`, `pacman_config`, `pacman_conf`, `cache_dirs`, the fallback check, two tests); `run.rs` (the root step's note); `main.rs` (its description).
+12. **pacstrap's error** (`b2d5d00`, corrected in `78cdac7`): `crates/odc-pkg-test/src/root.rs` (`pacstrap_said`, three tests).
+
+**What changed in behaviour (Sub-phase 9):**
+
+- Outside a chroot, the uninstall now runs `chown` and `chmod` on each of the cooler's hidraw nodes still in the group, and `odc-dev teardown` does the same for the dev group.
+- The package test downloads into its own folder, and fails on libalpm's fallback and on pacstrap's own error.
+- No unit, rule, policy, installed path or program changed. No frame, D-Bus name, method, error or state key, settings key, polkit action or pixel changed.
 
 ## 9. Tests and validation results
 
@@ -301,6 +388,37 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, 
 - to the sign-off's CI run: the new Arch tools test in CI's container, with `desktop-file-utils` named, and RST-03's `--all-features` lint;
 - to the next real uninstall (Phase 13's fresh install, before the beta): ARL-02's node, with `stat` on it after `pacman -R`.
 
+**Sub-phase 9 follow-up (2026-12-07).** All on this PC, one at a time, with heavy commands never in parallel. The guard ran build, the whole test suite, clippy with `--all-features`, fmt, the documentation with warnings as errors and the udev rules check at each commit that runs its Rust checks.
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace` at the start (`f8318af`) | 795 passed, 0 failed, 6 ignored, 119 suites, as the brief gave them |
+| `cargo test --workspace`, by hand before each code commit and through the guard | 797 after `bc8672e`, 798 after `aaf801b`, 800 after `a9ee8b3`, 803 after `b2d5d00` and after `78cdac7`; each 0 failed, 6 ignored, 119 suites |
+| The suites I changed | the packaging tests 21 of 21 (one new); `odc-dev` 10, 2 and 3 (one new); the test kit's `sysfs_usb` 3 (one new); `odc-pkg-test` 16 (five new) |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed, through the guard at each commit, and by hand for `odc-testkit`, `odc-service`, `odc-dev` and `odc-pkg-test` |
+| `cargo fmt --all --check` | Passed |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items`, on `78cdac7` | Both passed |
+| `udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules` | 2 of 2, by hand and through the guard |
+| `cargo run -p odc-e2e -- --only package --require container` on `a9ee8b3`, clean tree | Passed, 27 of 27, container real. The root: 331 packages, 269 of them downloaded into the run's own cache |
+| The same on `b2d5d00` | Failed at its root step, the fourth check: ARL-16's first fix read the keyring scriptlet's line (section 5). The run's last checks passed: the host's power counters as they were, the root removed |
+| The same on `78cdac7`, clean tree, after the last commit that touches the package test | Passed, 27 of 27, container real, about ten minutes. The root: 331 packages, 269 downloaded into the run's cache. namcap: no error, and 10 warnings, each explained. Two builds alike byte for byte; the GitHub way differs only in `.BUILDINFO` and `.MTREE`; the upgrade; the signed tags; the root as pacstrap left it; the host's power counters as they were |
+| `/tmp`, counted with `ls /tmp \| grep -c 'pkg.tar.zst'` before and after each of the three runs | 0 and 0 each time, and no entry of any kind new after any run, so I removed nothing. Over the whole session two empty folders appeared, `proc-macro-srv…`: they were made by the editor's rust-analyzer (its proc-macro servers, still running), not by a test, so they stay |
+| `coredumpctl list` before and after | No new entry; the last is still the one of 2026-12-02 |
+| shellcheck 0.11.0 on `opendeepcool.install` | Exit 0, nothing. With `-o all`: SC2250 (26) and SC2249 (1), style, and three SC2312 notes on `$(cat …)` and `$(stat …)`, whose status is dropped on purpose: a missing attribute or node means "not the cooler's". At `f8318af`, SC2250 (15) and SC2249 (1) |
+| `namcap PKGBUILD` | No output; `-i`: the Contributor note only |
+| `cargo deny check` | advisories, bans, licenses and sources ok |
+| `cargo run -p odc-guard -- history` | Passed: 520 commits checked, 0 binary files in the tree |
+| The new tests against the old code | The scriptlet test and `odc-dev`'s failed before ARL-02's changes; the failed pacstrap's test failed at `a9ee8b3`; the good root's test failed when the step read both outputs, as `b2d5d00` did |
+| Two rootless pacstrap probes | `pacstrap -N -c` with no repository, in the scratch folder: exit 0 after "==> ERROR: Failed to install packages to new root". `pacstrap -N -c` of `archlinux-keyring` alone, under `target/`: exit 0, the keyring's "==> ERROR:" on the standard output, pacman's warnings and errors on the error output. I removed both roots afterwards, inside the same user namespace |
+
+**Not run (Sub-phase 9), and why:** layer 2, the bindings check, the weston tests, `--only app`, `--only gpu-rank` and `--only sensors`. None of my changes touches `odc-protocol`, `odc-render`, the GPU helper's structures, `odc-app`, `odc-ui-e2e`, `odc-gpu-rank` or `odc-sensors`. `odc-device` is untouched too: `FakeTree::usb_hid` is in the test kit, and its test only calls the device crate's lookup over a fake tree.
+
+**Deferred (Sub-phase 9):**
+
+- to Phase 13's fresh install, before the beta: a real `pacman -R`, then `stat` on the cooler's node (`root:root`, mode 0600 expected);
+- a real `odc-dev teardown` with ARL-02's change, on a PC with the dev setup installed (a system change);
+- to Sub-phase 10: nothing new. `--only device`, `display`, `service`, `music` and `app_real` test nothing I changed. The final package installed with `pkexec pacman -U` carries the new `post_remove`, whose removal is Phase 13's.
+
 ## 10. Remaining concerns and recommendations
 
 - ARL-02 is the one gap in rule 7 I found; it waits for the owner.
@@ -308,7 +426,15 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, 
 - Phase 13's first release must fill `validpgpkeys` and the checksum before the tag is announced (SEC-13); the package test's signed-tag checks already cover the mechanism.
 - For the code reviewer (Sub-phase 8): the namcap check's explained list must follow the PKGBUILD's `depends`; a unit test keeps every explained dependency within it, and a new run-time dependency fails the check until it is explained. ARL-14's dev-only order.
 
+**Sub-phase 9 follow-up (2026-12-07):**
+
+- Both questions are answered (plan D14) and done. ARL-02's real check waits for Phase 13's uninstall: after `pacman -R`, `stat` on the cooler's node should show `root:root` and mode 0600.
+- pacstrap's copy of the configuration, `/tmp/pacman.conf.XXXX`, stays only if pacstrap itself is killed: in `-N` mode its last command removes it, whether or not the install failed. A killed package test also leaves its work folder under `target/`, which the next run's start removes, as before.
+- ARL-15 and ARL-16 come from pacman and arch-install-scripts: libalpm's `TMPDIR` test, and pacstrap's status in `-N` mode. I didn't check whether either is reported upstream (**unverified**); the package test no longer depends on either.
+
 ### Questions for the owner
+
+(Sub-phase 9, 2026-12-07.) Both questions below are answered: "all as recommended" (plan D14, 2026-12-04), and both are done (ARL-02, ARL-09). The follow-up has no new question.
 
 1. **ARL-02, the cooler's node after the uninstall.** udev keeps a node's group when no rule sets one, so after `pacman -R` the cooler's node keeps the deleted group's number, mode 0660, until the cooler is plugged in again or the PC restarts; the PRD, FILES.md and the README say the uninstall undoes it at once. Should `post_remove` (and `odc-dev teardown`) give the node back to root itself, as they do for the power counters, touching only a node whose group is still OpenDeepCool's? **Recommendation:** yes, with a scriptlet test, checked at the next real uninstall. Otherwise the three documents should say the node keeps the number until the cooler is plugged in again or the PC restarts.
 2. **ARL-09, the account at uninstall.** The Arch Wiki, Users and groups, says package removal keeps a system account on purpose, because files it made would be left owned by a number a later account may get. OpenDeepCool deletes it (owner, 2026-10-24), and the Decisions Log says Arch's guidelines are silent on it. **Recommendation:** keep deleting it, since the state folder goes first and the sandbox lets the account write nothing else (ARL-02 aside); correct the Decisions Log row to name the wiki's note and this mitigation.
@@ -320,6 +446,11 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, 
 - `.github/workflows/ci.yml` (ARL-05): one package in the test job's install line, for the new check.
 - `AGENTS.md`, Commands (ARL-01): a few words in the description of `--only package`, as the rule "When a rule or command changes, update this file in the same commit" asks; no rule changed.
 - Nothing of the units' hardening, the program code, the app or the Rust idiom was changed.
+- (Sub-phase 9, 2026-12-07.)
+  - `crates/odc-testkit/` (`FakeTree::usb_hid` and its test): the scriptlet's test needs a USB HID node laid out as the kernel does. Nothing else in the test kit changed.
+  - `tools/dev/` (the teardown) and the README: plan D14's Q9 names them.
+  - `crates/odc-pkg-test/` (ARL-15, ARL-16): the package test is the packaging's own test.
+  - No product program, unit, rule or policy changed.
 
 ## 11. Git commit information
 
@@ -333,6 +464,13 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, 
 | `559b24e` | docs: Phase 12 Arch, the removal script says what systemctl's -q leaves out |
 | `c6fe535` | test: Phase 12 Arch, the launcher entry and the icon pass their specifications' checkers |
 | This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 Arch Linux review, the report of Sub-phase 5 |
+| `bc8672e` (Sub-phase 9, 2026-12-07) | fix: Phase 12 Arch, the uninstall gives the cooler's device node back to root before the group goes |
+| `aaf801b` (Sub-phase 9) | fix: Phase 12 Arch, odc-dev teardown gives the cooler's device node back to root before the group goes |
+| `7bab9cc` (Sub-phase 9) | docs: Phase 12 Arch, the packaging decision cites the Arch Wiki on keeping a removed package's account |
+| `a9ee8b3` (Sub-phase 9) | fix: Phase 12 Arch, the package test downloads into its own cache, never into /tmp |
+| `b2d5d00` (Sub-phase 9) | fix: Phase 12 Arch, the package test's root step fails when pacstrap fails |
+| `78cdac7` (Sub-phase 9) | fix: Phase 12 Arch, the root step reads only pacstrap's error output for its failure |
+| This follow-up's own commit (Sub-phase 9; the tracking file lists it) | docs: Phase 12 Arch Linux review, the Sub-phase 9 follow-up for Q9, Q10 and the package test's /tmp leftovers |
 
 ## 12. Official documentation and technical references
 
@@ -359,3 +497,26 @@ All read on 2026-11-26. The local manual pages are those of the installed packag
 - The Rust Unstable Book, `cf-protection`, <https://doc.rust-lang.org/unstable-book/compiler-flags/cf-protection.html>.
 - namcap 3.6.0's source as installed: `Namcap/rules/elffiles.py` (`elfnoshstk`, `enable = False`), `namcap.py` (no exit status for findings), the `namcap` wrapper, `/usr/share/namcap/namcap-tags`.
 - **Unverified:** ARL-02's effect on a real uninstall (no uninstall ran); whether a gtk4 without graphene will ever exist (ARL-03's risk is a guideline's, not an observed break); the package's `check()` inside devtools' own chroot, which only the package test's root stands in for.
+
+**Sub-phase 9 follow-up: all read on 2026-12-07.** The local manual pages and scripts are those of the installed packages: pacman 7.1.0, arch-install-scripts 31, systemd 262, coreutils 9.12, shellcheck 0.11.0, namcap 3.6.0.
+
+- The Arch Wiki, Users and groups, the "Group list" section, <https://wiki.archlinux.org/title/Users_and_groups#Group_list>: "A later removal of a package does not remove the automatically created user/group (UID/GID) again. This is intentional because any files created during its usage would otherwise be left orphaned as a potential security risk." (ARL-09).
+- systemd's source on `main`, read again for ARL-02: <https://raw.githubusercontent.com/systemd/systemd/main/src/udev/udev-event.c> (`update_devnode()`) and <https://raw.githubusercontent.com/systemd/systemd/main/src/udev/udev-node.c> (`udev_node_apply_permissions_impl()`: `apply_gid = gid_is_valid(gid) && stats.st_gid != gid`, the mode alike, otherwise "Preserve permissions").
+- Linux's source on `master`:
+  - <https://raw.githubusercontent.com/torvalds/linux/master/drivers/base/devtmpfs.c>: `devtmpfs_create_node()` sets `GLOBAL_ROOT_UID` and `GLOBAL_ROOT_GID`, and mode 0600 when the device's class gives none;
+  - <https://raw.githubusercontent.com/torvalds/linux/master/drivers/hid/hidraw.c>: `hidraw_class` has a name and no `devnode`.
+- udev(7), systemd 262, local: `ATTRS{}` "Search the devpath upwards for a device with matching sysfs attribute values. If multiple ATTRS matches are specified, all of them must match on the same device", and trailing whitespace in the values is ignored.
+- systemd.exec(5), systemd 262, local: `ProtectSystem=strict`, `ProtectHome=`, `PrivateTmp=` and `RemoveIPC=`, for ARL-09's mitigation.
+- stat(1), coreutils 9.12, local: `%G`, the group's name.
+- pacman's source on its default branch, `master`:
+  - <https://gitlab.archlinux.org/pacman/pacman/-/raw/master/lib/libalpm/util.c>: `_alpm_filecache_setup()` (the first cache folder that exists, or can be made, and can be written; otherwise `/tmp` with the warning; the `TMPDIR` test), `_alpm_filecache_find()` (every cache folder searched), `_alpm_download_dir_setup()`;
+  - <https://gitlab.archlinux.org/pacman/pacman/-/raw/master/src/pacman/conf.c> (`setrepeatingoption()`, which splits a value at spaces and adds each; the `CacheDir` default only when none is set);
+  - <https://gitlab.archlinux.org/pacman/pacman/-/raw/master/lib/libalpm/dload.c> (the downloads) and <https://gitlab.archlinux.org/pacman/pacman/-/raw/master/src/common/ini.c> (the configuration's parser), read for the same question; the order of the cache folders was then checked with `pacman-conf` itself.
+- pacman.conf(5), pacman 7.1.0, local, `CacheDir`: "Multiple cache directories can be specified, and they are tried in the order they are listed in the config file. If a file is not found in any cache directory, it will be downloaded to the first cache directory with write access", and "this is an absolute path, the root path is not automatically prepended"; online at <https://man.archlinux.org/man/pacman.conf.5>.
+- pacman-conf(8), pacman 7.1.0, local: it "guarantees that it will return the same configuration values which pacman itself would use"; `--config`; one directive's values; online at <https://man.archlinux.org/man/pacman-conf.8>.
+- pacstrap(8), arch-install-scripts 31, local (`-c`, `-C`, `-N`), and the scripts themselves:
+  - `/usr/bin/pacstrap`: with `-c`, no `--cachedir`; the configuration copied with `mktemp -t pacman.conf.XXXX`, `DownloadUser` commented out, `--disable-sandbox`; in unshare mode the work in a child `bash`, then `rm "$tmpfile"` last; `error()` on the error output, `msg()` on the standard output; `die` after `error`;
+  - `/usr/bin/arch-chroot`: in unshare mode its unshare command last.
+  - Online at <https://man.archlinux.org/man/pacstrap.8>.
+- `archlinux-keyring`'s install script, as installed: `pacman-key --populate archlinux` after install and upgrade, which prints the "==> ERROR:" line ARL-16's correction ignores.
+- **Unverified:** a real uninstall and a real `odc-dev teardown` with ARL-02's fix (system changes, not run); whether ARL-15's `TMPDIR` test and ARL-16's exit status are reported to pacman and arch-install-scripts.
