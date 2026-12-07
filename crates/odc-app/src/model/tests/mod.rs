@@ -425,11 +425,8 @@ fn texts(view: &View) -> Vec<String> {
         out.extend(c.status.iter().map(|s| s.text.to_owned()));
     };
     match view {
-        View::NotAvailable => {
-            return vec![
-                NOT_AVAILABLE_HEADING.to_owned(),
-                NOT_AVAILABLE_TEXT.to_owned(),
-            ];
+        View::NotAvailable { heading, text } => {
+            return vec![(*heading).to_owned(), (*text).to_owned()];
         }
         View::ServiceDown(down) => {
             column(&down.column);

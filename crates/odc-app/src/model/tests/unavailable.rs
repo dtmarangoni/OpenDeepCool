@@ -75,13 +75,40 @@ fn the_saved_mode_lost_a_reading() {
     );
 }
 
-// Row "Not available in this session": only the message.
+// Row "Not available in this session": only the message, worded by logind's view of the session
+// (design, D75): as before when logind reports it remote or not active; the service's refusal,
+// and the journal, when logind reports it active and local, can't tell, or hasn't answered yet
+// (`Boot`'s default).
 #[test]
 fn not_available_in_this_session() {
+    let words = |startup: &Boot| {
+        texts(&view(
+            &Service::Refused,
+            Ui::default(),
+            &products(),
+            startup,
+        ))
+    };
+    let remote = Boot {
+        may_flip: false,
+        ..startup_on()
+    };
     assert_eq!(
-        view(&Service::Refused, Ui::default(), &products(), &startup_on()),
-        View::NotAvailable
+        words(&remote),
+        [
+            "OpenDeepCool can be used only from the session at the PC",
+            "This session is remote or not the active one.",
+        ]
     );
+    for local in [startup_on(), Boot::default()] {
+        assert_eq!(
+            words(&local),
+            [
+                "OpenDeepCool isn't allowed in this session",
+                "The service refused this session. The journal says why.",
+            ]
+        );
+    }
 }
 
 // Every reason the service writes reads with the display's metric names.

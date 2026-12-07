@@ -31,10 +31,14 @@ fn main() -> ExitCode {
     common::run(&CHECKS)
 }
 
-const CHECKS: [(&str, Check); 20] = [
+const CHECKS: [(&str, Check); 21] = [
     ("the_preview_shows_every_expected_frame", preview_pixels),
     ("an_unchanged_frame_draws_nothing", no_redraw),
     ("banners_and_states_follow_the_design", banners_and_states),
+    (
+        "the_not_available_words_follow_the_session",
+        not_available_words,
+    ),
     ("the_start_at_boot_switch_on_both_screens", start_at_boot),
     ("sending_fails_shows_after_2_s", sending_fails),
     ("the_feedback_label", feedback),
@@ -313,7 +317,12 @@ fn banners_and_states(app: &gtk::Application) {
         )
     );
     said.borrow_mut().clear();
-    // Not available in this session: only the message.
+    // Not available in this session: only the message, here in a session logind reports remote
+    // (D75).
+    window.boot(Boot {
+        may_flip: false,
+        ..all_on()
+    });
     window.refused();
     assert_eq!(
         window.screen().0,
@@ -325,20 +334,89 @@ fn banners_and_states(app: &gtk::Application) {
     assert_banners(&window, None, "not available");
     assert_eq!(window.actions_enabled(), [false; 3]);
     assert!(window.not_available().is_visible());
-    assert_eq!(window.shown(), Some(View::NotAvailable));
+    assert_eq!(
+        window.shown(),
+        Some(View::NotAvailable {
+            heading: "OpenDeepCool can be used only from the session at the PC",
+            text: "This session is remote or not the active one.",
+        })
+    );
+    assert_eq!(
+        window
+            .names()
+            .description("Not available in this session")
+            .as_deref(),
+        Some(REMOTE)
+    );
     // Announced once on entering it, not again while it stays.
     window.refused();
-    assert_eq!(
-        *said.borrow(),
-        [
-            "OpenDeepCool can be used only from the session at the PC. This session is remote or not the active one."
-        ]
-    );
+    assert_eq!(*said.borrow(), [REMOTE]);
 
     // The service gone: the off screen, whatever the session was.
     window.down();
     assert_banners(&window, None, "down after a refusal");
     assert_eq!(window.screen(), ("main".to_owned(), "off".to_owned()));
+    close(window);
+}
+
+/// The not-available message as screen readers get it, in a session logind reports remote or
+/// not active, and in one it reports active and local, or can't tell about (design, D75).
+const REMOTE: &str = "OpenDeepCool can be used only from the session at the PC. This session is \
+                      remote or not the active one.";
+const LOCAL: &str = "OpenDeepCool isn't allowed in this session. The service refused this \
+                     session. The journal says why.";
+
+// The not-available message's words follow logind's view of the session (design, D75): the local
+// words until logind answers, the remote ones when it reports the session remote or not active;
+// the labels and the group's description are the words shown, which are announced once when the
+// message shows, again only when they change, and not at a render that leaves them.
+fn not_available_words(app: &gtk::Application) {
+    let ((window, _), said) = shown_saying(app);
+    let words = || {
+        let mut out = Vec::new();
+        label_texts(window.not_available().upcast_ref(), &mut out);
+        out
+    };
+    let described = || window.names().description("Not available in this session");
+    // `Boot`'s default: logind hasn't answered yet.
+    window.refused();
+    assert_eq!(
+        words(),
+        [
+            "OpenDeepCool isn't allowed in this session",
+            "The service refused this session. The journal says why."
+        ]
+    );
+    assert_eq!(described().as_deref(), Some(LOCAL));
+    assert_eq!(*said.borrow(), [LOCAL]);
+    // logind's answer: remote. The new words, announced once.
+    let remote = Boot {
+        may_flip: false,
+        ..all_on()
+    };
+    window.boot(remote.clone());
+    assert_eq!(
+        words(),
+        [
+            "OpenDeepCool can be used only from the session at the PC",
+            "This session is remote or not the active one."
+        ]
+    );
+    assert_eq!(described().as_deref(), Some(REMOTE));
+    assert_eq!(*said.borrow(), [LOCAL, REMOTE]);
+    // A render that changes nothing says nothing.
+    window.refused();
+    window.boot(remote);
+    assert_eq!(*said.borrow(), [LOCAL, REMOTE]);
+    // Active and local again: the local words, once.
+    window.boot(all_on());
+    assert_eq!(described().as_deref(), Some(LOCAL));
+    assert_eq!(*said.borrow(), [LOCAL, REMOTE, LOCAL]);
+    // Left and entered again: announced again.
+    window.state(base());
+    said.borrow_mut().clear();
+    window.refused();
+    assert_eq!(*said.borrow(), [LOCAL]);
     close(window);
 }
 
@@ -712,10 +790,11 @@ fn feedback(app: &gtk::Application) {
     run_for(Duration::from_millis(1300));
     assert_eq!(window.feedback().as_deref(), Some("Refreshed"));
     run_until("the label goes", || window.feedback().is_none());
+    // `Boot`'s default, as before logind answers: the service refused (D75).
     window.refusal(Refused::Change, &Reason::NotAuthorized);
     assert_eq!(
         window.feedback().as_deref(),
-        Some("Not changed. This session may not change settings.")
+        Some("Not changed. The service refused it. The journal says why.")
     );
     // The label is centred over the right panel (the pages), 64 px above its foot (owner,
     // 2026-11-22: 16 px, then 48), not over the whole window (owner, 2026-11-19).
@@ -752,12 +831,23 @@ fn feedback(app: &gtk::Application) {
         window.feedback().as_deref(),
         Some("Not refreshed. the service failed")
     );
+    // A session logind reports remote or not active: the words as before (D75).
+    window.boot(Boot {
+        may_flip: false,
+        ..Boot::default()
+    });
+    window.refusal(Refused::Refresh, &Reason::NotAuthorized);
+    assert_eq!(
+        window.feedback().as_deref(),
+        Some("Not refreshed. This session may not change settings.")
+    );
     assert_eq!(
         *said.borrow(),
         [
             "Refreshed",
-            "Not changed. This session may not change settings.",
-            "Not refreshed. the service failed"
+            "Not changed. The service refused it. The journal says why.",
+            "Not refreshed. the service failed",
+            "Not refreshed. This session may not change settings."
         ],
         "screen readers get the same words (D60: Refreshed too)"
     );
@@ -826,21 +916,46 @@ fn off_screens(app: &gtk::Application) {
     close(window);
 }
 
-// Not available in this session (design, D64, S-5), in both own themes: only the message shows,
-// with the title and the close icon. Saved for a person to look at.
+// Not available in this session (design, D64, S-5), in both own themes, in a session logind
+// reports remote (D75); and S-16, in Dusk, in a session it reports active and local, which the
+// service refused all the same (D75). Only the message shows, with the title and the close icon.
+// Saved for a person to look at.
 fn not_available_pictures(app: &gtk::Application) {
     let (window, _) = shown(app);
     let renderer = Renderer::new();
-    for (look, name) in [
-        (common::Look::Dusk, "not-available-dusk"),
-        (common::Look::Snowday, "not-available-snowday"),
+    let remote = Boot {
+        may_flip: false,
+        ..all_on()
+    };
+    let (far, here) = (
+        "OpenDeepCool can be used only from the session at the PC",
+        "OpenDeepCool isn't allowed in this session",
+    );
+    for (look, boot, name, heading) in [
+        (
+            common::Look::Dusk,
+            remote.clone(),
+            "not-available-dusk",
+            far,
+        ),
+        (common::Look::Snowday, remote, "not-available-snowday", far),
+        (
+            common::Look::Dusk,
+            all_on(),
+            "not-available-local-dusk",
+            here,
+        ),
     ] {
         look.show(&window, base());
+        window.boot(boot);
         window.refused();
         run_for(Duration::from_millis(200));
         assert_eq!(window.screen().0, "not-available", "{look:?}");
         assert!(window.not_available().is_visible());
         assert_eq!(window.header(), [(false, false), (true, true)], "{look:?}");
+        let mut words = Vec::new();
+        label_texts(window.not_available().upcast_ref(), &mut words);
+        assert_eq!(words.first().map(String::as_str), Some(heading), "{name}");
         print!(
             "{}; ",
             save_png(&renderer.0, window.widget(), name).display()

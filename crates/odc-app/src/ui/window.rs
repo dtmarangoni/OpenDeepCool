@@ -31,10 +31,7 @@ use super::size;
 use super::startup::StartupCard;
 use super::{REFRESHED_FOR, REFUSED_FOR, Reason, Refused, Request, refusal_text};
 use crate::boot::{self, Boot, Place};
-use crate::model::{
-    Column, Dot, NOT_AVAILABLE_HEADING, NOT_AVAILABLE_TEXT, Page, SendingFails, Service, Ui, View,
-    view,
-};
+use crate::model::{Column, Dot, Page, SendingFails, Service, Ui, View, view};
 use crate::pci_ids;
 use crate::theme::Tokens;
 use crate::theme_choice;
@@ -154,7 +151,9 @@ struct Inner {
     banners: Banners,
     screens: gtk::Stack,
     pages: gtk::Stack,
+    /// The not-available message, and its heading and text, whose words each render sets (D75).
     not_available: gtk::Box,
+    not_available_lines: [gtk::Label; 2],
     /// The off screen: its message, and the box the Startup card moves into.
     off: gtk::Box,
     off_message: gtk::Box,
@@ -176,8 +175,9 @@ struct Inner {
     config: ConfigPage,
     provider: gtk::CssProvider,
     sending_timer: RefCell<Option<glib::SourceId>>,
-    /// The not-available state was announced since it was entered.
-    announced: Cell<bool>,
+    /// The not-available message's words last announced, since it was entered: announced again
+    /// only when they change while it shows (D60, D75).
+    not_available_said: RefCell<Option<String>>,
     /// Says a text to screen readers: GTK's `announce` where it reaches a backend
     /// ([`gtk_announces`]), or a test's recorder (decisions log D49: GTK's test accessibility
     /// backend crashes on it).
@@ -377,7 +377,8 @@ impl Window {
             .build();
         main.append(&pages_area);
 
-        // Not available in this session: two labels, centred, wrapping.
+        // Not available in this session: two labels, centred, wrapping, whose words, and the
+        // group's description, each render sets (D75).
         // A named box takes the group role: ARIA lets no generic one carry a name (D48).
         let not_available = gtk::Box::builder()
             .accessible_role(gtk::AccessibleRole::Group)
@@ -390,21 +391,15 @@ impl Window {
             .margin_start(24)
             .margin_end(24)
             .build();
-        for (text, classes) in [
-            (NOT_AVAILABLE_HEADING, &["heading"][..]),
-            (NOT_AVAILABLE_TEXT, &["muted"][..]),
-        ] {
-            let line = label(text, classes);
+        let not_available_lines = [&["heading"][..], &["muted"][..]].map(|classes| {
+            let line = label("", classes);
             line.set_justify(gtk::Justification::Center);
             line.set_xalign(0.5);
             line.set_max_width_chars(NOT_AVAILABLE_CHARS);
             not_available.append(&line);
-        }
+            line
+        });
         names.name(&not_available, "Not available in this session");
-        names.describe(
-            &not_available,
-            Some(&format!("{NOT_AVAILABLE_HEADING}. {NOT_AVAILABLE_TEXT}")),
-        );
         // Not homogeneous: the not-available message is a small window of its own.
         let screens = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::None)
@@ -510,6 +505,7 @@ impl Window {
             screens,
             pages,
             not_available,
+            not_available_lines,
             off,
             off_message,
             off_heading,
@@ -530,7 +526,7 @@ impl Window {
             config: config_page,
             provider,
             sending_timer: RefCell::new(None),
-            announced: Cell::new(false),
+            not_available_said: RefCell::new(None),
             announcer: RefCell::new(Box::new(|_| {})),
             kept: RefCell::new(Vec::new()),
             actions,
@@ -712,10 +708,12 @@ impl Window {
         (self.0.announcer.borrow())("Refreshed");
     }
 
-    /// The service refused a change or a Refresh: each control shows the saved value again.
+    /// The service refused a change or a Refresh: each control shows the saved value again. The
+    /// words follow logind's view of the session (D75).
     pub fn refusal(&self, what: Refused, why: &Reason) {
         self.render();
-        let text = refusal_text(what, why);
+        let may_flip = self.0.inputs.borrow().boot.may_flip;
+        let text = refusal_text(what, why, may_flip);
         self.show_feedback(&text, true, REFUSED_FOR);
         (self.0.announcer.borrow())(&text);
     }
@@ -807,7 +805,7 @@ impl Window {
         };
         let inner = &self.0;
         match &shown {
-            View::NotAvailable => {
+            View::NotAvailable { heading, text } => {
                 inner.screens.set_visible_child_name("not-available");
                 self.show_gear(false, false, false);
                 inner.banners.show(&inner.names, None);
@@ -815,14 +813,10 @@ impl Window {
                 self.announce_once(&inner.reason_said, None);
                 self.enable_actions([false; 3]);
                 inner.off_focused.set(false);
-                if !inner.announced.replace(true) {
-                    (inner.announcer.borrow())(&format!(
-                        "{NOT_AVAILABLE_HEADING}. {NOT_AVAILABLE_TEXT}"
-                    ));
-                }
+                self.show_not_available(heading, text);
             }
             View::ServiceDown(down) => {
-                inner.announced.set(false);
+                self.announce_once(&inner.not_available_said, None);
                 inner.screens.set_visible_child_name("main");
                 self.show_gear(true, false, false);
                 inner.banners.show(&inner.names, None);
@@ -835,7 +829,7 @@ impl Window {
                 self.show_off_screen(&down.screen);
             }
             View::Normal(normal) => {
-                inner.announced.set(false);
+                self.announce_once(&inner.not_available_said, None);
                 inner.screens.set_visible_child_name("main");
                 let on_config = normal.page == Page::Configuration;
                 self.show_gear(true, true, on_config);
@@ -907,6 +901,22 @@ impl Window {
         if screen.switch.sensitive && !inner.off_focused.replace(true) {
             startup.switch().grab_focus();
         }
+    }
+
+    /// The not-available message's words, by logind's view of the session, which may come after
+    /// the refusal (D75): the labels and the group's description are the words shown, set when
+    /// they change; announced once when the message shows, and again only when they change while
+    /// it does (D60).
+    fn show_not_available(&self, heading: &str, text: &str) {
+        let inner = &self.0;
+        let [heading_line, text_line] = &inner.not_available_lines;
+        let words = format!("{heading}. {text}");
+        if heading_line.text().as_str() != heading || text_line.text().as_str() != text {
+            heading_line.set_text(heading);
+            text_line.set_text(text);
+            inner.names.describe(&inner.not_available, Some(&words));
+        }
+        self.announce_once(&inner.not_available_said, Some(words));
     }
 
     /// Announces the switch's note when a new one shows.

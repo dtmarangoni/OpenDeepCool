@@ -81,8 +81,13 @@ impl SendingFails {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum View {
     /// Not available in this session: the header bar keeps only the title and the close icon,
-    /// and the body is [`NOT_AVAILABLE_HEADING`] and [`NOT_AVAILABLE_TEXT`]; nothing else.
-    NotAvailable,
+    /// and the body is `heading` and `text`; nothing else. Their words follow logind's view of
+    /// the session (D75): [`NOT_AVAILABLE_HEADING`] and [`NOT_AVAILABLE_TEXT`] in one it reports
+    /// remote or not active, [`NOT_ALLOWED_HEADING`] and [`NOT_ALLOWED_TEXT`] otherwise.
+    NotAvailable {
+        heading: &'static str,
+        text: &'static str,
+    },
     /// The service isn't running: the off screen in place of the pages, the gear insensitive,
     /// the preview all unlit (The off screen; D10).
     ServiceDown(Box<Down>),
@@ -90,8 +95,15 @@ pub enum View {
     Normal(Box<Normal>),
 }
 
+/// The not-available message in a session logind reports remote or not active.
 pub const NOT_AVAILABLE_HEADING: &str = "OpenDeepCool can be used only from the session at the PC";
 pub const NOT_AVAILABLE_TEXT: &str = "This session is remote or not the active one.";
+
+/// The not-available message in a session logind reports active and local, or can't tell
+/// about, or before it answers: the service refused all the same, and its journal says why
+/// (D75).
+pub const NOT_ALLOWED_HEADING: &str = "OpenDeepCool isn't allowed in this session";
+pub const NOT_ALLOWED_TEXT: &str = "The service refused this session. The journal says why.";
 
 /// The window while the service isn't running.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -401,7 +413,14 @@ pub fn view(
     startup: &Boot,
 ) -> View {
     let state = match service {
-        Service::Refused => return View::NotAvailable,
+        Service::Refused => {
+            let (heading, text) = if startup.may_flip {
+                (NOT_ALLOWED_HEADING, NOT_ALLOWED_TEXT)
+            } else {
+                (NOT_AVAILABLE_HEADING, NOT_AVAILABLE_TEXT)
+            };
+            return View::NotAvailable { heading, text };
+        }
         Service::Down => {
             return View::ServiceDown(Box::new(Down {
                 column: down_column(startup),

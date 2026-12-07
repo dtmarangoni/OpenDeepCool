@@ -520,7 +520,7 @@ impl Run {
 
 pub type Scenario = fn(&mut Run) -> Result<String>;
 
-pub const ALL: [(&str, Scenario); 30] = [
+pub const ALL: [(&str, Scenario); 31] = [
     ("service_down", basics::service_down),
     ("first_start", basics::first_start),
     ("names", basics::names),
@@ -541,6 +541,7 @@ pub const ALL: [(&str, Scenario); 30] = [
     ("music_sound", states::music_sound),
     ("service_stops", states::service_stops),
     ("not_available", states::not_available),
+    ("not_available_local", states::not_available_local),
     ("boot_on", boot::boot_on),
     ("boot_flip", boot::boot_flip),
     ("boot_refused", boot::boot_refused),

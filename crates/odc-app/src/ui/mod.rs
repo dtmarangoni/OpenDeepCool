@@ -64,19 +64,24 @@ pub enum Refused {
 /// Why it refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// `NotAuthorized`: the app's own words.
+    /// `NotAuthorized`: the app's own words, by logind's view of the session (D75).
     NotAuthorized,
     /// The service's message, a lost reading's metric named as the display does.
     Message(String),
 }
 
-/// The words the feedback label shows for a refusal (Refused changes).
-pub fn refusal_text(what: Refused, why: &Reason) -> String {
+/// The words the feedback label shows for a refusal (Refused changes). `may_flip` is logind's
+/// view of the session ([`crate::boot::Boot::may_flip`]): a `NotAuthorized` in a session it
+/// reports remote or not active says the session may not change settings, as before; in one it
+/// reports active and local, or can't tell about, the service refused, and its journal says why
+/// (D75).
+pub fn refusal_text(what: Refused, why: &Reason, may_flip: bool) -> String {
     let head = match what {
         Refused::Change => "Not changed.",
         Refused::Refresh => "Not refreshed.",
     };
     let reason = match why {
+        Reason::NotAuthorized if may_flip => "The service refused it. The journal says why.",
         Reason::NotAuthorized => "This session may not change settings.",
         Reason::Message(message) => message.as_str(),
     };
@@ -91,22 +96,43 @@ pub const REFUSED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 mod tests {
     use super::*;
 
+    // A refusal's words by logind's view of the session (design, D75): as before in a session
+    // logind reports remote or not active; the service's refusal, and the journal, in one it
+    // reports active and local, or can't tell about; a message of the service's in either.
     #[test]
     fn refusals_read_as_the_design_writes_them() {
+        let local = [
+            (
+                refusal_text(Refused::Change, &Reason::NotAuthorized, true),
+                "Not changed. The service refused it. The journal says why.",
+            ),
+            (
+                refusal_text(Refused::Refresh, &Reason::NotAuthorized, true),
+                "Not refreshed. The service refused it. The journal says why.",
+            ),
+        ];
+        for (got, want) in &local {
+            assert_eq!(got, want);
+            // D62's room.
+            assert!(got.chars().count() <= 60, "{got}");
+        }
         assert_eq!(
-            refusal_text(Refused::Change, &Reason::NotAuthorized),
+            refusal_text(Refused::Change, &Reason::NotAuthorized, false),
             "Not changed. This session may not change settings."
         );
         assert_eq!(
-            refusal_text(
-                Refused::Change,
-                &Reason::Message("GPU load: no device found".to_owned())
-            ),
-            "Not changed. GPU load: no device found"
-        );
-        assert_eq!(
-            refusal_text(Refused::Refresh, &Reason::NotAuthorized),
+            refusal_text(Refused::Refresh, &Reason::NotAuthorized, false),
             "Not refreshed. This session may not change settings."
         );
+        for may_flip in [false, true] {
+            assert_eq!(
+                refusal_text(
+                    Refused::Change,
+                    &Reason::Message("GPU load: no device found".to_owned()),
+                    may_flip
+                ),
+                "Not changed. GPU load: no device found"
+            );
+        }
     }
 }

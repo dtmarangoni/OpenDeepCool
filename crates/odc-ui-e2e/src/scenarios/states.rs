@@ -228,9 +228,13 @@ pub(super) fn service_stops(run: &mut Run) -> Result<String> {
 
 /// Not available in this session: the service refuses every read, so the window holds one
 /// message and nothing else, and sends nothing; allowed again, nothing changes until the window
-/// is active again, with no polling (Not available in this session).
+/// is active again, with no polling (Not available in this session). The session is one logind
+/// reports remote, so the message says so (design, D75).
 pub(super) fn not_available(run: &mut Run) -> Result<String> {
     run.reset()?;
+    // Active and remote, as `boot_remote` has it, before the app is refused.
+    run.systemd.units.session = (true, true);
+    run.systemd.write()?;
     let mark = run.fake.mark()?;
     run.fake.reads = false;
     run.fake.on_bus = false;
@@ -300,5 +304,31 @@ pub(super) fn not_available(run: &mut Run) -> Result<String> {
             return Err(format!("no {call} on activation: {calls:?}"));
         }
     }
+    NO_NOTE
+}
+
+/// Not available in a session logind reports active and local, the default one: the service
+/// refused it all the same (a polkit with no answer, or an administrator's rule), so the message
+/// says the service refused, and that the journal says why (design, D75).
+pub(super) fn not_available_local(run: &mut Run) -> Result<String> {
+    run.reset()?;
+    run.fake.reads = false;
+    run.fake.on_bus = false;
+    run.fake.write()?;
+    // A new owner of the service's name: the app connects again, and is refused.
+    run.fake.on_bus = true;
+    run.fake.write()?;
+    run.expect_description(
+        "group",
+        "Not available in this session",
+        "OpenDeepCool isn't allowed in this session. The service refused this session. The \
+         journal says why.",
+    )?;
+    // Allowed again, and the window active again: the pages come back.
+    run.fake.reads = true;
+    run.fake.write()?;
+    run.activate_again()?;
+    run.expect_state("grid cell", "Load: CPU", State::Selected, true)?;
+    run.gone("group", "Not available in this session")?;
     NO_NOTE
 }

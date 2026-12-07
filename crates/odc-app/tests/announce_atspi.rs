@@ -113,9 +113,10 @@ fn heard(app: &gtk::Application) {
     run_until("the window maps", || window.widget().is_mapped());
     window.state(base());
     hear(&heard, "Refreshed", || window.refreshed());
+    // As before logind answers: the service refused (D75).
     hear(
         &heard,
-        "Not changed. This session may not change settings.",
+        "Not changed. The service refused it. The journal says why.",
         || window.refusal(Refused::Change, &Reason::NotAuthorized),
     );
     close(window);

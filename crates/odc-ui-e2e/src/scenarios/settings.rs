@@ -293,13 +293,15 @@ pub(super) fn refused(run: &mut Run) -> Result<String> {
     thread::sleep(HOLD);
     run.check_state("grid cell", "Load: CPU", State::Selected, true)?;
     run.check_state("grid cell", "Load: GPU", State::Selected, false)?;
+    // In the default session, which logind reports active and local, a refusal is the
+    // service's, and the journal says why (design, D75).
     run.fake.refuse = Some("NotAuthorized: this session isn't the active one".to_owned());
     run.fake.write()?;
-    const NOT_YOURS: &str = "Not changed. This session may not change settings.";
+    const NOT_YOURS: &str = "Not changed. The service refused it. The journal says why.";
     run.refused(
         |run| run.act("button", "Refresh display", "Click"),
         "Refresh() refused NotAuthorized",
-        "Not refreshed. This session may not change settings.",
+        "Not refreshed. The service refused it. The journal says why.",
     )?;
     run.page("Configuration")?;
     run.refused(

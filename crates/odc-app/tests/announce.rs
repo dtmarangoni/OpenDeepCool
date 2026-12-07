@@ -45,9 +45,10 @@ fn announces(app: &gtk::Application) {
     assert_eq!(window.feedback().as_deref(), Some("Refreshed"));
     window.refusal(Refused::Change, &Reason::NotAuthorized);
     run_for(Duration::from_millis(100));
+    // As before logind answers: the service refused (D75).
     assert_eq!(
         window.feedback().as_deref(),
-        Some("Not changed. This session may not change settings.")
+        Some("Not changed. The service refused it. The journal says why.")
     );
     close(window);
 }
