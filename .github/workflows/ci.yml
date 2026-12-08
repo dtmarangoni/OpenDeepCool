@@ -3,7 +3,11 @@
 # headless weston; from Phase 12, the documentation with warnings as errors, as the commit guard
 # builds it (owner, 2026-12-04). Every job runs in Arch Linux, the only supported platform
 # (owner, 2026-10-27; solution review P4-05). The actions are pinned to full commit hashes, checked
-# for newer releases at each phase sign-off (AGENTS.md; solution review P5-06).
+# for newer releases at each phase sign-off (AGENTS.md; solution review P5-06). From Phase 12, no
+# checkout leaves its token for the later steps, whose crates' build scripts could read it, and
+# every cargo command that resolves the crates fails instead of changing Cargo.lock (owner,
+# 2026-12-04; Phase 12 plan D14, Q7; security review SEC-12). cargo fmt has no --locked: it reads
+# only the workspace's own crates (cargo metadata --no-deps) and resolves none.
 name: CI
 
 on:
@@ -23,13 +27,15 @@ jobs:
       # desktop-file-utils: the launcher entry's check (Phase 12), named though gtk4 brings it.
       - run: pacman -Syu --noconfirm git cargo-deny gtk4 shellcheck namcap desktop-file-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       - name: Dependency audit
-        run: cargo deny check
+        run: cargo deny --locked check
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       # Only rustdoc checks a comment's links and HTML, and private items' comments only with
       # --document-private-items. The flags are this step's alone: Cargo passes RUSTDOCFLAGS to
       # every rustdoc it runs, the doctests of the tests' step too.
@@ -38,7 +44,7 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
       - name: Layers 1 and 3, the expected-frame regeneration check and the guard's tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
       - name: udev rules
         run: udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules
 
@@ -53,11 +59,13 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm git gtk4 weston at-spi2-core dbus hwdata
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       - name: Layer 3, the app's widgets in a headless weston
-        run: cargo test -p odc-app --features weston-tests
+        run: cargo test --locked -p odc-app --features weston-tests
       - name: Layer 4, the real app through AT-SPI against the fake service
-        run: cargo run -p odc-e2e -- --only app --require weston
+        run: cargo run --locked -p odc-e2e -- --only app --require weston
 
   privacy:
     runs-on: ubuntu-latest
@@ -67,6 +75,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       # The container runs as root, but the checkout belongs to the runner's user, and git
       # refuses a repository someone else owns. actions/checkout marks it safe only for itself.
