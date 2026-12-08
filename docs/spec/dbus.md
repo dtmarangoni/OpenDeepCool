@@ -151,7 +151,7 @@ Choosing what is already set succeeds and changes nothing: nothing is saved, sen
 
 | Name | When |
 |---|---|
-| `…Error.NotAuthorized` | polkit refused the caller, or didn't answer within 5 s |
+| `…Error.NotAuthorized` | polkit refused the caller, its check failed, or it didn't answer within 5 s; `Watch()` and `WatchFrames()` when the bus doesn't give the caller's Unix user, by which the watchers are counted; a call without a sender, a header field the message bus controls (D-Bus Specification, Header Fields, read 2026-12-07). On the dev interface also a caller outside the service's group, and a call that needs the test session while nobody holds it |
 | `…Error.ModeUnavailable` | The mode's metrics can't be read on this PC; the text gives the reason |
 | `…Error.NotYetAvailable` | A mode this version of the service does not draw yet. Every mode is drawn since Phase 9, so the service never gives it now; the name stays in the contract for a client that talks to another version |
 | `…Error.InvalidArgument` | An argument outside what the service found or allows, or over its length limit |
