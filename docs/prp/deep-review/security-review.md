@@ -169,6 +169,7 @@ None.
 - **Effect:** any local account, a remote session included, could read the display's current mode and whether it is a Music mode, which says whether the active user's sound is being captured. Small, but against the owner's rule, and a check "missed" once is the one an attacker needs (OWASP, Authorization: "Validate the Permissions on Every Request").
 - **Recommendation:** polkit first, as every other method does.
 - **Done:** fixed in `6b49644`. A refusal test calls all 20 methods of the contract from a refused caller, in a Music mode and outside one, and requires `NotAuthorized` from each, one polkit question each, nothing stored and nothing registered (`crates/odc-service/tests/dbus/refusals.rs`). `dbus.md` now says polkit is asked before anything else. The Phase 9 test comment attributed "refused before polkit is asked" to the owner's 2026-10-26 decision, which was "sound only in Music modes" (OV-05); the order came from the Phase 9 plan's steps, so I changed it, and ask the owner to confirm (Q4). An allowed helper that attaches outside the Music modes now costs one polkit question more; the helper attaches only when the service says it wants sound. CWE-209, CWE-203.
+- **Done (Sub-phase 9, 2026-12-07):** the owner confirmed the order (plan D14, Q4: "all as recommended", 2026-12-04). No living text still credits the owner with the reverse order: none in `crates/`, `docs/spec/`, the README or the PRD (searched again on 2026-12-07); `attach_audio`'s comment and `dbus.md`'s Who may call say polkit comes first. No commit was needed.
 
 #### SEC-04: The GPU-rank helper's runs opened the shared state directory to 0755
 
@@ -198,6 +199,11 @@ None.
 - **Evidence:** `Shared::refused` writes a Notice line for every refusal (`dbus.rs:151–158`), before or after polkit; journald drops a service's messages beyond 10,000 in 30 s (journald.conf(5), `RateLimitBurst=`), per service.
 - **Effect:** any local account can make the service log at that rate: the service's own lines in the same 30 s are then dropped, and over hours the system journal rotates older entries out sooner (its size limit). The bus itself logs policy denials, so this isn't the only way to flood a journal; the lines carry no attacker-chosen text (the call's name and a number, the bus name), so there is no log injection. OWASP's Logging Cheat Sheet: "Ensure logging cannot be used to deplete system resources … leading to denial of service".
 - **Recommendation:** log the first refusal of each caller, then at most one line a minute per caller with a count. It changes what the journal records, so it is a question (Q5).
+- **Done (Sub-phase 9, 2026-12-07):** fixed in `f5d5f84`, as the owner answered (plan D14, Q5: "all as recommended", 2026-12-04).
+  - **The limit:** `Refusals` (`crates/odc-service/src/refusals.rs`), called from `Shared::refusal`, where the architecture follow-up put every refused call's line, the one at polkit's 5 s limit included. A caller's first refusal is written at once; the rest of its minute are counted, and one line when the minute ends gives the count, the most severe level among them and the last refusal's own line, so the journal still says why (the UI/UX follow-up's D75 words rely on it). A caller with nothing left out in the minute after its last line is forgotten. The lines that count are written from the D-Bus side's check each second; the time is an injected clock, the system's in the service and a fake one in the tests.
+  - **A caller is its Unix user**, from the bus's `GetConnectionCredentials`, not its connection: a refused account that opens a new connection for each call gets one line a minute, not one each time. Callers whose user the bus doesn't give count as one. At most 64 users are kept apart; any further one counts with the others in one shared entry, so the memory stays bounded however many users a caller can appear as (a user namespace with subordinate IDs maps one account to many user IDs: user_namespaces(7), subuid(5)). Each refused call's line now also names the user.
+  - **journald, checked again:** `RateLimitIntervalSec=` and `RateLimitBurst=` still default to 10,000 messages in 30 s, "applied per-service", with the burst scaled by the free disk space (journald.conf(5), systemd 262); a unit can set its own (`LogRateLimitIntervalSec=`, `LogRateLimitBurst=`, systemd.exec(5)), and OpenDeepCool's units set none. So one account's refusals could use up the whole service's share; now each account adds at most one line a minute.
+  - **Tests,** shown to fail first: twelve connections of one user refused, which wrote twelve lines on the old service ("left: 12, right: 1"), now one, then one count a minute later; refusals of every kind count against one line, a refusal at polkit's limit raises the count line to a warning, the SEC-14 test counts its lines that way, and the limiter's own six tests cover the minute, the forgetting, the shared entry past 64 users and a clock that goes back. No test waits a minute: the fake clock moves. `docs/spec/dbus.md` (Who may call) says how refused calls are written. CWE-779, CWE-400.
 
 #### SEC-09: The settings and ranking files are checked by path, then opened by path
 
@@ -222,6 +228,7 @@ None.
 - **Evidence:** `.github/workflows/ci.yml:23`, `:46`, `:58` use `actions/checkout` with `persist-credentials` at its default, which stores the token for later steps (its README: "now stores credentials in a separate file under $RUNNER_TEMP"); `ci.yml:30`, `:32` run clippy and the tests without `--locked`.
 - **Effect:** every dependency's build script that CI runs could read the job's token; it is read-only (`permissions: contents: read`) and expires with the job, so the gain is small. Without `--locked`, CI would quietly test a resolved graph if `Cargo.lock` ever fell behind `Cargo.toml`; the package's `--frozen` build would still catch it.
 - **Recommendation:** `persist-credentials: false` on the three checkouts, and `--locked` on CI's cargo commands, applied at the sign-off, when CI runs and can prove them (Q7). Not changed here: no CI run can validate a workflow change during the phase.
+- **Done (Sub-phase 9, 2026-12-07):** fixed in `2c6efff`; the owner chose to commit it now and let the sign-off's CI run prove it (plan D14, Q7: "all as recommended", 2026-12-04). The three checkouts set `persist-credentials: false`, an input of `actions/checkout` at the pinned v7.0.1 (its README and `action.yml` at that tag, whose commit is the pinned hash: "Whether to configure the token or SSH key with the local git config", default true). `--locked` is on every cargo command that resolves the crates: `cargo deny --locked check` (a common option, given before the subcommand), clippy, both test steps and the app's end-to-end run, beside the documentation and the guard's history, which the Rust follow-up had given it. `cargo fmt` takes no `--locked` (its own help) and resolves nothing: it reads the workspace with `cargo metadata --no-deps`. Each command passed here with the lock file as committed. AGENTS.md and the PRD's CI supply chain row say so.
 
 #### SEC-13: The PKGBUILD's source check waits for the release key
 
@@ -285,6 +292,16 @@ None.
 7. **The guard checks names** (`48ece20`): `checks.rs` (`check_ref`, a file's name in `check_file`), `main.rs` (each pushed ref), `tests/hooks.rs`.
 8. **The report's slip** (`99ab7eb`): `docs/prp/reports/phase-11a-settings-app-ui-review.report.md`, three passages.
 
+**Sub-phase 9, 2026-12-07** (the follow-up for the owner's answers, plan D14):
+
+9. **One journal line a minute for each refused user** (`f5d5f84`, SEC-08, Q5): the new `crates/odc-service/src/refusals.rs` (`Refusals`, `Caller`, `LeftOut`, `MINUTE`, `CALLERS`) and its module line in `lib.rs`; `dbus.rs` (`Shared::refusal` asks the bus for the caller's user, names it in the line and asks the limiter whether to write it; `left_out` writes the counts from the check each second; an injected `Clock` in `Parts`; `changer` and `begin_test` let go of their lock before the refusal asks the bus for the user); `service.rs` (the system's clock); the tests' fake clock and `after_checks` in `tests/dbus/main.rs`, two new tests in `refusals.rs`, one in `time_limit.rs`, and the expected lines of `settings.rs`, `time_limit.rs` and the SEC-14 test; `docs/spec/dbus.md` (Who may call, a new point; Errors, one sentence); `docs/design/settings-app.md` (D75's note on the journal, one sentence).
+10. **The contract's text names every `NotAuthorized`** (`13ac48c`, the UI/UX follow-up's spec gap): `docs/spec/dbus.md`'s errors table, `odc-ipc`'s `Error::NotAuthorized` comment and the design's note on that table. Text only: the names and the answers are unchanged.
+11. **CI's checkouts and cargo commands** (`2c6efff`, SEC-12, Q7): `.github/workflows/ci.yml`; AGENTS.md (CI's two commands, as now spelled); the PRD's CI supply chain row (the owner's Q7).
+12. **A test for a watcher whose user the bus doesn't give** (`e58c767`): `crates/odc-service/tests/dbus/refusals.rs`. Rule 5 asks for a test of each refusal, and the entry points' update names this one.
+13. **The entry points' Phase 12 update** (`3530e36`, ARC-06, Q3): `docs/prp/solution-reviews/project-overview.review.md`, a new section after the Phase 11a update; the table above it unchanged.
+
+What changed in behaviour: only the service's journal. A refused call's line now names the caller's Unix user, and each user gets its first refusal's line, then at most one line a minute with the count of the rest. Every D-Bus answer, name, method and error, the settings, the frames and the app are as before.
+
 What changed in behaviour, each for a defect the report proves: a refused caller gets `NotAuthorized` from `AttachAudio()` outside the Music modes, where it got `AudioNotWanted` (the D-Bus contract's names, methods and errors are unchanged); an out-of-range energy counter gives dashes for a second instead of a crash; the state directory stays 0700; the audit and the guard refuse more. No frame, setting key, polkit action id or installed path changed; the GPU-rank unit gained one line.
 
 ## 9. Tests and validation results
@@ -315,6 +332,30 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 - after `pkexec pacman -U` of the final package: `systemctl show opendeepcool-gpu-rank.service -p StateDirectoryMode` gives 0700, and the folder stays 0700 after a run of the helper (SEC-04);
 - `--only device`, `--only display`, `app_real` and the full run, as for every specialist; none of my changes touches the cooler's path or the app.
 
+**Sub-phase 9, 2026-12-07.** All on this PC, one at a time; the guard ran build, the whole test suite, clippy, fmt, the documentation and the udev rules check for each commit but the entry points' update, which touches no code or document the tests read ("no Rust checks", as intended).
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace`, final tree (`3530e36`) | Passed: 829 passed, 0 failed, 6 ignored, 119 suites (819 at the start: nine new in `f5d5f84`, six of the limiter's own, three D-Bus ones; one in `e58c767`) |
+| `cargo test -p odc-service --lib --test dbus` | Passed: 9 and 56 |
+| The refusal tests, repeated | `refusals`, `time_limit` and `settings` five times after `f5d5f84`, 8 of 8 each, 7.0 s; `refusals` three times after `e58c767`, 5 of 5 each |
+| The new tests against their faults | The twelve-connection test on the old service: twelve lines ("left: 12, right: 1"). The unknown-watcher test against a service that took an unknown user as user 0: failed at its first assertion. Both restored and passing |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed, no warning (the first run found `cloned_ref_to_slice_refs` in a new test; fixed before the commit) |
+| `cargo fmt --all --check` | Passed |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items` | Passed both ways, no warning |
+| `cargo deny --locked check` | Passed: advisories, bans, licenses and sources ok, exit 0 |
+| CI's changed commands, run here with `--locked` | `cargo clippy --locked …` passed; `cargo test --locked --workspace --no-run`, `cargo test --locked -p odc-app --features weston-tests --no-run` and `cargo build --locked -p odc-e2e` built with the lock file as committed |
+| `cargo run -p odc-guard -- history` | Passed: 533 commits checked, 0 binary files in the tree (before this report's commit) |
+| `udevadm verify --resolve-names=never packaging/udev/70-opendeepcool.rules tools/dev/reconnect.rules` | Passed, 2 of 2 |
+
+**Not run, and why:** the app's weston tests and `--only app` (no change to `odc-app` or `odc-ui-e2e`: only the design's text and the contract's comment changed); the package test (no change to `packaging/`); layer 2, `odc-bindings --check`, `--only sensors` and `--only gpu-rank` (no change to their crates).
+
+**Deferred to Sub-phase 10:**
+
+- `--only service` (needs `--dev-interface` and the owner's password): the limiter and its lines against the real bus and polkit, in the packaged service;
+- the CI run at the phase's sign-off: the three checkouts without a kept token, and every cargo command with `--locked` (Q7);
+- `--only device`, `--only display`, `--only music`, `app_real` and the full run, as for every specialist; none of these changes touches the cooler's path, the sound path or the app's code.
+
 ## 10. Remaining concerns and recommendations
 
 - SEC-08 to SEC-13 are recommendations or notes (section 5); SEC-09's hardening is the Rust specialist's to take if wanted.
@@ -332,6 +373,32 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 6. **Q6, SEC-10:** should a watcher that has failed its check give its slot to a new caller when a cap is reached? **Recommendation:** no change for a one-seat PC; revisit if several accounts share one.
 7. **Q7, SEC-12:** apply `persist-credentials: false` and `--locked` in CI at this phase's sign-off, where the CI run validates them? **Recommendation:** yes.
 
+**Answered (Sub-phase 9, 2026-12-07):** the owner answered all seven "as recommended" on 2026-12-04 (plan D14).
+
+- Q1 and Q2: built by the architecture follow-up (`a3b489a`, `135f579`, `20dcf9e`); the refusal at polkit's limit counts in Q5's lines.
+- Q3: applied in `3530e36`, brought up to the end of the phase (Appendix A).
+- Q4: confirmed; nothing to correct (section 5, SEC-03).
+- Q5: fixed in `f5d5f84` (section 5, SEC-08).
+- Q6: no change, as recommended.
+- Q7: fixed in `2c6efff`; the sign-off's CI run proves it (section 5, SEC-12).
+
+No new question for the owner.
+
+### The Arch Linux follow-up's lead, judged (Sub-phase 9, 2026-12-07)
+
+The two root steps that give the cooler's hidraw nodes back to root (ARL-02, Q9): the package's `post_remove` (`_odc_cooler_nodes`, `bc8672e`) and `odc-dev teardown` (`nodes_to_reset` with `lp360_nodes`, `aaf801b`). **Not a finding; no change.**
+
+- **A replug between the check and the change:** each step checks a node's group (`stat -c %G`; `fs::metadata`), then changes the node by its path (`chown`, then `chmod` or `set_permissions`). If, in those few milliseconds, the cooler were unplugged and another HID device plugged in, and the kernel gave it the same hidraw number, the new device's node would become `root:root` 0600. That only takes access away, from that one device, until its next udev event or replug; it gives no one anything, and it needs a removal run as root at that very moment. The scriptlet's tools work by path; in Rust, an `O_PATH` descriptor could hold the checked node until the change (`fchownat` with `AT_EMPTY_PATH`), but that is more root-only code, which no test here can run as root, for a race only a person at the PC could cause. CWE-367, accepted.
+- **Links and planted files:** the node is `/dev/` plus the name the kernel gives the hidraw device (`hidrawN`), from `/sys/class/hidraw`; `/dev` and `/sys` belong to the kernel and root, so no user can put a link or a file there for `chown` to follow. The walk up a device's folders stays below `/sys` (`cd -P` and the prefix check; `canonicalize` and `starts_with`).
+- **What it matches:** the LP360's vendor and product IDs, which a USB device reports itself; a device that claims them got the group from the udev rule anyway, and the reset only takes that back. A node an administrator's own rule gave another group stays.
+- **Order and chroot:** the nodes are reset before `userdel` and `groupdel`, so the scriptlet's group name still resolves and nothing is left owned by a number a later group could get; never in a chroot, whose `/sys` and `/dev` are the host's. The teardown checks the group by number.
+
+### Remaining notes (Sub-phase 9, 2026-12-07)
+
+- A call without a sender is refused with `NotAuthorized` and no line; no test sends one, since the message bus sets the sender on every call it delivers (the D-Bus Specification, Header Fields: "controlled by the message bus, so it is as reliable and trustworthy as the message bus itself").
+- The limiter counts by the user the bus gives, so callers whose user it doesn't give share one entry; on a system bus every connection has one. A local account that can appear as many users (subordinate IDs) fills at most 64 entries and then shares one, so the memory stays bounded.
+- The count lines come from the D-Bus side's check each second; if that check stopped, the watchdog restarts the service (`135f579`).
+
 ### Scope overlap
 
 - `odc-sensors`' arithmetic (SEC-05): an impossible reading that aborted the service is the brief's "panics an outsider can trigger"; the fix is three lines and its test.
@@ -339,6 +406,14 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 - The Phase 11a report (SEC-07): a completed phase's record, edited only to remove a privacy slip, as the rules allow.
 - `docs/spec/dbus.md` and `docs/spec/sensors.md`: one sentence each, describing the fixed behaviour, as rule 11 of the brief asks.
 - Nothing of the app's look, the Rust idiom or the Arch packaging practice was changed.
+
+**Sub-phase 9, 2026-12-07:**
+
+- `docs/design/settings-app.md`, two sentences of D75's notes ("Why both are true" and "What `docs/spec/dbus.md` says"): the design's account of the service's journal and of the contract's errors table, brought in line with the limiter and the corrected table. No word, look or layout of the app changed; for the designer to review if it wants.
+- AGENTS.md: the commit guard's line spells CI's two commands as CI now runs them. The PRD's CI supply chain row records the owner's Q7.
+- `crates/odc-ipc/src/lib.rs`: `NotAuthorized`'s comment, the contract's text, not the contract.
+- `docs/prp/solution-reviews/project-overview.review.md`, a completed phase's review: the one edit the owner approved (Q3).
+- The architecture follow-up's `Shared::refusal`, which the limiter now lives in, as its hand-back asked.
 
 ## 11. Git commit information
 
@@ -353,6 +428,17 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 | `48ece20` | fix: Phase 12 security, the commit guard checks file names and pushed branch and tag names |
 | `99ab7eb` | docs: Phase 12 security, the Phase 11a report names this PC's devices by role, not by driver |
 | This report's own commit (a commit can't name its own hash; the tracking file lists it) | docs: Phase 12 security review, the report of Sub-phase 3 |
+
+**Sub-phase 9, 2026-12-07**, in order, on `phase-12-deep-review` after `5fc455d`:
+
+| Commit | Subject |
+|---|---|
+| `f5d5f84` | fix: Phase 12 security, a refused account gets one journal line a minute, not one for each call |
+| `13ac48c` | docs: Phase 12 security, the contract lists every case in which the service answers NotAuthorized |
+| `2c6efff` | ci: Phase 12 security, CI's checkouts keep no token and its cargo commands use Cargo.lock as committed |
+| `e58c767` | test: Phase 12 security, Watch() and WatchFrames() refuse a caller whose user the bus doesn't give |
+| `3530e36` | docs: Phase 12, the entry points' update says what each one refuses at the end of the deep review |
+| These additions' own commit (the tracking file lists it) | docs: Phase 12 security review, the Sub-phase 9 follow-up for Q3, Q4, Q5 and Q7 |
 
 ## 12. Official documentation and technical references
 
@@ -378,9 +464,19 @@ All read on 2026-11-25. The local manual pages are those of the installed packag
 - MITRE CWE: CWE-59 Improper Link Resolution Before File Access, CWE-191 Integer Underflow, CWE-203 Observable Discrepancy, CWE-209 Generation of Error Message Containing Sensitive Information, CWE-276 Incorrect Default Permissions, CWE-367 Time-of-check Time-of-use, CWE-693 Protection Mechanism Failure, CWE-779 Logging of Excessive Data, CWE-1104 Use of Unmaintained Third Party Components, CWE-1395 Dependency on Vulnerable Third-Party Component; <https://cwe.mitre.org/data/definitions/209.html> and the same path for each number.
 - `actions/checkout`, README (`persist-credentials`), <https://github.com/actions/checkout>; GitHub's REST API, git references, for the two pins.
 - makepkg's signature check, the installed `/usr/share/makepkg/integrity/verify_signature.sh` (pacman's): with no `validpgpkeys`, an untrusted key fails.
+- **Read on 2026-12-07 (Sub-phase 9):**
+  - journald.conf(5), the installed manual page (systemd 262), published at <https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html>: `RateLimitIntervalSec=` and `RateLimitBurst=`, "Defaults to 10000 messages in 30s", "applied per-service", the burst scaled by the free disk space; systemd.exec(5), the installed page, `LogRateLimitIntervalSec=` and `LogRateLimitBurst=`, a unit's own limits, <https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html>.
+  - user_namespaces(7), Miscellaneous: user and group IDs passed over a UNIX domain socket to a process in another user namespace "are translated into the corresponding values as per the receiving process's user and group ID mappings", <https://man7.org/linux/man-pages/man7/user_namespaces.7.html>; subuid(5), the installed page (shadow), the subordinate user IDs an account may use.
+  - The D-Bus Specification, version 0.43, Header Fields: `SENDER`, "On a message bus, this header field is controlled by the message bus, so it is as reliable and trustworthy as the message bus itself", <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+  - `actions/checkout` at v7.0.1, the pinned commit (GitHub's REST API: `git/ref/tags/v7.0.1` is commit `3d3c42e5aac5ba805825da76410c181273ba90b1`): its README ("Set `persist-credentials: false` to opt-out"; v6's note that the credentials are kept in a file under `$RUNNER_TEMP`), <https://github.com/actions/checkout/blob/v7.0.1/README.md>, and its `action.yml` (`persist-credentials`, "Whether to configure the token or SSH key with the local git config", default true), <https://github.com/actions/checkout/blob/v7.0.1/action.yml>.
+  - The cargo-deny book, common options: `--locked` "Asserts that the exact same dependencies and versions are used as when the existing Cargo.lock file was originally generated", given before the subcommand, <https://embarkstudios.github.io/cargo-deny/cli/common.html> (through Context7, `/websites/embarkstudios_github_io_cargo-deny`); `cargo deny --help`, cargo-deny 0.22.1.
+  - cargo fmt: its help (rustfmt 1.10.0), which has no `--locked`; its source, `src/cargo-fmt/main.rs` on rustfmt's `master`, whose `get_cargo_metadata` runs `cargo metadata` with `no_deps()`, <https://github.com/rust-lang/rustfmt/blob/master/src/cargo-fmt/main.rs>; `cargo metadata --help` (cargo 1.99.1): `--no-deps`, "Output information only about the workspace members and don't fetch dependencies"; `cargo clippy --help`, `cargo test --help` and `cargo run --help`: `--locked`.
+  - rustix 1.1.6, `process::getuid`, as Cargo fetched it (the tests' own user ID).
 - **Unverified:** whether dbus-broker ever ends a method call that gets no reply; whether polkit can accept a check and never answer (as in the architecture review); that a caller not reading its replies never holds the service (reasoned from the bus's design, not tested).
 
 ## Appendix A: Entry points, Phase 12 update (draft, for Q3)
+
+**Applied (Sub-phase 9, 2026-12-07):** in `3530e36`, as "Phase 12 update (2026-12-07)" in `project-overview.review.md`, after its Phase 11a update, approved by the owner on 2026-12-04 (plan D14, Q3). Before it went in, it was brought up to the end of the phase, each change read in the code with its tests: polkit's 5 s limit, which replaces this draft's "keep only themselves waiting (SEC-14)"; the D-Bus side under the watchdog and the exit with status 1 on a lost bus, no longer a panic; one journal line a minute for each refused user (Q5); the watchers' refusal of a caller whose user the bus doesn't give, and the call without a sender; the dev interface's own refusals; the uninstall's and the teardown's reset of the cooler's node (Q9), with this review's judgment of it; the theme reader as Omarchy's shell reads `shell.toml`, with its forms, references and limits (D58, D66, D67, D70 to D73); D75's refusal words; the app's announcements (CRV-11) and the client's replay (CRV-03), which refuses nothing; the guard's link, removal and documentation checks (CRV-01, CRV-02, Q8); and CI (Q7). The draft below stays as it was, for the record.
 
 Ready to add under "Entry points after the cross-check (2026-10-27)" in `project-overview.review.md`, after its "Phase 11a update", once the owner agrees. Like that update, it reports and leaves the table's rows as decided.
 
