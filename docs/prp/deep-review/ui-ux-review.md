@@ -771,7 +771,28 @@ Items 11's revision and 14 came from Phase 12's Sub-phase 8, the code review (`d
 
 **Not built:** D56, withdrawn on 2026-12-01 (D65); Q-UIX-1's change (answered no); nothing for Q-UIX-5 or Q-CRV-1, which wait for the owner, so decisions log D32's fallbacks and P10-05's colour forms stand.
 
-**Sub-phase 9 (2026-12-07), for the implementer to add:** D71 to D75, as section 7's last part gives them: the line reader, the colour forms and the references in `theme.rs` (one commit, D71 and D72), the `[controls]` fallbacks (D73), and the refusal's words in `model.rs`, `ui/mod.rs`, `ui/window.rs` and the AT-SPI scenarios (D75), each with its commit, files and tests; D74 needs no code. Also the designer's files of 2026-12-07: `docs/design/settings-app.md` (D71 to D75, the answers section, and the passages on the forms, the fallbacks and the refusal), this report (the revision note, sections 1, 4, 5 with UIX-25 and UIX-26, 7, 10 and 12) and nothing else: no mockup, no mockup source and no line of `docs/spec/settings.md` changes (its Theme section lists neither the forms nor the fallbacks).
+**Sub-phase 9 (2026-12-07):** D71 to D75, built on 2026-12-07 as section 7's last part specifies and in its order, the designer's text first. Section 9 gives the tests and the points where the code had to read section 7 one way of two; section 11 gives the commits.
+
+15. **The designer's files** (`ea0db58`): `docs/design/settings-app.md` (D71 to D75, the answers section, and the passages on the forms, the fallbacks and the refusal) and this report (the revision note, sections 1, 4, 5 with UIX-25 and UIX-26, 7, 10 and 12), committed as the designer wrote them. No mockup, mockup source or line of `docs/spec/` changes, and none had to: the mockups check passed in each workspace run.
+16. **D71 and D72** (`b90b019`), in `crates/odc-app/src/theme.rs`:
+    - the line reader `Shell::parse` replaces `shell_table`'s TOML parse, with the design's grammar (`section_line`, `key_line`, `number_len`): each line trimmed of JavaScript's `\s` (`js_space`, a byte-order mark included); sections, quoted values, numbers, lists of two to four numbers and words, each value keeping its kind (`Value`); a repeated `section.key` taking its later value in the place of its first line;
+    - one colour reader for every `shell.toml` colour key, `Shell::colour`: a gradient's first part that isn't an angle (`first_part`), a reference, the roles (`OwnColours::role`), then the literals (`literal`, `decimal_colour`); `parse_colour` stays for `colors.toml`;
+    - references followed through the whole file, lowercased (`Shell::reference`); a chain ends at a loop, a missing key, a value that is no colour, or a 17th reference (`MAX_REFERENCES`), each with the key's fallback and its line (`Refusal`, `shell_problem`). `Section::resolve`'s `hyprland.` hop and the `hyprland` table are gone;
+    - alphas and widths as before (P10-05): an alpha is a bare number from 0 to 1, a width 0 to 16 px; the module's doc lists the forms and names D71 to D73;
+    - `proptest-regressions/theme/tests.txt` keeps the case the property test found in the old reader (section 9).
+17. **D73** (`1786c3f`), in `theme.rs`:
+    - `controls()` reads `[controls]` and `[style]` as one, through `Shell::control`: where both give a key, the one whose `section.key` first appears later in the file wins;
+    - a missing or refused key takes the design's D73 table, through `Reader` (`colour`, `optional_colour`, `focus_colour`, `alpha`, `omarchy_alpha`): the state colours are the theme's foreground; `pressed-color` and `focus-color` (and `focus-color`'s words `hover`, `hover-cursor` and `inherit`) the hover colour; each border its state's colour; the alphas Omarchy's 0.04, 0.4, 0.08, 0.25, 0.18, 1.0 and 0.22, the focus alphas the hover ones as read;
+    - without `[controls]` and `[style]`, or without the file, Omarchy's defaults, under one line each;
+    - `default_controls` stays for the own themes only; the doc comments on the module, `controls()` and `Section::alpha` name D73.
+18. **D74:** no code. The final run saved S-15's three pictures and passed its five checks with the new reader (section 9).
+19. **D75** (`3b59f56`):
+    - `model.rs`: `View::NotAvailable { heading, text }`, its words chosen in `view()` from `Boot::may_flip`, with the new constants `NOT_ALLOWED_HEADING` and `NOT_ALLOWED_TEXT`;
+    - `ui/mod.rs`: `refusal_text(what, why, may_flip)`, which `Window::refusal` calls with the window's own `Boot`; `client.rs` is unchanged;
+    - `ui/window.rs`: the two labels are built empty, and `show_not_available` sets their words and the group's description at each render where they change, announcing them through `announce_once` with a new cell, `not_available_said`, in place of the `announced` flag. Any other view clears the cell, saying nothing;
+    - `crates/odc-ui-e2e/src/scenarios/`: `not_available` in a remote session, the new `not_available_local` (31 scenarios), and `refused` with the local words.
+
+**Built now, not built on 2026-12-02:** Q-UIX-5's and Q-CRV-1's answers, D73 and D71 with D72; the "Not built" line above is that build's. **Not built (Sub-phase 9):** Q-UIX-6, open, as the brief asks. A colour's own alpha is still multiplied by the key's alpha everywhere (decisions log D39); an alpha outside 0 to 1, or in quotes, is still refused (P10-05); the user's own `~/.config/omarchy/shell.toml` is still not read.
 
 **The designer's files, committed:** `docs/design/settings-app.md` (as the designer wrote it, but for D68's two measured figures of the first build), `docs/design/mockups-src/app.css` and `app.js` (as written), the two Theme lines of `docs/spec/settings.md` (lines 103 and 109, as written), the mockups regenerated with each design commit (no state in `tools/mockups/src/lib.rs` changed), and this report, whose figures section 9 corrects where the code differs. The designer's second revision of 2026-12-02: its corrections of what was already built (D58's list-view rule, D67's border over the fill, D68's intended growth) in one `docs:` commit, `acd6630`; D69's design text in `2a644ac`; its report text (the revision note, sections 1, 3 to 7, 10 and 12, Appendices A and C, UIX-22) with this report's commit `a7688b6`. D69 changes neither the mockups nor the spec. The designer's third revision of 2026-12-02, for the code review's findings: the design text of D67's revision and of D70, with the mockups' sample Omarchy theme and the 24 regenerated mockups, in one `docs:` commit, `5e659c9`, since the text interleaves the two decisions (one answers section with Q-UIX-5, one S-15 row, the token table and its count) and the mockups check ties the sheet to the mockups; each decision's code in a commit of its own; its report text (the revision note, sections 1, 3, 4, 5 with UIX-23 and UIX-24, 7, 10 and 12, Appendix C) with this report's last commit.
 
@@ -835,7 +856,77 @@ The same figures cited elsewhere are corrected: the chosen toggle's label in eve
 
 **The focus ring found by the first build's pictures** (UIX-22): with keyboard focus shown, the app drew its 2 px accent ring around every box that holds the focused control as well, which S-9's and S-11's pictures showed and their checks missed, since they read only the pixel 2 px outside the focused control. GTK gives `:focus-visible` to the focus widget and to every ancestor (`synthesize_focus_change_events` and `gtk_window_set_focus_visible`, GTK 4.24.1), and the ring rule (since `33112d0`) asked for `:focus-visible` alone. The designer specified D69, and it is built in `12dfc03` (section 8, item 13), with the check that compares each box around the control with focus hidden and shown.
 
-**Sub-phase 9 (2026-12-07), for the implementer to add:** the results of D71 to D75's tests (section 7's last part: F1 to F11, R1 to R6, S1 to S15, C1 to C12, K1 to K16, D75's unit, weston and AT-SPI checks), each run first against the code before its change; the existing tests changed (D70's test (1), the "not TOML" test, the tests that expected decisions log D32's fallbacks or lines, `not_available`, `refused`); the one run at the end (`cargo test -p odc-app --features weston-tests`, `cargo run -p odc-e2e -- --only app --require weston`, with the new scenario `not_available_local`); S-15's three pictures and S-16's, read; and wherever the code differs from section 7's values.
+### Sub-phase 9 (2026-12-07): D71 to D75
+
+**At each commit:** the commit guard passed `ea0db58`, `b90b019`, `1786c3f` and `3b59f56`. Each touches the design or code, so on each it ran the build, clippy with `--all-features` and `-D warnings`, `cargo fmt --check`, the documentation with warnings as errors, `cargo test --workspace` and the udev rules check. `cargo test --workspace` also ran by hand before each code commit, from 803 passed at `6dac911`: 813 before `b90b019` and 819 before `1786c3f` and `3b59f56`, each with 0 failed and 6 ignored, in 119 suites. Before `3b59f56`, clippy with `--all-features`, `cargo fmt --all --check` and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, with and without `--document-private-items`, also ran by hand, all clean.
+
+**The tests, by section 7's labels** (`crates/odc-app/src/theme/tests.rs` unless named; every theme in them is made up):
+
+| Labels | Test |
+|---|---|
+| F1 to F11 | `every_form_omarchy_s_shell_takes_is_read` |
+| R1 to R6 | `what_no_form_gives_is_refused_and_named` |
+| S1 to S4 | `the_file_is_read_line_by_line_as_omarchy_s_shell_reads_it` |
+| S5 to S7 | `later_lines_comments_and_quotes_read_as_in_omarchy_s_shell` |
+| S8, S9, S15 | `numbers_and_lists_take_omarchy_s_shapes` |
+| S10, S12 to S14 | `sections_marks_and_line_ends_read_as_in_omarchy_s_shell` |
+| S11 | the property test `any_text_reads_and_names_its_problems_in_the_known_forms` |
+| C1 to C3, C8, C10 | `a_reference_is_followed_to_its_colour` |
+| C4 to C7, C9 | `a_chain_of_references_ends` |
+| C11, C12 | `only_colours_follow_references` |
+| K1 to K3 | `a_given_pressed_colour_fills_a_pressed_control` (D70's test (1), flipped) |
+| K4, K5 | `a_missing_focus_colour_or_its_words_are_the_hover_colour` |
+| K6, K7 | `a_missing_or_refused_border_is_its_state_s_colour` |
+| K8, K10 | `a_missing_or_refused_alpha_is_omarchy_s_own_default` |
+| K9 | `a_missing_focus_alpha_is_the_hover_one` |
+| K11 | `a_missing_state_colour_is_the_theme_s_foreground` |
+| K12, K13 | `without_shell_toml_or_its_controls_omarchy_s_own_defaults` (was `…_the_default_controls_in_the_theme_s_foreground`, the "not TOML" test) |
+| K14 | `style_is_read_with_controls` |
+| K15 | the own themes' tests, unchanged and passing |
+| K16 | `each_missing_control_key_takes_omarchy_s_fallback_and_names_it` (was `…_takes_its_default_and_names_it`), `common::faint`'s no-problem-line check, and a token comparison (below) |
+| D75, unit | `model::tests::unavailable::not_available_in_this_session`; `ui::tests::refusals_read_as_the_design_writes_them` |
+| D75, weston | `tests/window.rs`: the new check `the_not_available_words_follow_the_session`; `banners_and_states_follow_the_design` (the remote words), `the_feedback_label` (both sessions) and `the_not_available_message_alone` (S-5 remote, S-16 local); `tests/announce.rs` and `tests/announce_atspi.rs`, the local words |
+| D75, AT-SPI | `not_available` (remote session), `not_available_local` (new), `refused` (local words) |
+
+D73 also changed what five of D71's tests and two older ones expect where D32's fallbacks or lines stood: `what_no_form_gives_is_refused_and_named`, `the_file_is_read_line_by_line_as_omarchy_s_shell_reads_it`, `numbers_and_lists_take_omarchy_s_shapes` (S15's alpha is Omarchy's 0.04), `sections_marks_and_line_ends_read_as_in_omarchy_s_shell` and the property test's known forms; `every_malformed_value_takes_the_default_and_never_reaches_the_css` and `a_light_theme_takes_the_light_defaults_and_gtk_s_light_scheme`.
+
+**Each test failed first**, run against the code before its change, which was put back for the run and restored after it:
+
+- **D71 and D72:** `b90b019`'s theme tests against `6dac911`'s reader: 10 failed. They were nine of the ten new tests and the changed "not TOML" test. The tenth, R1 to R6, passed: the old reader refused those forms already, so the test pins that the wider reader still does. Against the old reader the property test also found that a control character in a comment (`normal-color="" #` and a NUL) made the old reader call the whole file "not TOML"; the seed stays in `proptest-regressions/theme/tests.txt`.
+- **D73:** today's theme tests against `b90b019`'s reader: 16 failed, the nine D73 tests and the seven changed ones above.
+- **D75:** the model's unit test failed on the old words; the `refusal_text` test and `tests/window.rs` didn't build against the old code (`refusal_text` took two arguments; `View::NotAvailable` had no words). The AT-SPI scenarios weren't run against the old app, by the owner's rule of one display run at the end of a UI batch (2026-11-22); the words they expect are the ones the failing unit tests pin.
+
+**K16, the made-up themes' tokens:** a temporary test, never committed, printed every token and line `theme()` gives for the made-up themes the tests use: the faint dark and light shells, `FALLBACK_SHELL` (S-15's third theme), the 3 px variant, and the weston theme test's dark and light themes, these two also without `shell.toml`. The output was identical before and after D71 and D72. After D73, only the two themes without `shell.toml` changed, as K13 asks: Omarchy's alphas, and the line ``shell.toml: missing; Omarchy's own defaults are used``.
+
+**After the last change** (`3b59f56`, one run, the owner's rule):
+
+- `cargo test -p odc-app --features weston-tests`: 239 passed, 0 failed, 1 ignored, in 24 suites (222 at `f2de0bd`: the 16 new theme tests, the lib's unit tests now 123, and the new window check, `window.rs` now 21). `config_page.rs` printed four GDK critical warnings, `gdk_seat_ungrab: assertion 'GDK_IS_SEAT (seat)' failed`, while its 19 checks passed. They aren't new: the same test, run the same day on `6dac911`'s code, printed the same four. They come from the headless weston, which has no seat.
+- `cargo run -p odc-e2e -- --only app --require weston`: 31 of 32 checks passed. The 31 scenarios ran against the fake service and the fake systemd, with weston real, and include the new `not_available_local` (1.6 s; `not_available` 3.2 s, `refused` 3.7 s). `app_real` failed as expected (exit 1): the installed package's service runs without `--dev`, so it has no dev interface. It needs `--dev-interface` and the owner's password, and is deferred to Sub-phase 10.
+- **The pictures, read** (`target/tmp/`):
+  - S-15's three, `omarchy-fallbacks-display`, `-configuration` and `-gpu-list`, show what D74 says they show, unchanged: the chosen tile framed 3 px in the accent over its 2 px border, the other tiles' borders in the foreground at 0.28, the focused 180° toggle with D69's ring and no border of its own, the chosen 0° toggle filled, and the open list with its 2 px accent border. Their five checks passed.
+  - S-5, `not-available-dusk` and `-snowday`: the remote words, as before.
+  - S-16, `not-available-local-dusk`: "OpenDeepCool isn't allowed in this session" over the muted "The service refused this session. The journal says why.". The heading fits one line, and the window is as small as its message.
+- The mockups weren't regenerated: no state or source of theirs changed, and `cargo test -p odc-mockups` passed in each workspace run.
+
+**Where section 7 left a choice, as built:**
+
+- **Widths' lines:** a missing `normal-border-width` or `selected-border-width` keeps D70's line, "the default theme's value is used", as D73's table says ("as D70"). The values, 1 px and 0, are Omarchy's.
+- **`[controls]` and `[style]`:** a reference chain read from them starts at the key in the section that won, so a loop back to it is found. A `[controls]` or `[style]` header with no key under it counts as absent, as the grammar's "a section counts as present when the file gives at least one key in it" says.
+- **`focus-color`'s words** are recognised in the key's own value, not at the end of a reference chain. A reference to a key whose value is `hover` is refused like any other value that is no colour.
+- **A loop is found before the count:** a chain that comes back to a key within 16 references gets the loop's line; only a chain longer than that gets "more than 16 references".
+- **Lowercasing** is Unicode's (`str::to_lowercase`), as JavaScript's `toLowerCase`. **Trimming** is JavaScript's `\s`: Unicode's White_Space without U+0085 and with U+FEFF, which `char::is_whitespace` alone wouldn't give.
+- **Numbers** are checked against D71's shapes before Rust parses them. `f64`'s `FromStr` also takes `inf`, `NaN`, exponents and a leading `+`, so none of those can reach a value.
+- **The problem lines' order** for `[controls]` is now the template's: the colours, then the widths, then the alphas. Each line's words are the design's.
+- **For information, not a difference from the design:** a decimal channel or alpha so long that JavaScript reads it as Infinity (from about 309 digits) is 0 in Omarchy's shell, whose `clamp` gives the minimum for a number that isn't finite (`shell/Commons/BorderGeometry.js`, `clamp`, `padHex` and `canonicalColor`, read 2026-12-07). The app gives 255 and 1, as the design says ("255 when more", "1 when more"). No theme writes such a value.
+
+**P10-05 holds** (the code review's Appendix A): the `:root` holds only numbers the reader computed, which every form test and the property test check; a chain ends (the loop and the 16-reference limit); NaN, infinities, alphas outside 0 to 1 or in quotes, and widths over 16 px stay refused.
+
+**Sources read for the build** (2026-12-07):
+
+- MDN, Lexical grammar, white space and line terminators: <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Lexical_grammar>.
+- MDN, Character class escape, `\s`: <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Regular_expressions/Character_class_escape>.
+- Rust's standard library, read through Context7: `char::is_whitespace`, Unicode's White_Space (<https://doc.rust-lang.org/std/primitive.char.html#method.is_whitespace>); `f64`'s `FromStr` grammar (<https://doc.rust-lang.org/std/primitive.f64.html#impl-FromStr-for-f64>).
+- Omarchy's packaged `shell/Commons/BorderGeometry.js` (`clamp`, `padHex`), by name, read-only. The designer's other sources are in section 12.
 
 ## 10. Remaining concerns and recommendations
 
@@ -916,9 +1007,14 @@ On branch `phase-12-deep-review`, in the designer's order, each decision's desig
 | `5e659c9` | D67 revised, D70 | docs: Phase 12 UI/UX, the design frames a chosen tile 3 px and follows the rest of what Omarchy's shell reads |
 | `49f044c` | D67 revised | fix: Phase 12 UI/UX, under an Omarchy theme the chosen tile's frame is 3 px and a missing picker key takes Omarchy's own default |
 | `da7e14b` | D70 | fix: Phase 12 UI/UX, an Omarchy theme's pressed colour, state widths of 0 and the list's and tooltip's fallbacks follow Omarchy's shell |
-| this report's commit | report | docs: Phase 12 UI/UX, the review's report records the code review's two UI changes, D67 revised and D70 |
+| `f2de0bd` | report | docs: Phase 12 UI/UX, the review's report records the code review's two UI changes, D67 revised and D70 |
+| `ea0db58` | D71 to D75 | docs: Phase 12 UI/UX, the design takes the owner's answers on a theme's colour forms and fallbacks, and words a refusal by the session |
+| `b90b019` | D71, D72 | fix: Phase 12 UI/UX, an Omarchy theme's shell.toml is read as Omarchy's shell reads it, with every colour form and reference it takes |
+| `1786c3f` | D73 | fix: Phase 12 UI/UX, an Omarchy theme's missing [controls] keys fall back as Omarchy's shell does, with [style] read as [controls] |
+| `3b59f56` | D75 | fix: Phase 12 UI/UX, a refusal's words follow logind's view of the session, so the session at the PC hears that the service refused it |
+| this report's commit | report | docs: Phase 12 UI/UX, the review's report records how D71 to D75 were built and checked |
 
-**Sub-phase 9 (2026-12-07), for the implementer to add:** the commits of D71 to D75 as section 7's last part orders them (the design and this report's text of 2026-12-07 in a `docs:` commit first; D71 and D72 together; D73; D75; then this report's results), each row with its hash and message.
+**Sub-phase 9 (2026-12-07):** the last five rows, in section 7's order: the designer's text of 2026-12-07 first (the design and this report's sections), D71 and D72 together, D73, D75, then this report's results. D74 has no commit of its own: it changes no code. The Sub-phase 8 row above it now gives its hash, `f2de0bd`, which a commit can't give for itself. Nothing is pushed.
 
 ## 12. Official documentation and technical references
 
