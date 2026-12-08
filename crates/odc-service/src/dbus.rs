@@ -1,8 +1,9 @@
 //! The D-Bus side (Phase 7 plan, Task 7; `docs/spec/dbus.md`): the main interface, the dev
 //! interface when the service starts with `--dev`, the watchers and their check each second, and
-//! the journal lines for the calls it refuses. Every call is checked with polkit; arguments are
-//! only compared with what the service found itself, and no file path is ever built from one
-//! (owner, 2026-10-26; solution review OV-14). The D-Bus side keeps the saved settings and meets
+//! the journal lines for the calls it refuses, within a limit for each caller ([`Refusals`];
+//! owner, 2026-12-04; Phase 12 plan D14). Every call is checked with polkit; arguments are only
+//! compared with what the service found itself, and no file path is ever built from one (owner,
+//! 2026-10-26; solution review OV-14). The D-Bus side keeps the saved settings and meets
 //! the other threads only through the `Apply` mailbox, the device thread's control channel, the
 //! status and the pulse, so a slow polkit check never delays a frame. Its own calls end at a time
 //! limit ([`CALL_LIMIT`]), so a polkit that stops answering becomes a refused call, never a wait
@@ -26,7 +27,7 @@ use odc_ipc::{
 use odc_protocol::Frame;
 use odc_render::Mode;
 use odc_sensors::{
-    Binding, Exact, Metric, PciAddr, Reading, Snapshot, Unavailable, choose, has_gpu_rule,
+    Binding, Clock, Exact, Metric, PciAddr, Reading, Snapshot, Unavailable, choose, has_gpu_rule,
 };
 use zbus::fdo::DBusProxy;
 use zbus::message::{Header, Type};
@@ -40,6 +41,7 @@ use crate::engine::{Apply, Choices, Override, shown_mode, takes_sound};
 use crate::log::{Journal, Priority};
 use crate::polkit::{Action, Authorizer, BusCredentials, Credentials, Identity, PolkitAuthorizer};
 use crate::pulse::Pulse;
+use crate::refusals::{Caller, Refusals};
 use crate::runtime::{
     DeviceControl, Durations, FrameTap, LevelTap, PROGRESS_WINDOW, Progress, SensorRequest, Slot,
 };
@@ -133,6 +135,10 @@ struct Shared {
     audio: Arc<PipeAudio>,
     /// The watchdog's record, which the check each second feeds as the D-Bus side's progress.
     progress: Arc<Progress>,
+    /// The callers refused lately, for the limit on their journal lines.
+    refusals: Mutex<Refusals>,
+    /// The time those lines are counted by.
+    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 /// The caller's unique name. The bus sets it on every message; a message without one is refused.
@@ -159,23 +165,55 @@ fn within(what: &str, text: &str, limit: usize) -> Result<(), Error> {
 }
 
 impl Shared {
-    /// Writes the refusal of `call` from `sender` to the journal at `priority`, with its reason,
-    /// and returns it. Every refused call's line is written here.
-    fn refusal(&self, priority: Priority, call: &str, sender: &str, error: Error) -> Error {
-        let why = error.description().unwrap_or("refused").to_owned();
-        self.journal
-            .write(priority, &format!("{call} from {sender} refused: {why}"));
+    /// Writes the refusal of `call` from `sender` to the journal at `priority`, with the caller's
+    /// Unix user as the bus gives it and the reason, and returns it. Every refused call's line is
+    /// written here, within the limit for each caller: its user, whatever its connection
+    /// ([`Refusals`]; owner, 2026-12-04; Phase 12 plan D14, Q5).
+    async fn refusal(&self, priority: Priority, call: &str, sender: &str, error: Error) -> Error {
+        let user = self
+            .credentials
+            .of(sender)
+            .await
+            .ok()
+            .and_then(|identity| identity.user);
+        let why = error.description().unwrap_or("refused");
+        let line = format!(
+            "{call} from {sender} (user {}) refused: {why}",
+            user.map_or_else(|| "unknown".to_owned(), |user| user.to_string())
+        );
+        let write =
+            lock(&self.refusals).refused(Caller::of(user), priority, &line, self.clock.now());
+        if write {
+            self.journal.write(priority, &line);
+        }
         error
     }
 
     /// The refusal of a call its caller may not make, or makes with an argument outside what the
     /// service allows, and the like: a notice.
-    fn refused(&self, call: &str, sender: &str, error: Error) -> Error {
-        self.refusal(Priority::Notice, call, sender, error)
+    async fn refused(&self, call: &str, sender: &str, error: Error) -> Error {
+        self.refusal(Priority::Notice, call, sender, error).await
     }
 
-    fn logged<T>(&self, call: &str, sender: &str, result: Result<T, Error>) -> Result<T, Error> {
-        result.map_err(|e| self.refused(call, sender, e))
+    async fn logged<T>(
+        &self,
+        call: &str,
+        sender: &str,
+        result: Result<T, Error>,
+    ) -> Result<T, Error> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.refused(call, sender, error).await),
+        }
+    }
+
+    /// Writes the lines that count the refusals left out, for each caller whose last line is a
+    /// minute old ([`Refusals::due`]); on the check each second.
+    fn left_out(&self) {
+        let due = lock(&self.refusals).due(self.clock.now());
+        for line in due {
+            self.journal.write(line.priority, &line.to_string());
+        }
     }
 
     /// polkit's answer for `action`, a refusal unless it allows the caller, each with a journal
@@ -184,17 +222,21 @@ impl Shared {
     async fn check(&self, sender: &str, action: Action, call: &str) -> Result<(), Error> {
         match self.authorizer.allowed(sender, action).await {
             Ok(true) => Ok(()),
-            Ok(false) => Err(self.refused(
-                call,
-                sender,
-                Error::NotAuthorized(format!("polkit doesn't allow {}", action.id())),
-            )),
-            Err(why) => Err(self.refusal(
-                Priority::Warning,
-                call,
-                sender,
-                Error::NotAuthorized(format!("the polkit check failed: {why}")),
-            )),
+            Ok(false) => Err(self
+                .refused(
+                    call,
+                    sender,
+                    Error::NotAuthorized(format!("polkit doesn't allow {}", action.id())),
+                )
+                .await),
+            Err(why) => Err(self
+                .refusal(
+                    Priority::Warning,
+                    call,
+                    sender,
+                    Error::NotAuthorized(format!("the polkit check failed: {why}")),
+                )
+                .await),
         }
     }
 
@@ -209,10 +251,13 @@ impl Shared {
     async fn changer(&self, header: &Header<'_>, call: &str) -> Result<String, Error> {
         let sender = sender(header)?;
         self.check(&sender, Action::ChangeSettings, call).await?;
-        if let Some(dev) = &self.dev
-            && lock(&dev.session).as_ref().is_some_and(|h| *h != sender)
-        {
-            return Err(self.refused(call, &sender, Error::Busy(BUSY.into())));
+        let held_by_another = self.dev.as_ref().is_some_and(|dev| {
+            lock(&dev.session)
+                .as_ref()
+                .is_some_and(|holder| *holder != sender)
+        });
+        if held_by_another {
+            return Err(self.refused(call, &sender, Error::Busy(BUSY.into())).await);
         }
         Ok(sender)
     }
@@ -234,11 +279,15 @@ impl Shared {
             Ok(Identity { groups: Some(groups), .. }) if groups.contains(&dev.group)
         );
         if !in_group {
-            return Err(self.refused(
-                call,
-                &sender,
-                Error::NotAuthorized("only the service's group may use the dev interface".into()),
-            ));
+            return Err(self
+                .refused(
+                    call,
+                    &sender,
+                    Error::NotAuthorized(
+                        "only the service's group may use the dev interface".into(),
+                    ),
+                )
+                .await);
         }
         self.check(&sender, Action::ChangeSettings, call).await?;
         Ok((sender, dev))
@@ -257,7 +306,8 @@ impl Shared {
     /// caller holds the session, a refusal logged.
     async fn session(&self, header: &Header<'_>, call: &str) -> Result<(String, &DevSide), Error> {
         let (sender, dev) = self.dev_caller(header, call).await?;
-        self.logged(call, &sender, Shared::holds(dev, &sender))?;
+        self.logged(call, &sender, Shared::holds(dev, &sender))
+            .await?;
         Ok((sender, dev))
     }
 
@@ -270,7 +320,7 @@ impl Shared {
         change: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
         let sender = self.changer(header, call).await?;
-        self.logged(call, &sender, change())
+        self.logged(call, &sender, change()).await
     }
 
     /// Saves the settings `change` makes, and tells the engine and the watchers. Choosing what's
@@ -591,17 +641,19 @@ impl Shared {
                 user: Some(user), ..
             }) => user,
             _ => {
-                return Err(self.refused(
-                    call,
-                    &sender,
-                    Error::NotAuthorized("the bus doesn't say whose the caller is".into()),
-                ));
+                return Err(self
+                    .refused(
+                        call,
+                        &sender,
+                        Error::NotAuthorized("the bus doesn't say whose the caller is".into()),
+                    )
+                    .await);
             }
         };
         let added = lock(&self.watchers)
             .add(&sender, user, what)
             .map_err(Error::TooManyWatchers);
-        self.logged(call, &sender, added)?;
+        self.logged(call, &sender, added).await?;
         // A caller that left the bus before it was added would stay: its NameOwnerChanged came
         // first.
         if let Ok(name) = BusName::try_from(sender.as_str())
@@ -873,15 +925,15 @@ impl Main {
         let wanted = self
             .shared
             .wants_sound(&lock(&self.shared.settings).clone());
-        self.shared.logged(call, &sender, wanted)?;
+        self.shared.logged(call, &sender, wanted).await?;
         let identity = self
             .shared
             .credentials
             .of(&sender)
             .await
             .unwrap_or_default();
-        self.shared
-            .logged(call, &sender, self.shared.attach(&sender, &identity))
+        let attached = self.shared.attach(&sender, &identity);
+        self.shared.logged(call, &sender, attached).await
     }
 
     async fn set_music_peaks(
@@ -1052,7 +1104,8 @@ impl Dev {
         let (sender, _) = self.shared.session(&header, call).await?;
         let readings = self
             .shared
-            .logged(call, &sender, overridden(&values, &unavailable))?;
+            .logged(call, &sender, overridden(&values, &unavailable))
+            .await?;
         let id = self.shared.post_override(Some(readings));
         Ok(self.shared.adopted(id).await)
     }
@@ -1071,7 +1124,7 @@ impl Dev {
             .audio
             .override_with(pipe.into())
             .map_err(|e| Error::Failed(format!("the sound can't be read: {e}")));
-        self.shared.logged(call, &sender, result)?;
+        self.shared.logged(call, &sender, result).await?;
         self.shared.journal.write(
             Priority::Notice,
             &format!("the sound is overridden by the test session of {sender}"),
@@ -1091,22 +1144,31 @@ impl Dev {
     async fn begin_test(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
         let call = "BeginTest";
         let (sender, dev) = self.shared.dev_caller(&header, call).await?;
-        let mut session = lock(&dev.session);
-        match session.as_deref() {
-            Some(holder) if holder == sender => Ok(()),
-            Some(_) => Err(self.shared.refused(call, &sender, Error::Busy(BUSY.into()))),
-            None => {
-                *session = Some(sender.clone());
-                drop(session);
-                dev.durations.clear();
-                dev.recording.begin_session();
-                self.shared.journal.write(
-                    Priority::Notice,
-                    &format!("a test session began, held by {sender}"),
-                );
-                Ok(())
+        // The session's lock is let go before the refusal's line, which asks the bus.
+        let began = {
+            let mut session = lock(&dev.session);
+            match session.as_deref() {
+                Some(holder) if holder == sender => return Ok(()),
+                Some(_) => false,
+                None => {
+                    *session = Some(sender.clone());
+                    true
+                }
             }
+        };
+        if !began {
+            return Err(self
+                .shared
+                .refused(call, &sender, Error::Busy(BUSY.into()))
+                .await);
         }
+        dev.durations.clear();
+        dev.recording.begin_session();
+        self.shared.journal.write(
+            Priority::Notice,
+            &format!("a test session began, held by {sender}"),
+        );
+        Ok(())
     }
 
     async fn end_test(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
@@ -1190,6 +1252,9 @@ pub struct Parts {
     pub audio: Arc<PipeAudio>,
     /// The watchdog's record of progress, which the D-Bus side's check each second feeds.
     pub progress: Arc<Progress>,
+    /// The time the refused calls' lines are counted by, a minute for each caller: the system's
+    /// clock, or a test's fake one.
+    pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
 /// The running D-Bus side: its thread, inside one `zbus::block_on` call, and its timer.
@@ -1343,6 +1408,8 @@ async fn set_up(parts: Parts) -> zbus::Result<(Connection, Arc<Shared>, NameWatc
         overrides: AtomicU64::new(0),
         audio: parts.audio,
         progress: parts.progress,
+        refusals: Mutex::new(Refusals::default()),
+        clock: parts.clock,
     });
     let server = conn.object_server();
     server
@@ -1385,11 +1452,12 @@ async fn first_of(mut tasks: Vec<Pin<Box<dyn Future<Output = ()> + Send + '_>>>)
 }
 
 /// Sends each watcher the keys that changed, at every pulse: the status changed, a setting was
-/// saved, or a second passed, when every watcher is checked again. A watcher that passes again
-/// gets the whole state; one that fails gets nothing (owner, 2026-10-26). The check each second
-/// is the D-Bus side's progress for the watchdog, from its start and at the end of each polkit
-/// check in it, so a D-Bus side that stops, here or anywhere on its thread, ends in a restart
-/// (owner, 2026-12-04; Phase 12 plan D14).
+/// saved, or a second passed, when every watcher is checked again and the lines that count the
+/// refusals left out are written. A watcher that passes again gets the whole state; one that
+/// fails gets nothing (owner, 2026-10-26). The check each second is the D-Bus side's progress for
+/// the watchdog, from its start and at the end of each polkit check in it, so a D-Bus side that
+/// stops, here or anywhere on its thread, ends in a restart (owner, 2026-12-04; Phase 12 plan
+/// D14).
 async fn tell_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBool) {
     let mut sent = shared.state();
     // The frame watchers that already have the current `Readings`.
@@ -1405,6 +1473,7 @@ async fn tell_watchers(shared: &Shared, conn: &Connection, stop: &AtomicBool) {
         let again = if Instant::now() >= check_at {
             check_at = Instant::now() + CHECK_EVERY;
             shared.progress.dbus(Instant::now());
+            shared.left_out();
             shared.check_audio().await;
             shared.check_watchers().await
         } else {

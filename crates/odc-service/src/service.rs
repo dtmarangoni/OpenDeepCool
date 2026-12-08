@@ -12,7 +12,7 @@ use std::time::Instant;
 use odc_device::{Connector, Link, Lp360, Reason, RecordingHandle};
 use odc_protocol::Frame;
 use odc_render::COLUMNS;
-use odc_sensors::{Binding, Gpu, Metric};
+use odc_sensors::{Binding, Gpu, Metric, SystemClock};
 
 use crate::audio::PipeAudio;
 use crate::dbus::{self, Bus, Checks};
@@ -316,6 +316,7 @@ impl Running {
                     .map(|((group, recording), durations)| (group, recording, durations)),
                 audio,
                 progress,
+                clock: Arc::new(SystemClock),
             })
             .map_err(io::Error::other)
         });

@@ -162,21 +162,210 @@ fn checks_that_never_answer_keep_only_their_own_calls_waiting() {
         assert_eq!(state.mode, Some(3));
         h.frame(lit(7));
         assert_eq!(next_frame(&mut frames, WAIT).await, Some(lit(7)));
-        // Once polkit answers, each held call is refused and changes nothing.
+        // Once polkit answers, each held call is refused and changes nothing. Their caller's
+        // first refusal has a line of its own and the others are counted, in a line a minute
+        // later (Phase 12 plan D14, Q5): the refusals' clock moves on a minute at each look, so
+        // the check each second writes the count of those refused by then.
         h.polkit.answer();
-        let refused = format!("SetMode(2) from {} refused", held.name());
+        let line = format!("SetMode(2) from {} (user {USER}) refused", held.name());
+        let count = format!("user {USER}: ");
+        let refused = || -> usize {
+            h.journal
+                .lines()
+                .iter()
+                .map(|(_, text)| {
+                    if text.starts_with(&line) {
+                        1
+                    } else {
+                        text.strip_prefix(&count)
+                            .and_then(|rest| rest.split(' ').next())
+                            .and_then(|n| n.parse().ok())
+                            .unwrap_or(0)
+                    }
+                })
+                .sum()
+        };
         assert!(
             soon(|| {
-                h.journal
-                    .lines()
-                    .iter()
-                    .filter(|(_, line)| line.starts_with(&refused))
-                    .count()
-                    == HELD_CALLS
+                h.clock.advance(MINUTE);
+                refused() == HELD_CALLS
             })
             .await,
-            "every held call refused"
+            "every held call refused: {:#?}",
+            h.journal.lines()
         );
         assert_eq!(h.saved_settings().mode, 3);
+    });
+}
+
+/// How many connections the refused account opens, with one call on each.
+const CONNECTIONS: usize = 12;
+
+/// The refused calls' lines in the journal, and the lines that count those left out.
+fn refusal_lines(h: &Harness) -> Vec<(Priority, String)> {
+    h.journal
+        .lines()
+        .into_iter()
+        .filter(|(_, line)| line.contains(" refused"))
+        .collect()
+}
+
+// Phase 12 plan D14, Q5 (owner, 2026-12-04; security review SEC-08): the journal gets the first
+// refused call of each caller, then at most one line a minute for that caller, with the count of
+// the refusals it left out and the last one's line. A caller is its Unix user, not its connection,
+// so an account that opens a new connection for each call gets one line, not one for each;
+// another user gets its own first line, and the callers whose user the bus doesn't give count as
+// one. The count's line comes once the caller's minute is over, by the D-Bus side's clock, which
+// the test moves.
+#[test]
+fn a_refused_user_gets_one_line_however_many_connections_it_opens() {
+    let h = Harness::start(
+        "refusal-lines",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+    );
+    zbus::block_on(async {
+        let mut names = Vec::new();
+        for _ in 0..CONNECTIONS {
+            let caller = h.client().await;
+            h.polkit.refuse(&caller.name());
+            assert!(matches!(
+                caller.main.set_mode(3).await,
+                Err(Error::NotAuthorized(_))
+            ));
+            names.push(caller.name());
+        }
+        let set_mode = |name: &String| {
+            format!(
+                "SetMode(3) from {name} (user {USER}) refused: polkit doesn't allow \
+                 {CHANGE_SETTINGS_ACTION}"
+            )
+        };
+        let get_state = |name: String| {
+            format!(
+                "GetState from {name} (user unknown) refused: polkit doesn't allow {USE_ACTION}"
+            )
+        };
+        let lines = refusal_lines(&h);
+        assert_eq!(
+            lines.len(),
+            1,
+            "one line for user {USER}'s {CONNECTIONS} connections: {lines:#?}"
+        );
+        let other = h.client().await;
+        h.polkit.refuse(&other.name());
+        h.credentials.give(
+            &other.name(),
+            Identity {
+                user: Some(USER + 1),
+                groups: Some(Vec::new()),
+                pid: Some(PID),
+            },
+        );
+        assert!(matches!(
+            other.main.refresh().await,
+            Err(Error::NotAuthorized(_))
+        ));
+        let unknown = [h.client().await, h.client().await];
+        for caller in &unknown {
+            h.polkit.refuse(&caller.name());
+            h.credentials.give(&caller.name(), Identity::default());
+            assert!(matches!(
+                caller.main.get_state().await,
+                Err(Error::NotAuthorized(_))
+            ));
+        }
+        let firsts = vec![
+            (Priority::Notice, set_mode(&names[0])),
+            (
+                Priority::Notice,
+                format!(
+                    "Refresh from {} (user {}) refused: polkit doesn't allow \
+                     {CHANGE_SETTINGS_ACTION}",
+                    other.name(),
+                    USER + 1
+                ),
+            ),
+            (Priority::Notice, get_state(unknown[0].name())),
+        ];
+        assert_eq!(refusal_lines(&h), firsts, "the first of each caller");
+        h.after_checks(MINUTE - Duration::from_secs(1)).await;
+        assert_eq!(
+            refusal_lines(&h),
+            firsts,
+            "no count before the minute is over"
+        );
+        h.clock.advance(Duration::from_secs(1));
+        let mut all = firsts.clone();
+        all.extend([
+            (
+                Priority::Notice,
+                format!(
+                    "user {USER}: {} more calls refused in the last minute, not written one by \
+                     one; the last: {}",
+                    CONNECTIONS - 1,
+                    set_mode(&names[CONNECTIONS - 1])
+                ),
+            ),
+            (
+                Priority::Notice,
+                format!(
+                    "callers whose user is unknown: 1 more call refused in the last minute, not \
+                     written one by one; the last: {}",
+                    get_state(unknown[1].name())
+                ),
+            ),
+        ]);
+        assert!(
+            soon(|| refusal_lines(&h) == all).await,
+            "one count for each caller with refusals left out: {:#?}",
+            refusal_lines(&h)
+        );
+    });
+}
+
+// Every refusal the D-Bus side writes counts against its caller's one line a minute, whatever
+// refused it: polkit, or an argument the service doesn't take once polkit allows the call (Phase
+// 12 plan D14, Q5). The refusal at polkit's time limit counts too (`time_limit.rs`).
+#[test]
+fn every_kind_of_refusal_counts_against_its_caller_s_line_a_minute() {
+    let h = Harness::start(
+        "refusal-kinds",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+    );
+    zbus::block_on(async {
+        let caller = h.client().await;
+        h.polkit.refuse(&caller.name());
+        for _ in 0..3 {
+            assert!(matches!(
+                caller.main.set_rotation(4).await,
+                Err(Error::NotAuthorized(_))
+            ));
+        }
+        // polkit allows it now, and its argument is refused: still the same caller.
+        h.polkit.allow(&caller.name());
+        assert!(matches!(
+            caller.main.set_rotation(4).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        let lines = refusal_lines(&h);
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        h.clock.advance(MINUTE);
+        let count = (
+            Priority::Notice,
+            format!(
+                "user {USER}: 3 more calls refused in the last minute, not written one by one; \
+                 the last: SetRotation(4) from {} (user {USER}) refused: rotation 4 isn't 0 to 3",
+                caller.name()
+            ),
+        );
+        assert!(
+            soon(|| refusal_lines(&h).contains(&count)).await,
+            "{:#?}",
+            refusal_lines(&h)
+        );
     });
 }

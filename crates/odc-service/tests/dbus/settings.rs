@@ -68,7 +68,10 @@ fn a_refused_caller_changes_nothing() {
             Err(Error::NotAuthorized(_))
         ));
         h.nothing_stored_or_applied(&before);
-        assert!(h.journal_has(&format!("SetMode(3) from {} refused", caller.name())));
+        assert!(h.journal_has(&format!(
+            "SetMode(3) from {} (user {USER}) refused",
+            caller.name()
+        )));
     });
 }
 

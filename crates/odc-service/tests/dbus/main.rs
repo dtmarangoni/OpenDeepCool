@@ -48,6 +48,8 @@ use odc_protocol::{Frame, Message, decode};
 
 use odc_render::{Mode, WINDOW};
 
+use odc_sensors::fake::FakeClock;
+
 use odc_sensors::{
     Binding, Exact, Gpu, GpuKind, Metric, PciAddr, Reading, Readings, Snapshot, Unavailable,
 };
@@ -65,6 +67,8 @@ use odc_service::polkit::{
 };
 
 use odc_service::pulse::Pulse;
+
+use odc_service::refusals::MINUTE;
 
 use odc_service::runtime::{
     DeviceControl, Durations, FrameTap, LevelTap, PROGRESS_WINDOW, Progress, SensorLoop,
@@ -450,6 +454,8 @@ struct Harness {
     status: Arc<RwLock<Status>>,
     /// The watchdog's record, whose D-Bus side's progress the D-Bus side feeds.
     progress: Arc<Progress>,
+    /// The time the refused calls' lines are counted by, which moves only when the test moves it.
+    clock: FakeClock,
 }
 
 impl Harness {
@@ -491,6 +497,7 @@ impl Harness {
         let levels = LevelTap::default();
         let pulse = Arc::new(Pulse::default());
         let progress = Arc::new(Progress::new(Instant::now()));
+        let clock = FakeClock::new();
         let side = Side::start(Parts {
             bus: Bus::Address(bus.address().to_owned()),
             call_limit: limit,
@@ -514,6 +521,7 @@ impl Harness {
             dev: dev.then(|| (GROUP, recording.handle(), Arc::clone(&durations))),
             audio: Arc::clone(&audio),
             progress: Arc::clone(&progress),
+            clock: Arc::new(clock.clone()),
         })
         .expect("the D-Bus side starts");
         Harness {
@@ -533,7 +541,24 @@ impl Harness {
             audio,
             status,
             progress,
+            clock,
         }
+    }
+
+    /// Moves the refusals' clock on by `by`, then waits until the D-Bus side's check each second
+    /// has run twice, so that one of them began after the move and wrote the lines due by then.
+    /// Only where nobody watches and no sound is attached: then each check's progress comes only
+    /// at its start, never from a polkit check within it.
+    async fn after_checks(&self, by: Duration) {
+        self.clock.advance(by);
+        let moved = Instant::now();
+        let first = self
+            .progress_after(moved, WAIT)
+            .await
+            .expect("a check after the move");
+        self.progress_after(first, WAIT)
+            .await
+            .expect("a second check");
     }
 
     /// The D-Bus side's next progress after `than`, once it comes within `limit`.

@@ -8,6 +8,7 @@ pub mod engine;
 pub mod log;
 pub mod polkit;
 pub mod pulse;
+pub mod refusals;
 pub mod runtime;
 pub mod service;
 pub mod settings;

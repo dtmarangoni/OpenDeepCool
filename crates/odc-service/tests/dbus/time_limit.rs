@@ -64,8 +64,10 @@ fn a_polkit_that_never_answers_gets_the_call_refused_at_the_time_limit_and_holds
             "the refused call changed nothing"
         );
         let why = format!(
-            "SetMode(2) from {} refused: the polkit check failed: polkit didn't answer within 2 s",
-            held.name()
+            "SetMode(2) from {} (user {}) refused: the polkit check failed: polkit didn't answer \
+             within 2 s",
+            held.name(),
+            rustix::process::getuid().as_raw()
         );
         assert!(
             h.journal
@@ -75,6 +77,75 @@ fn a_polkit_that_never_answers_gets_the_call_refused_at_the_time_limit_and_holds
             h.journal.lines()
         );
         authority.answer();
+    });
+}
+
+// Phase 12 plan D14, Q5: the refusal at polkit's time limit, a warning, counts against its
+// caller's one line a minute as every refusal does, and the line that counts the refusals left out
+// takes the most severe of their priorities, so a reader who looks only at warnings still sees
+// that polkit didn't answer. The caller is its user, from the bus's own credentials here.
+#[test]
+fn a_refusal_at_the_time_limit_counts_with_its_caller_s_others_and_raises_the_count_s_priority() {
+    let h = Harness::start_with(
+        "silent-polkit-count",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+        Asks::Bus,
+        LIMIT,
+    );
+    zbus::block_on(async {
+        let authority = HeldAuthority::default();
+        let _polkit = authority.serve(&h.bus).await;
+        let caller = h.client().await;
+        assert!(matches!(
+            caller.main.set_rotation(4).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        authority.hold(&caller.name());
+        let held = within(LIMIT + LATE, caller.main.set_mode(2))
+            .await
+            .expect("refused at the limit");
+        assert!(matches!(held, Err(Error::NotAuthorized(_))), "{held:?}");
+        authority.answer();
+        assert!(matches!(
+            caller.main.set_rotation(5).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        let user = rustix::process::getuid().as_raw();
+        let first = (
+            Priority::Notice,
+            format!(
+                "SetRotation(4) from {} (user {user}) refused: rotation 4 isn't 0 to 3",
+                caller.name()
+            ),
+        );
+        let refusals = || {
+            h.journal
+                .lines()
+                .into_iter()
+                .filter(|(_, line)| line.contains(" refused"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            refusals(),
+            std::slice::from_ref(&first),
+            "the caller's first line alone"
+        );
+        h.clock.advance(MINUTE);
+        let count = (
+            Priority::Warning,
+            format!(
+                "user {user}: 2 more calls refused in the last minute, not written one by one; \
+                 the last: SetRotation(5) from {} (user {user}) refused: rotation 5 isn't 0 to 3",
+                caller.name()
+            ),
+        );
+        assert!(
+            soon(|| refusals() == [first.clone(), count.clone()]).await,
+            "{:#?}",
+            refusals()
+        );
     });
 }
 
