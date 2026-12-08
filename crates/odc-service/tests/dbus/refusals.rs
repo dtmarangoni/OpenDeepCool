@@ -369,3 +369,50 @@ fn every_kind_of_refusal_counts_against_its_caller_s_line_a_minute() {
         );
     });
 }
+
+// The watchers are counted by their Unix user, at most 8 each and 32 in all, so `Watch()` and
+// `WatchFrames()` refuse a caller polkit allows when the bus doesn't give its user: `NotAuthorized`,
+// and no watcher (`docs/spec/dbus.md`, Errors; Phase 12 security, Sub-phase 9). Such callers count
+// as one in the journal's refusal lines.
+#[test]
+fn a_watcher_whose_user_the_bus_does_not_give_is_refused() {
+    let h = Harness::start(
+        "unknown-watcher",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+    );
+    zbus::block_on(async {
+        let caller = h.client().await;
+        h.credentials.give(&caller.name(), Identity::default());
+        let watch = caller.main.watch().await;
+        assert!(matches!(watch, Err(Error::NotAuthorized(_))), "{watch:?}");
+        let frames = caller.main.watch_frames().await;
+        assert!(matches!(frames, Err(Error::NotAuthorized(_))), "{frames:?}");
+        let line = |call: &str| {
+            format!(
+                "{call} from {} (user unknown) refused: the bus doesn't say whose the caller is",
+                caller.name()
+            )
+        };
+        assert_eq!(
+            refusal_lines(&h),
+            [(Priority::Notice, line("Watch"))],
+            "the first refusal alone"
+        );
+        h.clock.advance(MINUTE);
+        let count = (
+            Priority::Notice,
+            format!(
+                "callers whose user is unknown: 1 more call refused in the last minute, not \
+                 written one by one; the last: {}",
+                line("WatchFrames")
+            ),
+        );
+        assert!(
+            soon(|| refusal_lines(&h).contains(&count)).await,
+            "{:#?}",
+            refusal_lines(&h)
+        );
+    });
+}
