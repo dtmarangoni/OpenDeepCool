@@ -3,8 +3,8 @@
 Phase 12 had seven specialists review the whole project, one after another, against each technology's official documentation. Each fixed what it could justify and committed its own work. The orchestrator then assessed how their changes fit together and ran every check on the final code. The owner's guideline (`docs/prp/final-deep-review-guideline.md`) and the [plan](../plans/phase-12-deep-review.plan.md) set the process. The [tracking file](../deep-review/deep_review_tracking.md) records each step, commit and check.
 
 - **When:** 2026-11-25 to 2026-12-16. The phase paused after Sub-phase 8, at the owner's request on 2026-12-02, and resumed on 2026-12-04.
-- **Where:** the branch `phase-12-deep-review`, from `a27d4fa`. Nothing is pushed yet; the owner's sign-off comes next.
-- **Size:** 157 commits before this report: 74 that change code, tests, the build or CI (43 `fix`, 14 `test`, 9 `refactor`, 5 `build`, 3 `ci`) and 83 documentation commits. The whole phase changed 183 files; the design's mockup pictures and the review reports are a large part of the lines.
+- **Where:** the branch `phase-12-deep-review`, from `a27d4fa`. Nothing was pushed during the phase. The owner signed it off on 2026-12-16, and the branch was pushed then ([Sign-off](#sign-off)).
+- **Size:** 157 commits before this report: 74 that change code, tests, the build or CI (43 `fix`, 14 `test`, 9 `refactor`, 5 `build`, 3 `ci`) and 83 documentation commits. The whole phase changed 183 files; the design's mockup pictures and the review reports are a large part of the lines. The report and the sign-off added seven more: one `ci`, one `test` and five documentation commits, this report's last update among them.
 
 ## Overall assessment
 
@@ -20,8 +20,9 @@ OpenDeepCool is in good shape for its alpha (Phase 13).
   - UI/UX: the settings app "is well built for its brief";
   - code review: "The code is careful, and the phase's 90 commits did what their messages say".
 - **Everything passes on the final code.** Every check the repository has ran without a password on `6c9a8d1`, and the checks on the real cooler ran in the owner's sitting on the package built from it. All passed (section [Final validation](#final-validation)).
-- **The tests grew with the fixes:** 751 workspace tests at the start, 867 now; 181 display tests of the settings app, 281 now.
-- **What is left:** a few checks that only CI's Arch container can prove, at the sign-off push ([unresolved issues](#unresolved-issues)), and recommendations for Phase 13 and later. No question is waiting for the owner.
+- **The tests grew with the fixes:** 751 workspace tests at the start, 867 at the final validation and 869 after the sign-off's fix; 181 display tests of the settings app, 281 now.
+- **CI passed at the sign-off** on GitHub's Arch containers, after one fix of a test that failed only there (issue 11).
+- **What is left:** recommendations for Phase 13 and later. No issue is open, and no question is waiting for the owner.
 
 ## The acceptance criteria
 
@@ -35,7 +36,7 @@ The guideline's section 9, each with its evidence:
 | Every justified improvement implemented and committed | Section [Implemented improvements](#implemented-improvements); what wasn't changed, and why, is in [Deferred recommendations](#deferred-recommendations) |
 | Integration assessed | Sub-phase 9 ([the log](../deep-review/deep_review_tracking.md#sub-phase-9-the-cross-phase-integration-assessment-from-2026-12-04)): conflicts, duplicates, regressions, unresolved findings and documents against code; its corrections were made by the owning specialists |
 | Final validation performed and documented | Sub-phase 10 ([the log](../deep-review/deep_review_tracking.md#sub-phase-10-the-final-validation-and-regression-testing-from-2026-12-16)) and section [Final validation](#final-validation) |
-| The tracking file accurate | The orchestrator checked each agent's work against the rules before recording it (plan D10). Every one of the 157 commits is named in the tracking file: a comparison of `git log a27d4fa..` with the file found only its latest update, `e15f721`, which its closing update names |
+| The tracking file accurate | The orchestrator checked each agent's work against the rules before recording it (plan D10). Every commit of the phase is named in the tracking file: a comparison of `git log a27d4fa..` with the file found all 163 before its sign-off update, which names itself as "this file's update" |
 | Remaining issues and recommendations documented | Sections [Unresolved issues](#unresolved-issues), [Deferred recommendations](#deferred-recommendations) and [Checks that could not run](#checks-that-could-not-run) |
 | The final report complete | This report |
 
@@ -56,19 +57,21 @@ No specialist found anything Critical or High. Each report's section 5 gives eve
 
 ## Resolved issues
 
-The tracking file's outstanding-issues table held ten issues. Nine are closed:
+The tracking file's outstanding-issues table holds eleven issues, all closed:
 
 | # | Issue | How it was resolved |
 |---|---|---|
 | 1 | The checks on the real cooler need the owner's password | Run in the owner's sitting on 2026-12-16, all passed (plan D1) |
 | 2 | Configuration comments named Releases as Phase 12 | Corrected in `48c8e38` and `e9b60e8` (plan D6) |
 | 3 | Nine findings needed the owner's decision first | Answered on 2026-12-04 (plan D14) and built in Sub-phase 9 by the owning specialists |
+| 4 | Four CI changes only CI's Arch container proves: clippy with `--all-features` (RST-03), the launcher-entry check with `desktop-file-utils` named (ARL-05), the documentation step (Q8), and checkouts without a token with `--locked` cargo commands (Q7) | CI's run 49859994992 at the sign-off passed them all |
 | 5 | The documentation build failed with warnings as errors (`47dd9be`) | Fixed in `de55170` (CRV-06); since `aee95b5` the commit guard and CI build the documentation that way |
 | 6 | The focus ring was drawn around every box holding the focused control | Fixed in `2a644ac` and `12dfc03` (D69) |
 | 7 | The package test left pacman's downloads in `/tmp` | Fixed in `a9ee8b3` (ARL-15) |
 | 8 | A sentence of `docs/spec/dbus.md` didn't hold for every failed call's journal line | `68af156` (SEC-16, a failed `RotateScreen()` now writes its line) and `22e9545` (the sentence) |
 | 9 | A specialist's deliberately failing test runs left 18 folders in `/tmp` | Removed by the same agent; no code change |
 | 10 | The PRD's System Footprint didn't name the license folder and file | `67b3192`, the row, from the Arch Wiki's PKGBUILD article |
+| 11 | CI's first run at the sign-off failed one test from Phase 11: the test rewrote a fake temperature in place, and a read in between cost the sensor registry its source until its 5 s scan | `eee4082`: the test kit's `FakeTree::replace` writes the new reading beside the file and renames it over it; CI's next run passed |
 
 The questions put to the owner are all answered:
 
@@ -82,14 +85,7 @@ The questions put to the owner are all answered:
 
 ## Unresolved issues
 
-- **Issue 4, checks only CI proves.** CI's Arch container runs four changes for the first time at the sign-off push:
-  - clippy with `--all-features` (RST-03);
-  - the launcher-entry check, with `desktop-file-utils` now named (ARL-05);
-  - the documentation step (Q8, `aee95b5`);
-  - checkouts without a token and cargo commands with `--locked` (Q7, `2c6efff`).
-
-  Their commands passed locally; the checkout setting exists only in CI. CI's run at the sign-off is the proof.
-- No other issue is open, and no question waits for the owner.
+None. Issue 4, the checks only CI could prove, closed at the sign-off, when CI's run 49859994992 passed them all ([Sign-off](#sign-off)). No question waits for the owner.
 
 ## Implemented improvements
 
@@ -154,12 +150,14 @@ Not done in this phase, each with its reason. None is a defect.
 - **At the first real uninstall:** check that the cooler's node is back to `root:root` 0600 after `pacman -R` (ARL-02). A test of the remove script proves the step with a fake node.
 - **When a GTK release fixes the announcement crash:** GTK fixed it on its main branch on 2026-12-09 (`209d46ff`), in no release yet. Once a release with the fix is the oldest GTK a user can have, the app's guard (`gtk_announces` in `crates/odc-app/src/ui/window.rs`) can drop its check for GTK's test context. Its `GTK_A11Y=none` check stays, since GTK still gives no context there. The owner decided not to open a GTK issue (plan D16).
 - **The end-to-end run of the app could listen for announcements** (Q14). The in-process display test `announce_atspi` already proves a screen reader hears them.
+- **GitHub's workflow dependency lockfile** (the security review, at the sign-off). GitHub now documents `.github/workflows/actions.lock`, made by the `gh actions-lock` extension, which records each action's tag, commit and repository, and calls it "the strongest protection available", one that "supersedes SHA pinning". Adopting it would change AGENTS.md's sign-off rule on pinned actions and add a GitHub CLI extension on the development PC, so it is the owner's decision, to weigh with the releases.
 
 **Small code and test notes, left by the specialists' judgement**
 - The service checks its watchers one after another: with a polkit that answers no one, a round of n watchers takes n × 5 s. Concurrent checks would bound it (architecture).
 - A cast on a reading's path could be a `try_from` (RST-13); the dev call's names could be sorted (RST-16); the unpublished crates' API notes (RST-17).
 - Long functions, small duplicates that only a new crate could share, a port with one adapter, a theme card's flags, the end-to-end tool's hand-kept usage lists: left as they are (CLN-11 to CLN-15; the code review found no defect in CLN-12 and CLN-15).
 - Two edge cases of the commit-message check (CRV-09); a dev-interface `ReleaseCooler()` that can wait after its caller leaves (CRV-10); a test that dies leaves its empty bus folder in `/tmp` (CRV-12).
+- Two tests read a file that a fake program writes meanwhile, the kind of race behind issue 11, though neither has failed and neither file is a sysfs or proc file (the Rust review, at the sign-off): the sound helper's fake `pw-record` writes its log line in pieces (`crates/odc-audio/tests/helper.rs`), and the music check's fake helper writes its PID in place (`crates/odc-e2e/tests/music_tools.rs`). One `write_all` of the whole line, and a PID written beside and renamed, would close them.
 - The settings and ranking files are checked by path, then opened by path: revisit if another account ever gets write access to the state folder (SEC-09, RST-10). The development PC's root steps trust the owner's checkout (SEC-11).
 - No shadow stack or indirect branch tracking (ARL-11), the icon only as SVG (ARL-13), the dev copy's drop-ins (ARL-14): notes.
 - The display tests print GTK lines while their checks pass. These are four `gdk_seat_ungrab` criticals (`config_page.rs`), because the headless weston has no seat, and six portal warnings (`theme_choice.rs`), because the tests' fake portal serves only the Settings portal. A seat in the test compositor, or the two portals in the fake, would silence them.
@@ -182,7 +180,6 @@ Not done in this phase, each with its reason. None is a defect.
 
 Each is reported as not executed, never as passed:
 
-- **CI's run of issue 4's checks:** at the sign-off push.
 - **A boot:** never tested by booting, by the owner's rule. The start check reads the running service's own start instead, and passed.
 - **The GPU drivers the development PC doesn't have:** checked through fakes only, in the in-process tests and the end-to-end run.
 - **The real uninstall of the cooler's node** (ARL-02): at the next real `pacman -R` (Phase 13).
@@ -222,21 +219,30 @@ Each is reported as not executed, never as passed:
 - The baseline's difference from Phase 11a is the sensor thread's. The same build's sensor check measured 0.070 % and 0.100 % of one core on the same day, so it reads as the PC's state, not a change.
 - The CPU's temperature, read once a second by a separate sampler: the tests' own load stayed under its 50 °C stop. Short bursts of up to 62 °C came during checks that put no load on the CPU, and the PC showed the same kind of burst with no test running. The owner chose to record it and run nothing more (Q16).
 
+**On GitHub's CI, at the sign-off** (2026-12-16, Arch containers):
+
+| Run | Commit | Result |
+|---|---|---|
+| 49850100396 | `63713c7` | `ui` and `privacy` passed. `test` failed one test, the CPU load's stop test (issue 11) |
+| 49859994992 | `023d800`, with issue 11's fix | All three jobs passed: the dependency audit, format, clippy with `--all-features`, the documentation, 869 workspace tests passed with 0 failed and 6 ignored, the udev rules; the display tests 281 passed with 1 ignored; the app's run through AT-SPI 31 passed (`app_real` needs the service, which CI doesn't have); every commit's identity |
+
 ## Notes on the process
 
-- Six problems came up during the phase and are recorded as issues 5 to 10, each fixed by a commit (issue 9 needed none) and proven by a rerun.
+- Seven problems came up during the phase and the sign-off, and are recorded as issues 5 to 11, each fixed by a commit (issue 9 needed none) and proven by a rerun.
   - From plan D10 (owner, 2026-11-26), a failure or regression in a specialist's work went back at once to that same specialist, or to a new agent of its specialty when it couldn't be resumed.
   - The one found before D10, the documentation build (issue 5), stayed with the code review, as D10 says, and was fixed in Sub-phase 8.
 - The orchestrator changed no code (plan D5). Its own commits are the phase's documents.
 - Several agents stopped at usage limits. Each was resumed, or replaced by a new agent of its specialty, after a check that nothing was left half done.
 - The development PC's system packages were updated during Sub-phase 9, so Sub-phase 10 ran every check against the new packages. Omarchy's stock themes changed meanwhile: one was replaced, and the design's counts date the change.
 - During the sitting, a command the orchestrator used to record the state included a stray `sudo -n true`. It changed nothing and was refused, leaving one line in the system journal. The owner was told at once.
+- At the sign-off, the orchestrator's first push named the repository's address instead of its remote. The commit guard's pre-push check then had no remote-tracking branches to leave out, checked the whole history, and refused the push at `311871e`, the October shell guard, whose own list of DeepCreative patterns matches the check. Nothing was pushed, and the push through the named remote went through.
+- CI's first run at the sign-off found a fault that no recorded run on the development PC had shown (issue 11): a test wrote a fake reading in place, and on a busier runner a read could land between emptying the file and writing it. The test kit now replaces such a file whole.
 
 ## Sign-off
 
-Phase 12 is ready for the owner's sign-off (AGENTS.md, How to work):
+The owner signed Phase 12 off on 2026-12-16 (AGENTS.md, How to work):
 
-1. Check CI's pinned actions for newer releases, and update their hashes before the push, so that CI's run covers them.
-2. Push the branch, and wait for CI to pass. Its run is issue 4's proof.
-3. Record the run, and mark the PRD's Phase 12 row `complete`, with `-` in the PR column.
-4. Once CI passes on that last commit, fast-forward `main` to the branch and push it.
+1. **CI's pinned actions:** `actions/checkout` was at its newest release, v7.0.1. `jdx/mise-action` moved from v5.3.0 to v5.6.2, its newest, published that day (`7fb2538`; the security review's check, `63713c7`).
+2. **The push and CI:** the branch was pushed at `63713c7`. CI's run 49850100396 failed one test (issue 11), which the Rust specialist fixed (`eee4082`, `023d800`). CI's run 49859994992 on `023d800` passed all three jobs, which closed issues 4 and 11.
+3. **The records:** this report, the tracking file, the PRD's Phase 12 row (`complete`, with `-` in the PR column) and the README's phase list were updated in one commit.
+4. **`main`:** fast-forwarded to the branch once CI passed on that commit.
