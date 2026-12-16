@@ -160,7 +160,7 @@ Choosing what is already set succeeds and changes nothing: nothing is saved, sen
 | `…Error.AudioNotWanted` | `AttachAudio()` while the display shows no Music mode (owner, 2026-10-26) |
 | `…Error.Failed` | A failure inside the service, such as a settings file it can't write; the text gives the reason (owner, 2026-11-04) |
 
-A call that fails inside the service also leaves a line in the journal, within each user's limit (Who may call), and changes nothing. The service never answers with zbus's own `org.freedesktop.zbus.Error`: a client tells such a failure from a lost connection by its name, and the name doesn't depend on the library (D-Bus Specification, Error names: a service names its errors in its own namespace, read 2026-11-04).
+A call that fails inside the service changes nothing. Its own line in the journal names the call and its caller, and counts within each user's limit (Who may call). When the service can't save the settings, or can't make `AttachAudio()`'s pipe or start the thread that reads it, it also writes an error line each time, outside that limit. The service never answers with zbus's own `org.freedesktop.zbus.Error`: a client tells such a failure from a lost connection by its name, and the name doesn't depend on the library (D-Bus Specification, Error names: a service names its errors in its own namespace, read 2026-11-04).
 
 ## Dev interface
 
