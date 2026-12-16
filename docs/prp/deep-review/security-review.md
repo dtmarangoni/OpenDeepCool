@@ -117,6 +117,7 @@ The service's state directory is `opendeepcool`'s, 0700; both units use `UMask=0
 - `cargo deny check` (cargo-deny 0.22.1, the version Arch ships, and the one installed for this phase) passes; its unmaintained and unsound checks had stopped covering transitive crates (SEC-01, fixed).
 - `Cargo.lock` is committed; the PKGBUILD fetches with `--locked` and builds with `--frozen`, as Arch's Rust package guidelines ask; CI doesn't use `--locked` (SEC-12).
 - CI's two actions are pinned to full commit hashes that match their tags and are their latest releases (GitHub's API, read 2026-11-25: `actions/checkout` v7.0.1 is `3d3c42e…`, `jdx/mise-action` v5.3.0 is `924e7c5…`); the token is read-only.
+  - **(sign-off, 2026-12-16)** `jdx/mise-action` now pins v5.6.2, `409a785…`, its newest release; `actions/checkout` v7.0.1 is still its newest. Each hash is the one its tag names in the action's own repository (section 8, item 16).
 - The PKGBUILD builds the release tag through git with `?signed`, and waits for Phase 13 to name the key and the checksum (SEC-13).
 
 ### The commit guard
@@ -266,6 +267,7 @@ None.
 - **Read-only checks on this PC:** `systemd-analyze security --offline=true` for the three units (section 3); `systemctl show` of both units' `StateDirectoryMode`; `stat` of the state directory (0700 at the time); `getfacl` of existing core dumps; the system bus is dbus-broker (`dbus.service` → `dbus-broker.service`); `/usr/share/dbus-1/system.conf`'s default policy.
 - **Privacy sweep:** every tracked path, every ref and every commit message of the repository compared, letter case ignored, with the local list (24 values): no hit. Committed documents searched for capability lists and driver names next to "real", "this PC" or lists of fakes: only SEC-07's three passages.
 - **CI pins:** GitHub's REST API, `git/ref/tags/v7.0.1` of `actions/checkout` and `v5.3.0` of `jdx/mise-action`: the pinned hashes, and both are the latest releases (2026-07-20 and 2026-11-21).
+  - **(sign-off, 2026-12-16)** `v5.3.0` is no longer `jdx/mise-action`'s latest release: v5.6.2 (2026-12-16) is, and CI now pins it; `v7.0.1` is still `actions/checkout`'s. The checks are in section 9.
 
 ## 7. Proposed improvements and their justification
 
@@ -316,6 +318,12 @@ What changed in behaviour, each for a defect the report proves: a refused caller
 15. **The contract's clause on failed calls** (`22e9545`): `docs/spec/dbus.md`, the paragraph under the errors table. Item 9's commit had written that a failed call's line counts within each user's limit. Only the call's own line does: settings the service can't save, and a pipe or reader thread it can't make for `AttachAudio()`, also write an error line each time, outside the limit. The orchestrator's check found the clause, and SEC-16 was behind it. Text only: the names and the answers are unchanged.
 
 What changed in behaviour: only the service's journal. A `RotateScreen()` the service can't save now also writes the call's line, which names the call, the caller's bus name and its user, within the caller's limit. The save's error line comes each time, as before. Every D-Bus answer, name, method and error, the settings, the frames and the app are as before.
+
+**CI's pinned actions (sign-off, 2026-12-16)**, for AGENTS.md's sign-off rule: "At sign-off, CI's pinned actions are checked for newer releases and their hashes updated (owner, 2026-10-27)":
+
+16. **`jdx/mise-action` to v5.6.2** (`7fb2538`): `.github/workflows/ci.yml`, the three `uses:` lines of the `test`, `ui` and `privacy` jobs, now `jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2`, the commit the tag names in the action's own repository. `actions/checkout` stays at v7.0.1, still its newest release. Nothing else in the workflow changed: none of the five releases after v5.3.0 needs a change for the way CI calls the action (section 10, "CI's pins, judged").
+
+What changed in behaviour: nothing in OpenDeepCool. CI's three jobs run a newer mise-action, which picks, downloads, verifies, caches and exports mise more strictly (section 10).
 
 ## 9. Tests and validation results
 
@@ -388,6 +396,27 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 
 **Deferred to Sub-phase 10:** `--only service` (needs `--dev-interface` and the owner's password): `RotateScreen()` through `Shared::change` on the real bus and polkit, in the packaged service. A settings store that fails can't be made there without root, so the failure's lines stay proven in process.
 
+**CI's pinned actions (sign-off, 2026-12-16).** Read-only calls to GitHub (`gh api`, `git ls-remote`, `gh run view --log`) from about 16:28 UTC, then the guard's run for the `ci:` commit.
+
+| Check | Result |
+|---|---|
+| Each action's releases (`releases`, `releases/latest`) and tags (`git ls-remote --tags`) | `actions/checkout`: v7.0.1 (2026-07-20) is the newest. The releases published after it are backports on older major lines (v6.1.0, v5.1.0, v4.4.0, v3.7.0, v2.8.0), and no tag follows v7.0.1. `jdx/mise-action`: v5.4.0 (2026-11-28), v5.5.0 (2026-12-01), v5.6.0 (2026-12-07), v5.6.1 (2026-12-14) and v5.6.2 (2026-12-16, 04:37 UTC) are newer than the pinned v5.3.0; v5.6.2 is `releases/latest`, and no tag follows it |
+| Each tag's commit, from the action's own repository: `git ls-remote <repository> refs/tags/<tag> 'refs/tags/<tag>^{}'` | v5.6.2: `409a78585f16b1cb5a75497118d8054c35839b01`. v5.3.0, the old pin: `924e7c586e33d7d4bae9c14e26c5d22e2beb6e78`. v7.0.1: `3d3c42e5aac5ba805825da76410c181273ba90b1`, the pin. No peeled line: the three are lightweight tags, and `git/ref/tags/<tag>` gives the same hashes, each with `object.type` commit |
+| Impostor commits: `compare/<commit>...main` in each action's own repository | `409a785` is the tip of mise-action's `main` (`identical`); `3d3c42e` is an ancestor of checkout's `main` (1 ahead, 0 behind). Neither repository is a fork, and GitHub shows both commits' signatures as verified |
+| Upstream's checks on `409a785` (`commits/<sha>/check-runs`) | 27 of 27 passed, among them "Check dist/", which rebuilds the bundle that runs (`dist/index.js`) and fails on any difference, "build", and CodeQL's "Analyze (TypeScript)" |
+| The notes of v5.4.0 to v5.6.2, `action.yml` at `924e7c5` and `409a785`, and the sources of what acts in CI's case | No change needs a workflow change beyond the hash (section 10, "CI's pins, judged") |
+| CI's last run, under v5.3.0 (`a27d4fa`, 2026-11-25), its log | In all three jobs, `mise env --json` printed its JSON (`CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN` and one PATH entry), with no "Falling back to dotenv format"; mise 2026.11.9 was "Verified … against signed checksums"; `ldd` and `tar` came from the container's `/usr` |
+| CI's runs without a cache, 2026-11-17 (v5.2.9) | "Using curl to download mise", then "Verified mise-v2026.11.9-linux-x64.tar.zst against the signed packslip": the container's curl, and the action's own verification |
+| The repository's Actions caches (`actions/caches`) | None: the next run installs mise afresh, the newest release past the 24 h delay |
+| mise's own releases (`jdx/mise`) | v2026.12.9 (2026-12-15, 11:30 UTC) was the newest past the 24 h delay at the check, above v5.6.2's floor of 2025.11.11 |
+| curl(1), the installed manual page | `--proto`, `--proto-redir`, `--connect-timeout`, `--speed-limit`, `--speed-time`, `--max-time` and `--max-filesize`, which v5.6.2 now passes, are all curl options |
+| The guard, for `7fb2538` | Passed: fmt, clippy, the documentation, the tests (867 passed, 0 failed, 6 ignored, 119 suites, as at Sub-phase 10) and `udevadm verify` (2 of 2) |
+| `cargo run -p odc-guard -- history` | Passed: 554 commits checked, 0 binary files in the tree (before this report's commit) |
+
+**Not run, and why:** the workflow itself, which runs only on GitHub after the push: CI's run there is the proof, for the new pin and for `2c6efff`'s token and lock-file changes alike (Q7). No workflow linter: installing one would write outside the repository. The package test and the end-to-end checks: nothing they cover changed. No test reads `ci.yml`'s content; only the guard's own test names its path, as one that runs the Rust checks.
+
+**Deferred to the push:** CI's run on the pushed branch, which the orchestrator starts and records.
+
 ## 10. Remaining concerns and recommendations
 
 - SEC-08 to SEC-13 are recommendations or notes (section 5); SEC-09's hardening is the Rust specialist's to take if wanted.
@@ -418,6 +447,8 @@ No new question for the owner.
 
 **Sub-phase 9, 2026-12-15:** no new question either. SEC-16 was fixed as a defect a test proves, the orchestrator's decision under plan D10, and the failures' own error lines stay as they are (below).
 
+**(sign-off, 2026-12-16)** No question holds up the sign-off. One recommendation for after it, GitHub's workflow dependency lockfile, is at the end of "CI's pins, judged" below.
+
 ### The Arch Linux follow-up's lead, judged (Sub-phase 9, 2026-12-07)
 
 The two root steps that give the cooler's hidraw nodes back to root (ARL-02, Q9): the package's `post_remove` (`_odc_cooler_nodes`, `bc8672e`) and `odc-dev teardown` (`nodes_to_reset` with `lp360_nodes`, `aaf801b`). **Not a finding; no change.**
@@ -445,6 +476,36 @@ The orchestrator asked whether it matters that the error lines of `save` and `at
 - **What they say:** the bus-assigned unique name and the OS's error text; no caller-chosen text, so no log injection.
 - **Why they stay:** they record faults of the service's own resources, which an administrator should see each time, and journald's per-service limit still bounds them (SEC-08). Counting them with a caller's refusals would hide a fault behind a count.
 
+### CI's pins, judged (sign-off, 2026-12-16)
+
+How CI uses the action: three jobs (`test`, `ui`, `privacy`) on GitHub-hosted `ubuntu-latest` runners, each in an `archlinux:base-devel` container, call `jdx/mise-action` with no `with:` inputs. The workflow's `permissions` are `contents: read`, its checkouts keep no token (`persist-credentials: false`), and it uses no secret. `mise.toml`, the only mise file tracked, has only `[tools] rust`: no `[env]`, and there is no `mise.lock`.
+
+**What each release changes for that use.** From the release notes, `action.yml` at both commits, and the sources at `409a785` (`src/env-export.ts`, `src/download-tool.ts`, `src/release-index.ts`, `src/min-version.ts`, `src/mise-path.ts`, `src/github-token.ts`, `src/packslip.ts`, and the parts of `src/index.ts` that find the tools, unpack the archive and check the signatures), against v5.3.0's environment export:
+
+- **v5.4.0:** mise's data moves to the workspace drive on GitHub-hosted Windows runners only. Its fix, that the action and later steps run the verified mise binary by its full path, with its folder ahead of the shims on PATH, covers CI too.
+- **v5.5.0:** the optional `min_version` input, and a security policy. CI sets no input.
+- **v5.6.0:** the experimental `cache_tasks` input, off by default.
+- **v5.6.1:** `github_token` now defaults to the job's token only on github.com (`github.server_url == 'https://github.com' && github.token || ''`), which is CI's case, so it is the same token as before. The new `github_server_token` is empty there, and the internal `github_job_token` only recognises the job's token outside github.com. The breaking change is for GitHub Enterprise Server alone. The token stays masked, kept to the step and its children, and is not exported (`persist_github_token` stays false).
+- **v5.6.2**, point by point:
+  - *With `version` unset, mise must be 2025.11.11 or later.* With the default 24 h `minimum_release_age`, the newest mise past it at the check was v2026.12.9, in mise's release index (`https://mise.jdx.dev/releases.tsv`, 696 rows, each in the strict form v5.6.2 now requires) as on its GitHub releases. The repository holds no cache now, so the next run installs mise afresh; CI's last run had used 2026.11.9, also past the floor.
+  - *The defaults CI relies on* are the same: `cache`, `env`, `export_path` and `install` true, `minimum_release_age` 24h, `persist_github_token` false, `fetch_from_github` true; the action still runs on node24.
+  - *"A failing `mise env` now fails the step":* v5.3.0 ran `mise env --redacted --json` and `mise env --json`, and fell back to `--dotenv` on any error. CI's last run printed the JSON in all three jobs, with no fallback line, so these calls succeed with this `mise.toml`. v5.6.2 also runs `mise version` and `mise env --paths`, and refuses a variable name `GITHUB_ENV` can't hold or a PATH with a line break. CI's variables are `CARGO_HOME`, `RUSTUP_HOME` and `RUSTUP_TOOLCHAIN`, and its one PATH entry is in the PATH mise computes.
+  - *`[env]` can no longer read the action's token during the export:* there is no `[env]`.
+  - *The container's tools:* the action now looks up `tar`, `zstd`, `curl`, `wget` and `ldd` on a PATH without mise's data directory (`src/mise-path.ts`). CI's come from the container's own packages, as the logs show (`/usr/sbin/ldd`, `/usr/sbin/tar`, and the curl that pacman installs). The `tar` arguments are the same (`--zstd -xf`). curl gets limits: https only, also after a redirect, a 30 s connection timeout, a stop when a transfer stays under 1 KiB/s for a minute, and caps on time and size, all of them curl options. The signatures are checked inside the action, not by a container tool: minisign through Node's `crypto` with mise's key built in, and the packslip, which must be signed by mise's own release workflow for that tag. The hosts it reaches are those of v5.3.0: `github.com`, `mise.jdx.dev`, and Sigstore's trust metadata for the packslip check, which CI's runs already passed with v5.2.9.
+  - *The self-hosted runners' points* don't apply: CI uses GitHub-hosted runners.
+  - Its stricter failures (a stalled or oversized download, an index row it can't read, a restored binary that changed) stop CI's step instead of passing it, so CI's run would show them.
+
+**The release's age, judged: sound for this CI, so the pin is v5.6.2.** It was published 2026-12-16 at 04:37 UTC, about 12 hours before this check; its changes were merged on 2026-12-14 (#776 to #781).
+
+- **What it can reach:** the job's token, with `contents: read` and every other scope `none` (GitHub's workflow syntax: "If you specify the access for any of these permissions, all of those that are not specified are set to `none`"); no secret, since the workflow uses none; no token kept by a checkout; the job's own container, on a runner GitHub describes as "ephemeral and clean isolated virtual machines"; and the repository's Actions cache, which later CI runs restore. Nothing CI makes is published: the package is built by makepkg on the user's PC from the release tag (SEC-13). The worst a bad release could do is use the read-only token while the job runs, give CI a wrong result, or leave a cache entry that misleads a later CI run. The commit guard runs fmt, clippy, the documentation and the tests on every commit that touches code, on the owner's PC, before CI.
+- **What it gains:** v5.6.2 hardens CI's own configuration, `version` unset with the default cache: a mise the unsigned index names must always pass the packslip or the signed checksums, an old or malformed index entry can no longer turn the check off, and a restored mise cache is checked before the action trusts it. Staying on v5.6.1 would keep the weaknesses v5.6.2 fixes in this configuration.
+- **What was checked:** the pinned commit is the one its tag names and the tip of the action's own `main`; GitHub shows its signature as verified; upstream's 27 checks passed on it, "Check dist/" among them, which ties the bundle that runs to the sources read here; the release notes match those sources.
+- **What is left:** a harmful change that no one has noticed yet in a release this fresh, limited to the reach above. I read the changes that act in CI's case, not the whole bundle (`dist/index.js`, 4,843 lines added and 2,060 removed): that it matches the sources rests on upstream's "Check dist/" (**unverified** here).
+
+**Impostor commits.** The concern holds. GitHub's own guidance says: "When selecting a SHA, you should verify it is from the action's repository and not a repository fork" (Secure use reference). zizmor's `impostor-commit` audit gives the reason: "a commit that exists only in a fork can be referenced via its parent's `owner/repo` slug". The safeguard here: each hash is the one its tag names in the action's own repository (`git ls-remote` of that repository), and the compare API places it on that repository's `main`.
+
+**For after the sign-off (a recommendation, not a question that holds it up):** GitHub now documents workflow dependency lockfiles. `.github/workflows/actions.lock`, made by the `gh actions-lock` extension, records each action's tag, commit and repository identity, and "A commit that exists only in a fork, or that's no longer reachable from that branch or tag, is rejected when the workflow runs". GitHub calls a lockfile "the strongest protection available", which "supersedes SHA pinning"; mise-action adopted one itself (`c01bfd3`). It would change AGENTS.md's sign-off rule and needs a GitHub CLI extension on the owner's PC, so it is the owner's decision. Recommendation: weigh it in Phase 13, with the releases.
+
 ### Scope overlap
 
 - `odc-sensors`' arithmetic (SEC-05): an impossible reading that aborted the service is the brief's "panics an outsider can trigger"; the fix is three lines and its test.
@@ -465,6 +526,8 @@ The orchestrator asked whether it matters that the error lines of `save` and `at
 
 - `crates/odc-service/src/dbus.rs`, `rotate_screen`: the D-Bus side, whose `Shared::change` the clean-code review wrote (`300b109`). The journal of refused and failed calls is SEC-08's, so the fix is within this review's brief; the call's answer is unchanged.
 - `docs/spec/dbus.md`: one paragraph, the contract's text, not the contract.
+
+**(sign-off, 2026-12-16)** None: CI's pins are in this review's brief (SEC-12, Q7), and only `.github/workflows/ci.yml`'s three `uses: jdx/mise-action` lines changed.
 
 ## 11. Git commit information
 
@@ -498,6 +561,13 @@ The orchestrator asked whether it matters that the error lines of `save` and `at
 | `68af156` | fix: Phase 12 security, a RotateScreen() the service can't save writes the call's journal line, as every setter does |
 | `22e9545` | docs: Phase 12 security, the contract says which journal lines of a failed call count within each user's limit |
 | These additions' own commit (the tracking file lists it) | docs: Phase 12 security review, the Sub-phase 9 correction of a failed call's journal lines, with SEC-16 |
+
+**CI's pinned actions (sign-off, 2026-12-16)**, in order, on `phase-12-deep-review` after `5da42cc`:
+
+| Commit | Subject |
+|---|---|
+| `7fb2538` | ci: Phase 12 sign-off, jdx/mise-action to v5.6.2 |
+| These additions' own commit (the tracking file lists it) | docs: Phase 12 security review, the sign-off's check of CI's pinned actions |
 
 ## 12. Official documentation and technical references
 
@@ -536,6 +606,16 @@ All read on 2026-11-25. The local manual pages are those of the installed packag
   - pipe(2), Errors: `EMFILE`, "The per-process limit on the number of open file descriptors has been reached"; `ENFILE`, "The system-wide limit on the total number of open files has been reached", and "The user hard limit on memory that can be allocated for pipes has been reached", <https://man7.org/linux/man-pages/man2/pipe.2.html>.
   - pipe(7), `/proc/sys/fs/pipe-user-pages-hard`: "When the value of this limit is zero (which is the default), no hard limit is applied"; `pipe-user-pages-soft`: while a user is at it, "individual pipes created by a user will be limited to two pages", default 16384, <https://man7.org/linux/man-pages/man7/pipe.7.html>.
   - pthread_create(3), Errors: `EAGAIN`, "Insufficient resources to create another thread", or a system-imposed limit on the number of threads (`RLIMIT_NPROC`, `threads-max`, `pid_max`), <https://man7.org/linux/man-pages/man3/pthread_create.3.html>. The three manual pages are man-pages 6.20, as man7.org serves them.
+- **Read on 2026-12-16 (sign-off):**
+  - GitHub's REST API, through `gh api`: for `jdx/mise-action` and `actions/checkout`, `releases`, `releases/latest`, `releases/tags/<tag>` (the notes of v5.4.0, v5.5.0, v5.6.0, v5.6.1 and v5.6.2, <https://github.com/jdx/mise-action/releases>), `git/ref/tags/<tag>`, `compare/<base>...<head>`, `commits/<sha>` and `commits/<sha>/check-runs`; for `jdx/mise`, `releases`, <https://github.com/jdx/mise/releases>; for this repository, `actions/caches`, and the logs of CI's runs of 2026-11-17 and 2026-11-25 (`gh run view --log`).
+  - `git ls-remote` of <https://github.com/jdx/mise-action> and <https://github.com/actions/checkout>: their tags.
+  - mise-action's `action.yml` at `924e7c5` (v5.3.0) and at `409a785` (v5.6.2), <https://github.com/jdx/mise-action/blob/409a78585f16b1cb5a75497118d8054c35839b01/action.yml>; at `409a785`, `src/env-export.ts`, `src/download-tool.ts`, `src/release-index.ts`, `src/min-version.ts`, `src/mise-path.ts`, `src/github-token.ts`, `src/packslip.ts`, parts of `src/index.ts`, and `.github/workflows/test.yml` (its `check-dist` job); at `924e7c5`, `src/index.ts`'s environment export.
+  - mise's release index, which the action reads when `version` is unset, <https://mise.jdx.dev/releases.tsv>.
+  - GitHub Docs, Secure use reference: "Using third-party actions" ("Pin actions to a full-length commit SHA … When selecting a SHA, you should verify it is from the action's repository and not a repository fork"; "always audit the source code of the action"; the lockfile as "the strongest protection available"), the least privilege of `GITHUB_TOKEN`, and GitHub-hosted runners as "ephemeral and clean isolated virtual machines", <https://docs.github.com/en/actions/reference/security/secure-use>.
+  - GitHub Docs, Workflow syntax, `permissions`: "If you specify the access for any of these permissions, all of those that are not specified are set to `none`", <https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax>.
+  - GitHub Docs, Workflow dependency lockfiles, <https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles>.
+  - zizmor's audit rules, `impostor-commit`, <https://docs.zizmor.sh/audits/#impostor-commit>.
+  - curl(1), the installed manual page, published at <https://curl.se/docs/manpage.html>: the options v5.6.2 passes.
 - **Unverified:** whether dbus-broker ever ends a method call that gets no reply; whether polkit can accept a check and never answer (as in the architecture review); that a caller not reading its replies never holds the service (reasoned from the bus's design, not tested).
 
 ## Appendix A: Entry points, Phase 12 update (draft, for Q3)
