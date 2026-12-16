@@ -13,11 +13,14 @@
 //! `background`, `transparent`), `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(RRGGBB)`, `rgba(RRGGBBAA)`,
 //! decimal `rgb(r,g,b)` and `rgba(r,g,b,a)`, `0xAARRGGBB`, a gradient's first part that isn't an
 //! angle, or a reference to another key, followed to its colour for at most 16 references, a loop
-//! refused (D72). An alpha is only a number from 0 to 1. The CSS holds only the values written
-//! back from what was parsed. A missing or rejected key takes the fallback its section's reader
-//! gives it (`theme()`, `controls()`, `flyout()`, `picker()`), and a problem names it: in
-//! `shell.toml`'s `[controls]`, read with `[style]`, its old name, Omarchy's own fallbacks (D73,
-//! after the owner's answer of 2026-12-04).
+//! refused (D72). A colour's own alpha is replaced by its key's alpha in a fill, a background and
+//! the picture picker's frames, and multiplied by it in a border (D76). An alpha is read as
+//! Omarchy's readers read it, a quoted one as JavaScript's `Number` reads a text, and one outside
+//! 0 to 1 is clamped (D77, both after the owner's answer of 2026-12-15); one that is no finite
+//! number is refused. The CSS holds only the values written back from what was parsed. A missing
+//! or rejected key takes the fallback its section's reader gives it (`theme()`, `controls()`,
+//! `flyout()`, `picker()`), and a problem names it: in `shell.toml`'s `[controls]`, read with
+//! `[style]`, its old name, Omarchy's own fallbacks (D73, after the owner's answer of 2026-12-04).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -425,8 +428,8 @@ fn read_shell<'a>(shell: Option<&'a str>, problems: &mut Vec<String>) -> Option<
 }
 
 /// One value of `shell.toml`, of the kind its line gives it, as the file writes it (design, D71):
-/// so an alpha written in quotes is still refused (P10-05), and a problem line shows the value as
-/// given.
+/// so an alpha written in quotes is read as JavaScript reads a text (D77), and a problem line shows
+/// the value as given.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Value<'a> {
     /// `key = "…"` or `key = '…'`: the text between the quotes.
@@ -457,6 +460,115 @@ impl Value<'_> {
         };
         text.parse::<f64>().ok().filter(|n| n.is_finite())
     }
+}
+
+/// Whether `value` is a quoted text of white space alone, which a colour or a width reads as
+/// missing (design, D71).
+fn blank(value: Value<'_>) -> bool {
+    matches!(value, Value::Quoted(text) if text.chars().all(js_space))
+}
+
+/// What an alpha key's value gives (design, D77).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Alpha {
+    /// A number from 0 to 1, as it is.
+    Used(f64),
+    /// A number outside 0 to 1, clamped to 0 or 1, which a problem line names.
+    Clamped(f64),
+    /// No number, or none that is finite: the key takes its fallback, which a problem line names.
+    Refused,
+}
+
+impl Alpha {
+    /// An alpha key's value as Omarchy's readers take it (design, D77; its shell's `pickAlpha`,
+    /// `styleRawNum` and `Border.qml`'s `alpha`): a bare number as it is; a quoted text as
+    /// JavaScript's `Number` reads it ([`js_number`]); a word or a list as no number. A number that
+    /// isn't finite is refused, where their `isFinite` checks give the key's default, and one
+    /// outside 0 to 1 is clamped, as their `clamp` does. −0 is 0, written `0`.
+    fn of(value: Value<'_>) -> Alpha {
+        let number = match value {
+            Value::Number(text) => text.parse::<f64>().ok(),
+            Value::Quoted(text) => js_number(text),
+            Value::List(_) | Value::Word(_) => None,
+        };
+        match number.filter(|n| n.is_finite()) {
+            None => Alpha::Refused,
+            Some(n) if n > 1.0 => Alpha::Clamped(1.0),
+            Some(n) if n < 0.0 => Alpha::Clamped(0.0),
+            // From −0 to 1: `abs` makes −0 0 and leaves the rest.
+            Some(n) => Alpha::Used(n.abs()),
+        }
+    }
+}
+
+/// A quoted alpha's text as JavaScript's `Number` reads a text (design, D77; ECMA-262,
+/// StringToNumber): trimmed of white space as `\s` counts it ([`js_space`]), nothing left being 0;
+/// then `0x`, `0o` or `0b`, in either case, and an integer's digits, with no sign
+/// ([`js_integer`]); or a decimal number: an optional sign, digits with an optional `.` and more
+/// digits or a `.` and digits, and an optional exponent, `e` or `E`, a sign and digits. `None` for
+/// anything else, `Infinity` included, which no alpha takes. Rust's `f64` parser takes the same
+/// decimal shapes, and `inf`, `infinity` and `nan` besides, so only ASCII digits, signs, `.`, `e`
+/// and `E` reach it; it rounds to the nearest number, ties to even.
+fn js_number(text: &str) -> Option<f64> {
+    let text = text.trim_matches(js_space);
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    let radix = match text.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 10,
+    };
+    if radix != 10 {
+        return js_integer(&text[2..], radix);
+    }
+    let decimal = text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'));
+    if decimal { text.parse().ok() } else { None }
+}
+
+/// The digits of a `0x`, `0o` or `0b` integer as a JavaScript number (ECMA-262, the Number value
+/// for x): `None` when there is no digit, a digit isn't one of the radix's ASCII digits, or the
+/// integer is too big to be finite, that is at least 2^1024 less 2^970, halfway between the largest
+/// finite number and 2^1024, which rounds to Infinity. Exact to the nearest number, ties to even,
+/// up to 64 significant bits; past them, the first 64 so rounded and then doubled for each further
+/// bit, which differs from JavaScript only in a rare last-place tie, and an alpha only clamps it.
+fn js_integer(digits: &str, radix: u32) -> Option<f64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let width = radix.trailing_zeros();
+    // The significant bits: how many, the first 64 of them, and whether the first 54 are all 1.
+    let (mut bits, mut first, mut ones) = (0_u32, 0_u64, true);
+    for c in digits.chars() {
+        let digit = c.to_digit(radix)?;
+        for shift in (0..width).rev() {
+            let bit = (digit >> shift) & 1 == 1;
+            if bits == 0 && !bit {
+                continue;
+            }
+            bits += 1;
+            if bits <= 54 {
+                ones &= bit;
+            }
+            if bits <= 64 {
+                first = (first << 1) | u64::from(bit);
+            }
+        }
+        if bits > 1024 {
+            return None;
+        }
+    }
+    if bits == 1024 && ones {
+        return None;
+    }
+    let mut n = first as f64;
+    for _ in 64..bits {
+        n *= 2.0;
+    }
+    Some(n)
 }
 
 /// `shell.toml` read line by line as Omarchy's shell reads it (design, D71; its `Color.qml`,
@@ -504,11 +616,14 @@ impl<'a> Shell<'a> {
     /// `key` of `[section]`, as written. A quoted text of white space alone is missing, as
     /// Omarchy's `[controls]` reader takes it (design, D71).
     fn get(&self, section: &str, key: &str) -> Option<Value<'a>> {
+        self.raw(section, key).filter(|value| !blank(*value))
+    }
+
+    /// `key` of `[section]`, as written, a quoted text of white space alone included: an alpha
+    /// reads one as 0, as JavaScript's `Number` reads it (design, D77).
+    fn raw(&self, section: &str, key: &str) -> Option<Value<'a>> {
         let &at = self.index.get(&(section, key))?;
-        match self.entries[at].2 {
-            Value::Quoted(text) if text.chars().all(js_space) => None,
-            value => Some(value),
-        }
+        Some(self.entries[at].2)
     }
 
     /// Whether the file gives `[section]` at least one key.
@@ -519,14 +634,20 @@ impl<'a> Shell<'a> {
     /// `key` of `[controls]` or of `[style]`, `[controls]`' old name, which Omarchy's shell reads
     /// as one (design, D73; its `Style.qml`, `applyShellValues`): where both give it, the one
     /// whose `section.key` first appears later in the file, with its own last value. With the
-    /// section it is read from, where a chain of references starts.
+    /// section it is read from, where a chain of references starts. A quoted text of white space
+    /// alone is missing, as [`Shell::get`] reads it.
     fn control(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
+        self.control_raw(key).filter(|(_, value)| !blank(*value))
+    }
+
+    /// [`Shell::control`], a quoted text of white space alone included, for an alpha (D77).
+    fn control_raw(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
         let at = ["controls", "style"]
             .into_iter()
             .filter_map(|section| self.index.get(&(section, key)).copied())
             .max()?;
-        let (section, _, _) = self.entries[at];
-        Some((section, self.get(section, key)?))
+        let (section, _, value) = self.entries[at];
+        Some((section, value))
     }
 
     /// The colour a colour key's `value` gives (design, D71 and D72): its first part that isn't
@@ -534,8 +655,9 @@ impl<'a> Shell<'a> {
     /// the same way; else a role, lowercased, in the theme's own colours; else one of D71's
     /// literal forms. A number or a list is no colour. The chain must end: a reference to a key
     /// it has already followed, starting with `start`, the key being read, is a loop, and a 17th
-    /// reference is refused. The colour keeps its own alpha; the reading key's own alpha, never
-    /// a followed key's, multiplies it.
+    /// reference is refused. The colour keeps its own alpha: the reading key's alpha, never a
+    /// followed key's, then replaces it in a fill, a background and the picture picker's frames,
+    /// and multiplies it in a border (D76).
     fn colour(
         &self,
         start: (&str, &str),
@@ -584,7 +706,7 @@ const MAX_REFERENCES: usize = 16;
 /// Why a `shell.toml` value gives nothing (design, D71 and D72).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Refusal {
-    /// It isn't of its key's kind: no colour of D71's, no number from 0 to 1, no widths; or a
+    /// It isn't of its key's kind: no colour of D71's, no finite number (D77), no widths; or a
     /// reference to a key the file lacks, or to a value that is no colour.
     Malformed,
     /// A reference names a key the chain has already followed.
@@ -819,6 +941,32 @@ fn shell_problem(key: &str, refused: Option<(Value<'_>, Refusal)>, used: &str) -
     }
 }
 
+/// An alpha key's `value` as [`Alpha::of`] reads it (design, D77): the alpha, its line in
+/// `problems` when it is clamped, or `fallback`, named `used` in the line, when it is refused.
+fn alpha_of(
+    key: &str,
+    value: Value<'_>,
+    fallback: f64,
+    used: &str,
+    problems: &mut Vec<String>,
+) -> f64 {
+    match Alpha::of(value) {
+        Alpha::Used(alpha) => alpha,
+        Alpha::Clamped(alpha) => {
+            problems.push(format!(
+                "shell.toml: `{key}` = {} is outside 0 to 1; {} is used",
+                value.shown(),
+                decimal(alpha)
+            ));
+            alpha
+        }
+        Alpha::Refused => {
+            problems.push(shell_problem(key, Some((value, Refusal::Malformed)), used));
+            fallback
+        }
+    }
+}
+
 /// `shell.toml` `[controls]`, read with `[style]`, its old name (design, D73). A missing or
 /// refused key falls back as Omarchy's shell does (its `Style.qml` and `Border.qml`; D73, the
 /// owner's answer to Q-UIX-5, in place of decisions log D32): a state's colour the theme's own
@@ -907,18 +1055,19 @@ fn controls(
     let selected_fill_alpha = read.omarchy_alpha("selected-fill-alpha", 0.18);
     let selected_border_alpha = read.omarchy_alpha("selected-border-alpha", 1.0);
     let pressed_fill_alpha = read.omarchy_alpha("pressed-fill-alpha", 0.22);
+    // A fill takes its alpha in place of the colour's own, and a border multiplies the two (D76).
     let selected_border = selected_border.times(selected_border_alpha);
     let controls = Controls {
-        normal_fill: normal.times(normal_fill_alpha),
+        normal_fill: normal.at(normal_fill_alpha),
         normal_border: normal_border.times(normal_border_alpha),
         normal_border_width: normal_width,
-        hover_fill: hover.times(hover_fill_alpha),
+        hover_fill: hover.at(hover_fill_alpha),
         hover_border: unless_off(hover_border.times(hover_border_alpha), hover_width),
-        focus_fill: focus.times(focus_fill_alpha),
+        focus_fill: focus.at(focus_fill_alpha),
         focus_border: unless_off(focus_border.times(focus_border_alpha), focus_width),
-        selected_fill: selected.times(selected_fill_alpha),
+        selected_fill: selected.at(selected_fill_alpha),
         selected_border,
-        pressed_fill: pressed.times(pressed_fill_alpha),
+        pressed_fill: pressed.at(pressed_fill_alpha),
     };
     ReadControls {
         controls,
@@ -953,7 +1102,8 @@ const PICKER_FRAME: f64 = 3.0;
 /// `selected-border` at its alpha, and the other tiles' border, `unselected-border` at its alpha,
 /// read as `[tooltip]` is. A missing key takes Omarchy's own default, each on its own (revised
 /// 2026-12-02): the theme's accent at 1.0 for the chosen tile, its foreground at 0.28 for the
-/// others.
+/// others. Each frame is its colour at its alpha alone, the colour's own alpha replaced, as
+/// Omarchy's `composed` gives it (D76).
 fn picker(shell: Option<&Shell<'_>>, own: OwnColours, problems: &mut Vec<String>) -> (Rgba, Rgba) {
     let mut read = Section::new(shell, "image-picker", own, problems);
     let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
@@ -966,10 +1116,7 @@ fn picker(shell: Option<&Shell<'_>>, own: OwnColours, problems: &mut Vec<String>
     );
     let unselected_alpha =
         read.alpha_or("unselected-border-alpha", PICKER_UNSELECTED_ALPHA, "0.28");
-    (
-        selected.times(selected_alpha),
-        unselected.times(unselected_alpha),
-    )
+    (selected.at(selected_alpha), unselected.at(unselected_alpha))
 }
 
 /// Reads `[controls]` keys, `[style]`'s with them, noting each one missing or rejected.
@@ -1042,22 +1189,16 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// An alpha, a number from 0 to 1 given bare: one written in quotes is refused (P10-05);
-    /// `fallback`, named `used` in the problem line, when it is missing or refused.
+    /// An alpha, read as Omarchy's readers read it ([`alpha_of`], D77): bare or in quotes, one
+    /// outside 0 to 1 clamped with its line; `fallback`, named `used` in the problem line, when it
+    /// is missing or refused.
     fn alpha(&mut self, key: &str, fallback: f64, used: &str) -> f64 {
-        match self.value(key) {
+        match self.shell.control_raw(key) {
             None => {
                 self.missing(key, used);
                 fallback
             }
-            Some((_, value)) => value
-                .number()
-                .filter(|a| (0.0..=1.0).contains(a))
-                .unwrap_or_else(|| {
-                    self.problems
-                        .push(shell_problem(key, Some((value, Refusal::Malformed)), used));
-                    fallback
-                }),
+            Some((_, value)) => alpha_of(key, value, fallback, used, self.problems),
         }
     }
 
@@ -1155,9 +1296,11 @@ enum Flyout {
 /// this theme's own colours (its `Color.qml`): its background, its foreground, and for the border
 /// its foreground (a tooltip) or its accent (the list); an alpha is 1.0, as since D58 (D73's
 /// Omarchy alphas are `[controls]`' alone). A reference the theme gives, such as the template's
-/// `hyprland.active-border`, is followed to its colour (D72). The widths, which Omarchy's template
-/// doesn't write, are no problem when missing: a tooltip's is the normal width and at least 1 px
-/// on each side, as Omarchy's button tooltips, and the list's the normal width, as its dropdowns.
+/// `hyprland.active-border`, is followed to its colour (D72). The background is its colour at
+/// `background-alpha` alone, and the border its colour's own alpha times `border-alpha`, as in
+/// Omarchy's shell (D76). The widths, which Omarchy's template doesn't write, are no problem when
+/// missing: a tooltip's is the normal width and at least 1 px on each side, as Omarchy's button
+/// tooltips, and the list's the normal width, as its dropdowns.
 fn flyout(
     shell: Option<&Shell<'_>>,
     which: Flyout,
@@ -1190,7 +1333,7 @@ fn flyout(
     let border_alpha = read.alpha("border-alpha");
     let border_width = read.widths("border-width", width_else, width_else_name);
     Surface {
-        bg: bg.times(bg_alpha),
+        bg: bg.at(bg_alpha),
         // Text stays opaque: its own alpha is dropped, as a `colors.toml` colour's is.
         fg: fg.rgb,
         border: border.times(border_alpha),
@@ -1271,20 +1414,18 @@ impl<'a> Section<'a> {
         self.alpha_or(key, 1.0, "1.0")
     }
 
-    /// An alpha, `fallback` (`used` in the line) when it is missing or rejected.
+    /// An alpha, read as Omarchy's readers read it ([`alpha_of`], D77); `fallback` (`used` in the
+    /// line) when it is missing or rejected.
     fn alpha_or(&mut self, key: &str, fallback: f64, used: &str) -> f64 {
-        match self.value(key) {
+        match self.shell.and_then(|shell| shell.raw(self.name, key)) {
             None => {
                 self.missing(key, used);
                 fallback
             }
-            Some(value) => value
-                .number()
-                .filter(|a| (0.0..=1.0).contains(a))
-                .unwrap_or_else(|| {
-                    self.rejected(key, value, Refusal::Malformed, used);
-                    fallback
-                }),
+            Some(value) => {
+                let key = format!("{}.{key}", self.name);
+                alpha_of(&key, value, fallback, used, self.problems)
+            }
         }
     }
 
@@ -1316,7 +1457,19 @@ impl<'a> Section<'a> {
 }
 
 impl Rgba {
-    /// The same colour, its alpha times `alpha`.
+    /// The same colour at `alpha`, its own alpha replaced: a fill's, a background's and the
+    /// picture picker's frames' (design, D76; Omarchy's `Util.alpha`).
+    #[must_use]
+    fn at(self, alpha: f64) -> Rgba {
+        Rgba {
+            rgb: self.rgb,
+            alpha,
+        }
+    }
+
+    /// The same colour, its alpha times `alpha`: a border's (design, D76; decisions log D39;
+    /// Omarchy's `canonicalColor`).
+    #[must_use]
     fn times(self, alpha: f64) -> Rgba {
         Rgba {
             rgb: self.rgb,

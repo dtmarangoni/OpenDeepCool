@@ -405,7 +405,17 @@ fn every_malformed_value_takes_the_default_and_never_reaches_the_css() {
         );
         assert_only_written_values(&got.tokens.css(), value);
     }
-    let alphas = ["2", "-0.1", "\"x\"", "\"0.4\"", "nan", "inf", "true"];
+    // An alpha that is no finite number (D77): one outside 0 to 1 is clamped, and one in quotes
+    // read as a number, which `an_alpha_outside_0_to_1_is_clamped_and_named` and
+    // `a_quoted_alpha_is_read_as_a_number` check.
+    let alphas = [
+        "\"x\"",
+        "nan",
+        "inf",
+        "true",
+        "\"1e999\"",
+        "\"0.5;} * { color: red\"",
+    ];
     for value in alphas {
         let got = theme(Some(COLORS), Some(&with(SHELL, "normal-fill-alpha", value)));
         // Omarchy's own 0.04 (D73).
@@ -865,12 +875,12 @@ fn a_tooltip_and_the_open_list_s_card_use_only_their_own_tokens() {
     assert!(seen >= 3, "the tooltip's and the card's rules: {seen}");
 }
 
-// The pressed fill (design, D70 and D73): a given `pressed-color` at `pressed-fill-alpha`, with
-// the colour's own alpha; without one, the hover colour at the alpha, Omarchy's own fallback (D73,
-// the owner's answer to Q-UIX-5; `normal-color` before, decisions log D32), never the normal
-// colour, and no problem line, as Omarchy's template writes none (K1). A colour the reader refuses
-// is named and leaves the hover colour (K2). Without a hover colour, both are the theme's
-// foreground, under the hover's one line (K3).
+// The pressed fill (design, D70 and D73): a given `pressed-color` at `pressed-fill-alpha`, the
+// colour's own alpha replaced (D76); without one, the hover colour at the alpha, Omarchy's own
+// fallback (D73, the owner's answer to Q-UIX-5; `normal-color` before, decisions log D32), never
+// the normal colour, and no problem line, as Omarchy's template writes none (K1). A colour the
+// reader refuses is named and leaves the hover colour (K2). Without a hover colour, both are the
+// theme's foreground, under the hover's one line (K3).
 #[test]
 fn a_given_pressed_colour_fills_a_pressed_control() {
     // A hover colour other than the normal one, so the two can't be confused.
@@ -881,7 +891,7 @@ fn a_given_pressed_colour_fills_a_pressed_control() {
     assert!(same(got.tokens.controls.pressed_fill, rgba(hover, 0.22)));
     for (value, want) in [
         ("\"#c05040\"", rgba([0xc0, 0x50, 0x40], 0.22)),
-        ("\"rgba(c05040cc)\"", rgba([0xc0, 0x50, 0x40], 0.8 * 0.22)),
+        ("\"rgba(c05040cc)\"", rgba([0xc0, 0x50, 0x40], 0.22)),
     ] {
         let shell = in_section(&shell, "controls", "pressed-color", Some(value));
         let got = theme(Some(COLORS), Some(&shell));
@@ -1667,10 +1677,26 @@ const ACCENT: Rgb = Rgb([0xd9, 0xa3, 0x5b]);
 const MUTED: Rgb = Rgb([0x9c, 0x95, 0x85]);
 const RED: Rgb = Rgb([0xe0, 0x7a, 0x6e]);
 
+/// The theme with `value` as `[controls]` `normal-border` at `normal-border-alpha = 1.0`, and with
+/// it as `[popups]` `border` at `border-alpha = 1.0`: the tokens `--ctl-normal-border` and
+/// `--pop-border` are then the colour as read, with its own alpha, which a border multiplies by
+/// its key's (D76).
+fn in_both(value: &str) -> (Theme, Theme) {
+    let controls = in_section(SHELL, "controls", "normal-border", Some(value));
+    let controls = in_section(&controls, "controls", "normal-border-alpha", Some("1.0"));
+    let popups = in_section(SHELL, "popups", "border", Some(value));
+    let popups = in_section(&popups, "popups", "border-alpha", Some("1.0"));
+    (
+        theme(Some(COLORS), Some(&controls)),
+        theme(Some(COLORS), Some(&popups)),
+    )
+}
+
 /// The theme with `value` as `[controls]` `normal-color` at `normal-fill-alpha = 1.0`, and with it
 /// as `[popups]` `background` at `background-alpha = 1.0`: the tokens `--ctl-normal-fill` and
-/// `--pop-bg` are then the colour as read, with its own alpha.
-fn in_both(value: &str) -> (Theme, Theme) {
+/// `--pop-bg` are then the colour as read at alpha 1.0, a fill's alpha replacing the colour's own
+/// (D76).
+fn in_fills(value: &str) -> (Theme, Theme) {
     let controls = in_section(SHELL, "controls", "normal-color", Some(value));
     let controls = in_section(&controls, "controls", "normal-fill-alpha", Some("1.0"));
     let popups = in_section(SHELL, "popups", "background", Some(value));
@@ -1682,7 +1708,8 @@ fn in_both(value: &str) -> (Theme, Theme) {
 }
 
 // D71: every form Omarchy's shell takes, in `[controls]` and in `[popups]`, gives its colour with
-// its own alpha, no problem line, and only numbers in the `:root`.
+// its own alpha in a border, no problem line, and only numbers in the `:root`; in a fill, the
+// same colour at the fill's alpha alone (D76).
 #[test]
 fn every_form_omarchy_s_shell_takes_is_read() {
     let hex = rgba([0x12, 0x34, 0x56], 1.0);
@@ -1738,11 +1765,17 @@ fn every_form_omarchy_s_shell_takes_is_read() {
     for (value, want) in cases {
         let (controls, popups) = in_both(value);
         assert_eq!(controls.problems, Vec::<String>::new(), "{value}");
-        assert_eq!(controls.tokens.controls.normal_fill, want, "{value}");
+        assert_eq!(controls.tokens.controls.normal_border, want, "{value}");
         assert_eq!(popups.problems, Vec::<String>::new(), "{value}");
-        assert_eq!(popups.tokens.popups.bg, want, "{value}");
+        assert_eq!(popups.tokens.popups.border, want, "{value}");
         assert_root_written(&controls.tokens.css(), value);
         assert_root_written(&popups.tokens.css(), value);
+        let filled = Rgba { alpha: 1.0, ..want };
+        let (controls, popups) = in_fills(value);
+        assert_eq!(controls.problems, Vec::<String>::new(), "{value}");
+        assert_eq!(controls.tokens.controls.normal_fill, filled, "{value}");
+        assert_eq!(popups.problems, Vec::<String>::new(), "{value}");
+        assert_eq!(popups.tokens.popups.bg, filled, "{value}");
     }
 }
 
@@ -1790,7 +1823,7 @@ fn what_no_form_gives_is_refused_and_named() {
         "\"rgb(1,2,3);\"",
     ];
     for value in refused {
-        let (controls, popups) = in_both(value);
+        let (controls, popups) = in_fills(value);
         assert_eq!(
             controls.tokens.controls.normal_fill,
             rgba(FG.0, 1.0),
@@ -1929,7 +1962,8 @@ fn later_lines_comments_and_quotes_read_as_in_omarchy_s_shell() {
 }
 
 // D71, the lines: S8 a list of four numbers is four widths, and five is no line; S9 an alpha in
-// quotes is refused (P10-05); S15 `.5`, `+0.5` and `1e-1` are no line, so the alpha is missing.
+// quotes is read as a number, with no line (D77, in place of P10-05's refusal); S15 `.5`, `+0.5`
+// and `1e-1` are no line, so the alpha is missing.
 #[test]
 fn numbers_and_lists_take_omarchy_s_shapes() {
     let got = theme(
@@ -1962,11 +1996,8 @@ fn numbers_and_lists_take_omarchy_s_shapes() {
             "normal-fill-alpha = \"0.5\"",
         )),
     );
-    assert_eq!(
-        got.problems,
-        ["shell.toml: `normal-fill-alpha` = \"0.5\" isn't accepted; Omarchy's 0.04 is used"]
-    );
-    assert_eq!(got.tokens.controls.normal_fill.alpha, 0.04);
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.controls.normal_fill.alpha, 0.5);
     for value in [".5", "+0.5", "1e-1"] {
         let line = format!("normal-fill-alpha = {value}");
         let got = theme(
@@ -2049,10 +2080,11 @@ fn a_reference_is_followed_to_its_colour() {
     );
     let got = theme(Some(COLORS), Some(&shell));
     assert_eq!(got.problems, Vec::<String>::new());
+    // A fill: the gradient's first colour at the fill's alpha alone (D76).
     assert!(
         same(
             got.tokens.controls.normal_fill,
-            rgba([0x33, 0xcc, 0xff], 238.0 / 255.0 * 0.04)
+            rgba([0x33, 0xcc, 0xff], 0.04)
         ),
         "{:?}",
         got.tokens.controls.normal_fill
@@ -2157,8 +2189,8 @@ fn only_colours_follow_references() {
 }
 
 /// Whether `line` is one of the problem lines the reader writes for `shell.toml`: no section, or
-/// a key missing or not accepted (the reason after it, if any, one of D72's), with what is used,
-/// on one line, the value shown in 40 characters at most.
+/// a key missing, not accepted (the reason after it, if any, one of D72's) or clamped to 0 or 1
+/// (D77), with what is used, on one line, the value shown in 40 characters at most.
 fn known_form(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("shell.toml: ") else {
         return false;
@@ -2190,6 +2222,14 @@ fn known_form(line: &str) -> bool {
     let Some(shown) = after.strip_prefix(" = ") else {
         return false;
     };
+    for clamped in [
+        " is outside 0 to 1; 1 is used",
+        " is outside 0 to 1; 0 is used",
+    ] {
+        if let Some(value) = shown.strip_suffix(clamped) {
+            return value.chars().count() <= 40;
+        }
+    }
     let Some(at) = shown.rfind(" isn't accepted") else {
         return false;
     };
@@ -2234,13 +2274,17 @@ fn shell_line() -> impl Strategy<Value = String> {
         "border-alpha",
         "border-width",
         "selected-border",
+        "selected-border-alpha",
         "unselected-border",
+        "unselected-border-alpha",
         "active-border",
         "b",
     ]);
     let value = prop_oneof![
         any::<String>().prop_map(|s| format!("\"{s}\"")),
         "[#0-9a-fA-FxXrgbRGBA(),. -]{0,14}".prop_map(|s| format!("\"{s}\"")),
+        // A quoted number as JavaScript's `Number` may read it (D77).
+        "[ +-]{0,2}[0-9.eEoOxXbB]{0,9}[ ]?".prop_map(|s| format!("\"{s}\"")),
         (sections.clone(), keys.clone()).prop_map(|(s, k)| format!("\"{s}.{k}\"")),
         "-?[0-9]{1,3}(\\.[0-9]{1,3})?( -?[0-9]{1,2}){0,4}",
         "[a-zA-Z][a-z-]{0,9}",
@@ -2406,7 +2450,8 @@ fn a_missing_or_refused_border_is_its_state_s_colour() {
 }
 
 // D73, K8 and K10: a missing or refused alpha is Omarchy's own default, named, in a dark theme
-// and a light one alike: no palette in it.
+// and a light one alike: no palette in it. Since D77 one outside 0 to 1 is clamped, with its own
+// line, and one in quotes is read as a number.
 #[test]
 fn a_missing_or_refused_alpha_is_omarchy_s_own_default() {
     let cases: [(&str, f64, &str, AlphaToken); 7] = [
@@ -2444,7 +2489,7 @@ fn a_missing_or_refused_alpha_is_omarchy_s_own_default() {
                 got.problems,
                 [format!("shell.toml: `{key}` is missing; {used} is used")]
             );
-            for value in ["1.5", "\"0.5\""] {
+            for value in ["\"abc\"", "Infinity"] {
                 let got = theme(
                     Some(colors),
                     Some(&in_section(SHELL, "controls", key, Some(value))),
@@ -2457,6 +2502,23 @@ fn a_missing_or_refused_alpha_is_omarchy_s_own_default() {
                     )]
                 );
             }
+            let got = theme(
+                Some(colors),
+                Some(&in_section(SHELL, "controls", key, Some("1.5"))),
+            );
+            assert_eq!(token(&got.tokens.controls), 1.0, "{key} = 1.5");
+            assert_eq!(
+                got.problems,
+                [format!(
+                    "shell.toml: `{key}` = 1.5 is outside 0 to 1; 1 is used"
+                )]
+            );
+            let got = theme(
+                Some(colors),
+                Some(&in_section(SHELL, "controls", key, Some("\"0.5\""))),
+            );
+            assert_eq!(token(&got.tokens.controls), 0.5, "{key} = \"0.5\"");
+            assert_eq!(got.problems, Vec::<String>::new(), "{key} = \"0.5\"");
         }
     }
 }
@@ -2526,4 +2588,469 @@ fn style_is_read_with_controls() {
     // `[style]`'s key names `[controls]`' own, which is no loop.
     let named = format!("{SHELL}\n[style]\nnormal-color = \"controls.normal-color\"\n");
     assert_eq!(normal_fill(&named), rgba(FG.0, 0.04));
+}
+
+// D76 and D77 (design, Answers decided on 2026-12-15): a colour's own alpha, kind by kind, and an
+// alpha as Omarchy's readers take it. Every value is made up.
+
+/// The made-up colour `#123456`.
+const HEX: [u8; 3] = [0x12, 0x34, 0x56];
+
+/// The own alpha of `#12345680`, `rgba(12345680)` and `0x80123456`.
+const OWN: f64 = 128.0 / 255.0;
+
+/// `SHELL` with each `(section, key, value)` of `edits` set, or left out when its value is `None`.
+fn edited(edits: &[(&str, &str, Option<&str>)]) -> String {
+    edits
+        .iter()
+        .fold(SHELL.to_owned(), |shell, (section, key, value)| {
+            in_section(&shell, section, key, *value)
+        })
+}
+
+// D76, A1: a control's fill is its colour at its fill alpha alone, in each state: the colour's
+// own alpha is replaced, as Omarchy's `Util.alpha` replaces it.
+#[test]
+fn a_control_s_fill_takes_its_fill_alpha_in_place_of_the_colour_s_own() {
+    let own = Some("\"#12345680\"");
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[
+            ("controls", "normal-color", own),
+            ("controls", "hover-cursor-color", own),
+            ("controls", "focus-color", own),
+            ("controls", "selected-color", own),
+            ("controls", "pressed-color", own),
+        ])),
+    );
+    assert_eq!(got.problems, Vec::<String>::new());
+    let c = got.tokens.controls;
+    assert_eq!(
+        [
+            c.normal_fill,
+            c.hover_fill,
+            c.focus_fill,
+            c.selected_fill,
+            c.pressed_fill
+        ],
+        [
+            rgba(HEX, 0.04),
+            rgba(HEX, 0.08),
+            rgba(HEX, 0.08),
+            rgba(HEX, 0.18),
+            rgba(HEX, 0.22)
+        ]
+    );
+    assert_eq!(
+        token(&got.tokens.root(), "ctl-normal-fill"),
+        "rgba(18, 52, 86, 0.04)"
+    );
+}
+
+// D76, A2 to A4: a list's and a tooltip's background and the picture picker's two frames are their
+// colour at their key's alpha alone; a missing alpha is its fallback, named.
+#[test]
+fn a_background_and_the_picker_s_frames_take_their_key_s_alpha() {
+    let edits = [
+        ("popups", "background", Some("\"rgba(12345680)\"")),
+        ("tooltip", "background", Some("\"0x80123456\"")),
+        ("tooltip", "background-alpha", Some("0.5")),
+        ("image-picker", "selected-border", Some("\"#12345680\"")),
+        ("image-picker", "selected-border-alpha", Some("1.0")),
+        (
+            "image-picker",
+            "unselected-border",
+            Some("\"rgba(18,52,86,0.5)\""),
+        ),
+    ];
+    let got = theme(Some(COLORS), Some(&edited(&edits)));
+    assert_eq!(got.problems, Vec::<String>::new());
+    let t = got.tokens;
+    assert_eq!(t.popups.bg, rgba(HEX, 0.9));
+    assert_eq!(t.tooltip.bg, rgba(HEX, 0.5));
+    assert_eq!(t.chosen.pick_selected, rgba(HEX, 1.0));
+    assert_eq!(t.chosen.pick_unselected, rgba(HEX, 0.28));
+    let mut more = edits.to_vec();
+    more.push(("tooltip", "background-alpha", None));
+    more.push(("image-picker", "unselected-border-alpha", None));
+    let got = theme(Some(COLORS), Some(&edited(&more)));
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `tooltip.background-alpha` is missing; 1.0 is used",
+            "shell.toml: `image-picker.unselected-border-alpha` is missing; 0.28 is used",
+        ]
+    );
+    assert_eq!(got.tokens.tooltip.bg, rgba(HEX, 1.0));
+    assert_eq!(got.tokens.chosen.pick_unselected, rgba(HEX, 0.28));
+}
+
+// D76, A5: a border is its colour's own alpha times its key's, as before (decisions log D39):
+// a control's, the chosen toggle's, the list's and the tooltip's, and the state's colour that
+// stands in for a missing control border, while that colour fills at the fill alpha alone.
+#[test]
+fn a_border_takes_its_colour_s_own_alpha_times_its_key_s() {
+    let own = Some("\"#12345680\"");
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[
+            ("controls", "normal-border", own),
+            ("controls", "selected-border", own),
+            ("controls", "selected-border-width", Some("1")),
+            ("controls", "selected-border-alpha", Some("0.5")),
+            ("popups", "border", Some("\"rgba(12345680)\"")),
+            ("popups", "border-alpha", Some("0.5")),
+            ("tooltip", "border", Some("\"0x80123456\"")),
+        ])),
+    );
+    assert_eq!(got.problems, Vec::<String>::new());
+    let t = got.tokens;
+    for (name, got, want) in [
+        ("normal border", t.controls.normal_border, OWN * 0.4),
+        ("chosen toggle", t.chosen.toggle_border, OWN * 0.5),
+        ("list", t.popups.border, OWN * 0.5),
+        ("tooltip", t.tooltip.border, OWN * 0.5),
+    ] {
+        assert!(same(got, rgba(HEX, want)), "{name}: {got:?}");
+    }
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[
+            ("controls", "normal-color", own),
+            ("controls", "normal-border", None),
+        ])),
+    );
+    assert_eq!(
+        got.problems,
+        ["shell.toml: `normal-border` is missing; `normal-color` is used"]
+    );
+    let c = got.tokens.controls;
+    assert_eq!(c.normal_fill, rgba(HEX, 0.04));
+    assert!(same(c.normal_border, rgba(HEX, OWN * 0.4)), "{c:?}");
+}
+
+// D76, A6: the key that reads a colour decides, whatever key a reference names: the same gradient
+// fills at the fill alpha alone and borders the list at its own alpha times the list's.
+#[test]
+fn the_reading_key_decides_whether_an_alpha_is_replaced_or_multiplied() {
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[
+            (
+                "hyprland",
+                "active-border",
+                Some("\"rgba(33ccffee) rgba(00ff99ee) 45deg\""),
+            ),
+            (
+                "controls",
+                "normal-color",
+                Some("\"hyprland.active-border\""),
+            ),
+            ("popups", "border", Some("\"hyprland.active-border\"")),
+        ])),
+    );
+    assert_eq!(got.problems, Vec::<String>::new());
+    let blue = [0x33, 0xcc, 0xff];
+    assert_eq!(got.tokens.controls.normal_fill, rgba(blue, 0.04));
+    assert!(
+        same(got.tokens.popups.border, rgba(blue, 238.0 / 255.0 * 0.6)),
+        "{:?}",
+        got.tokens.popups.border
+    );
+}
+
+// D76, A7: `transparent`, black at alpha 0, is black at the key's alpha where it is replaced, and
+// stays invisible in a border.
+#[test]
+fn transparent_fills_black_at_the_key_s_alpha_and_draws_no_border() {
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[
+            ("controls", "normal-color", Some("\"transparent\"")),
+            ("image-picker", "selected-border", Some("\"transparent\"")),
+            ("image-picker", "selected-border-alpha", Some("1.0")),
+            ("popups", "border", Some("\"transparent\"")),
+        ])),
+    );
+    assert_eq!(got.problems, Vec::<String>::new());
+    let t = got.tokens;
+    assert_eq!(t.controls.normal_fill, rgba([0, 0, 0], 0.04));
+    assert_eq!(token(&t.root(), "ctl-normal-fill"), "rgba(0, 0, 0, 0.04)");
+    assert_eq!(t.chosen.pick_selected, rgba([0, 0, 0], 1.0));
+    assert_eq!(t.popups.border.alpha, 0.0);
+}
+
+// D76, A8 and A9: a colour with no alpha of its own draws as before, so the made-up whole theme
+// gives the same `:root` (`ROOT`); a text colour still drops its own alpha.
+#[test]
+fn a_colour_without_an_alpha_of_its_own_and_a_text_draw_as_before() {
+    for value in ["\"#123456\"", "\"rgba(18,52,86,1)\""] {
+        let got = theme(
+            Some(COLORS),
+            Some(&edited(&[("controls", "normal-color", Some(value))])),
+        );
+        assert_eq!(got.problems, Vec::<String>::new(), "{value}");
+        assert_eq!(got.tokens.controls.normal_fill, rgba(HEX, 0.04), "{value}");
+    }
+    assert_eq!(theme(Some(COLORS), Some(SHELL)).tokens.root(), ROOT);
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[("tooltip", "text", Some("\"#12345680\""))])),
+    );
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.tooltip.fg, Rgb(HEX));
+}
+
+/// What reads an alpha from the tokens.
+type TokenAlpha = fn(&Tokens) -> f64;
+
+/// An alpha key D77's checks write: its section and key, what reads its alpha from the tokens,
+/// and its fallback, as a number and as the problem line names it.
+type AlphaKey = (&'static str, &'static str, TokenAlpha, f64, &'static str);
+
+/// Three of the fifteen alpha keys, one of each reader: `[controls]`', `[tooltip]`'s, and
+/// `[image-picker]`'s, whose fallbacks differ (Omarchy's 0.04, 1.0 and 0.28).
+fn alpha_keys() -> [AlphaKey; 3] {
+    [
+        (
+            "controls",
+            "normal-fill-alpha",
+            |t| t.controls.normal_fill.alpha,
+            0.04,
+            "Omarchy's 0.04",
+        ),
+        (
+            "tooltip",
+            "background-alpha",
+            |t| t.tooltip.bg.alpha,
+            1.0,
+            "1.0",
+        ),
+        (
+            "image-picker",
+            "unselected-border-alpha",
+            |t| t.chosen.pick_unselected.alpha,
+            0.28,
+            "0.28",
+        ),
+    ]
+}
+
+/// A key's name as its problem line gives it: `[controls]`' bare, another section's after it.
+fn line_key(section: &str, key: &str) -> String {
+    if section == "controls" {
+        key.to_owned()
+    } else {
+        format!("{section}.{key}")
+    }
+}
+
+// D77, B1 and B2: an alpha outside 0 to 1 is clamped to 1 or 0, with a line that shows the value
+// as given, bare or quoted, in each reader.
+#[test]
+fn an_alpha_outside_0_to_1_is_clamped_and_named() {
+    let fixed: [(&str, &str, &str, TokenAlpha, &str); 5] = [
+        (
+            "controls",
+            "normal-fill-alpha",
+            "1.5",
+            |t| t.controls.normal_fill.alpha,
+            "1",
+        ),
+        (
+            "popups",
+            "border-alpha",
+            "2",
+            |t| t.popups.border.alpha,
+            "1",
+        ),
+        (
+            "tooltip",
+            "background-alpha",
+            "\"1.5\"",
+            |t| t.tooltip.bg.alpha,
+            "1",
+        ),
+        (
+            "controls",
+            "normal-border-alpha",
+            "-0.2",
+            |t| t.controls.normal_border.alpha,
+            "0",
+        ),
+        (
+            "image-picker",
+            "unselected-border-alpha",
+            "-1",
+            |t| t.chosen.pick_unselected.alpha,
+            "0",
+        ),
+    ];
+    for (section, key, value, get, to) in fixed {
+        let got = theme(Some(COLORS), Some(&edited(&[(section, key, Some(value))])));
+        assert_eq!(
+            got.problems,
+            [format!(
+                "shell.toml: `{}` = {value} is outside 0 to 1; {to} is used",
+                line_key(section, key)
+            )]
+        );
+        let want = if to == "1" { 1.0 } else { 0.0 };
+        assert_eq!(get(&got.tokens), want, "{section}.{key} = {value}");
+    }
+    // The table's other rows, in each reader.
+    let rows = [
+        ("1.5", 1.0),
+        ("2", 1.0),
+        ("\"1.5\"", 1.0),
+        ("\"5.\"", 1.0),
+        ("\"1e1\"", 1.0),
+        ("\"0x2\"", 1.0),
+        ("-0.2", 0.0),
+        ("-1", 0.0),
+        ("\"-0.2\"", 0.0),
+        ("\"-1e-1\"", 0.0),
+    ];
+    for (value, want) in rows {
+        for (section, key, get, _, _) in alpha_keys() {
+            let got = theme(Some(COLORS), Some(&edited(&[(section, key, Some(value))])));
+            assert_eq!(
+                got.problems,
+                [format!(
+                    "shell.toml: `{}` = {value} is outside 0 to 1; {} is used",
+                    line_key(section, key),
+                    decimal(want)
+                )]
+            );
+            assert_eq!(get(&got.tokens), want, "{section}.{key} = {value}");
+        }
+    }
+}
+
+// D77, B3: a quoted alpha is read as JavaScript's `Number` reads a text, with no line, in each
+// reader; `"-0"` is 0, written `0`, never `-0`.
+#[test]
+fn a_quoted_alpha_is_read_as_a_number() {
+    let rows = [
+        ("0.4", 0.4),
+        ("\"0.4\"", 0.4),
+        ("\"0.5\"", 0.5),
+        ("\" 0.5 \"", 0.5),
+        ("'0.5'", 0.5),
+        ("\"+0.5\"", 0.5),
+        ("\".5\"", 0.5),
+        ("\"5e-1\"", 0.5),
+        ("\"5E-1\"", 0.5),
+        ("\"1.\"", 1.0),
+        ("\"1e0\"", 1.0),
+        ("\"0x1\"", 1.0),
+        ("\"0b1\"", 1.0),
+        ("\"0o1\"", 1.0),
+        ("\"   \"", 0.0),
+        ("\"0X0\"", 0.0),
+        ("\"-0\"", 0.0),
+        ("\"0e5\"", 0.0),
+    ];
+    for (value, want) in rows {
+        for (section, key, get, _, _) in alpha_keys() {
+            let got = theme(Some(COLORS), Some(&edited(&[(section, key, Some(value))])));
+            assert_eq!(
+                got.problems,
+                Vec::<String>::new(),
+                "{section}.{key} = {value}"
+            );
+            assert_eq!(get(&got.tokens), want, "{section}.{key} = {value}");
+            assert_root_written(&got.tokens.css(), value);
+        }
+    }
+    let got = theme(
+        Some(COLORS),
+        Some(&edited(&[(
+            "controls",
+            "normal-fill-alpha",
+            Some("\"-0\""),
+        )])),
+    );
+    assert!(got.tokens.controls.normal_fill.alpha.is_sign_positive());
+    assert_eq!(
+        token(&got.tokens.root(), "ctl-normal-fill"),
+        "rgba(228, 220, 203, 0)"
+    );
+}
+
+// D77, B4: a value that is no number, or no finite one, is still refused, with the key's fallback
+// and its line in each reader, and none of its text reaches the CSS. A bare `.5`, `+0.5` or `1e-1`
+// is still no line, so the key is missing (D71's S15, in `numbers_and_lists_take_omarchy_s_shapes`).
+#[test]
+fn an_alpha_that_is_no_finite_number_is_refused() {
+    let too_long = format!("1{}", "0".repeat(400));
+    let refused = [
+        "\"abc\"",
+        "\"0.5.5\"",
+        "\"1 2\"",
+        "\"- 0.5\"",
+        "\"-0x1\"",
+        "\"+0x1\"",
+        "\"0x\"",
+        "\"1e\"",
+        "\".\"",
+        "\"+\"",
+        "\"1_0\"",
+        "\"0.5;} * { color: red\"",
+        "\"Infinity\"",
+        "\"-Infinity\"",
+        "\"1e999\"",
+        "\"NaN\"",
+        "\"inf\"",
+        "\"infinity\"",
+        &too_long,
+        "Infinity",
+        "NaN",
+        "accent",
+        "0.5 0.5",
+        "\"hyprland.active-border\"",
+    ];
+    for value in refused {
+        for (section, key, get, fallback, used) in alpha_keys() {
+            let got = theme(Some(COLORS), Some(&edited(&[(section, key, Some(value))])));
+            let shown: String = value.chars().take(40).collect();
+            assert_eq!(
+                got.problems,
+                [format!(
+                    "shell.toml: `{}` = {shown} isn't accepted; {used} is used",
+                    line_key(section, key)
+                )]
+            );
+            assert_eq!(get(&got.tokens), fallback, "{section}.{key} = {value}");
+            if value.starts_with('"') {
+                assert_only_written_values(&got.tokens.css(), value);
+            } else {
+                assert_root_written(&got.tokens.css(), value);
+            }
+        }
+    }
+}
+
+// D77: JavaScript's `Number`, as an alpha reads a quoted text: a `0x`, `0o` or `0b` integer is
+// exact to 64 bits, and too big to be finite only from 2^1024 less 2^970, where the nearest
+// number is Infinity (ECMA-262, the Number value for x).
+#[test]
+fn a_non_decimal_integer_is_finite_up_to_javascript_s_bound() {
+    assert_eq!(js_number("0xff"), Some(255.0));
+    assert_eq!(js_number("0o17"), Some(15.0));
+    assert_eq!(js_number("0B101"), Some(5.0));
+    assert_eq!(js_number("0x000001"), Some(1.0));
+    assert_eq!(js_number("0x1fffffffffffff"), Some(9_007_199_254_740_991.0));
+    // 2^53 + 1 is halfway between two numbers, and takes the even one, 2^53.
+    assert_eq!(js_number("0x20000000000001"), Some(9_007_199_254_740_992.0));
+    // 1024 bits whose first 54 are 53 ones and a 0: f64::MAX, finite. The first 54 all ones:
+    // 2^1024 less 2^970, halfway to 2^1024, which is Infinity. 1025 bits: Infinity.
+    let below = format!("0x{}8{}", "f".repeat(13), "0".repeat(242));
+    assert_eq!(js_number(&below), Some(f64::MAX));
+    let above = format!("0x{}c{}", "f".repeat(13), "0".repeat(242));
+    assert_eq!(js_number(&above), None);
+    assert_eq!(js_number(&format!("0x1{}", "0".repeat(256))), None);
+    for no in ["0x", "0xg", "0o8", "0b2", "0x1.5", "-0x1", "0x٣"] {
+        assert_eq!(js_number(no), None, "{no}");
+    }
 }
