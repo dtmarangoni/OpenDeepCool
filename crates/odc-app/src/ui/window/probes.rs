@@ -5,6 +5,7 @@ use gtk::prelude::*;
 
 use super::Window;
 use crate::model::View;
+use crate::theme::Tokens;
 use crate::ui::banners::Banners;
 use crate::ui::config_page::ConfigPage;
 use crate::ui::display_page::DisplayPage;
@@ -16,6 +17,11 @@ impl Window {
     /// The view shown last, for the tests.
     pub fn shown(&self) -> Option<View> {
         self.0.shown.borrow().clone()
+    }
+
+    /// The tokens the window's CSS was last loaded from, for the tests.
+    pub fn shown_tokens(&self) -> Option<Tokens> {
+        self.0.shown_tokens.get()
     }
 
     pub fn names(&self) -> &Names {

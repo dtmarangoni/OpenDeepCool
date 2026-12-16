@@ -1,6 +1,6 @@
-//! The app's flags (Phase 10 plan, Task 4; Phase 11 plan, Tasks 3 and 11): `--report`, which a
-//! user gives alone, and the five the tests give, never environment variables (owner,
-//! 2026-10-24). Anything else is refused.
+//! The app's flags (Phase 10 plan, Task 4; Phase 11 plan, Tasks 3 and 11; the design's D78):
+//! `--report`, which a user gives alone, and the six the tests give, never environment variables
+//! (owner, 2026-10-24). Anything else is refused.
 
 use std::path::PathBuf;
 
@@ -11,6 +11,10 @@ pub struct Flags {
     pub service_address: Option<String>,
     /// The folder in place of `~/.local/state/omarchy`.
     pub omarchy_state: Option<PathBuf>,
+    /// The folder in place of `~/.config/omarchy`, where the user's own `shell.toml` is
+    /// (`docs/design/settings-app.md`, D78). A test that gives another flag and not this one
+    /// reads no user's file.
+    pub omarchy_config: Option<PathBuf>,
     /// A file each preview frame the service sends is added to, for the end-to-end run's
     /// comparison with the dev recording (Phase 10 plan, Task 9; decisions log D84).
     pub frame_log: Option<PathBuf>,
@@ -26,13 +30,14 @@ pub struct Flags {
 }
 
 pub const USAGE: &str = "usage: opendeepcool [--report] [--service-address ADDRESS] \
-                         [--omarchy-state DIR] [--frame-log FILE] [--user-bus-address ADDRESS] \
-                         [--pkexec PROGRAM]";
+                         [--omarchy-state DIR] [--omarchy-config DIR] [--frame-log FILE] \
+                         [--user-bus-address ADDRESS] [--pkexec PROGRAM]";
 
 /// The flags' names.
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 6] = [
     "--service-address",
     "--omarchy-state",
+    "--omarchy-config",
     "--frame-log",
     "--user-bus-address",
     "--pkexec",
@@ -43,6 +48,7 @@ impl Flags {
     pub fn testing(&self) -> bool {
         self.service_address.is_some()
             || self.omarchy_state.is_some()
+            || self.omarchy_config.is_some()
             || self.frame_log.is_some()
             || self.user_bus_address.is_some()
             || self.pkexec.is_some()
@@ -86,6 +92,7 @@ pub fn parse(args: &[String]) -> Result<Flags, String> {
         let taken = match name {
             "--service-address" => flags.service_address.replace(value).is_some(),
             "--omarchy-state" => flags.omarchy_state.replace(PathBuf::from(value)).is_some(),
+            "--omarchy-config" => flags.omarchy_config.replace(PathBuf::from(value)).is_some(),
             "--frame-log" => flags.frame_log.replace(PathBuf::from(value)).is_some(),
             "--user-bus-address" => flags.user_bus_address.replace(value).is_some(),
             _ => flags.pkexec.replace(PathBuf::from(value)).is_some(),
@@ -155,6 +162,35 @@ mod tests {
         );
         assert_eq!(boot.pkexec, Some(PathBuf::from("/tmp/fake/pkexec")));
         assert!(boot.testing());
+    }
+
+    // D78 (design, 2026-12-15): the user's folder in place of `~/.config/omarchy`, a test's flag
+    // with the others' rules.
+    #[test]
+    fn omarchy_config_is_a_test_s_flag_like_the_others() {
+        let want = Flags {
+            omarchy_config: Some(PathBuf::from("/tmp/config")),
+            ..Flags::default()
+        };
+        assert_eq!(
+            parse(&args(&["--omarchy-config", "/tmp/config"])),
+            Ok(want.clone())
+        );
+        assert_eq!(
+            parse(&args(&["--omarchy-config=/tmp/config"])),
+            Ok(want.clone())
+        );
+        assert!(want.testing(), "a test's flag, alone too");
+        assert!(USAGE.contains("[--omarchy-config DIR]"));
+        for bad in [
+            &["--omarchy-config"][..],
+            &["--omarchy-config="],
+            &["--omarchy-config", ""],
+            &["--omarchy-config", "/a", "--omarchy-config=/b"],
+            &["--omarchy-config=/a", "--report"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

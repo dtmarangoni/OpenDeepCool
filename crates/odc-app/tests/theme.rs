@@ -2,8 +2,13 @@
 //! Omarchy theme's colours where the design puts them; a theme switch done as Omarchy does it,
 //! taken within 1 s with the page and scroll position kept and the reload logged; no Omarchy
 //! folder, the default dark theme, then a light theme with a key missing appearing later; and
-//! the window opaque throughout. Made-up colours only. On a 900 × 600 output, so the Display
-//! page scrolls. Through `common::run_at`; behind the `weston-tests` feature.
+//! the window opaque throughout. Since the design's D78 (2026-12-15), the user's own
+//! `shell.toml` too: created, edited in place and by a rename, and removed, each taken within
+//! 1 s; a change to `[font]` alone reloading nothing; kept over a theme switch; never read while
+//! OpenDeepCool's own theme is chosen, and read at once, before any frame, when the system's
+//! theme is followed again; its folder created later; and a link to a file elsewhere. Made-up
+//! colours and folders only. On a 900 × 600 output, so the Display page scrolls. Through
+//! `common::run_at`; behind the `weston-tests` feature.
 
 mod common;
 
@@ -12,11 +17,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use odc_app::theme::{Rgb, Tokens};
-use odc_app::ui::omarchy::{LiveTheme, theme_dir};
+use odc_app::ui::omarchy::{LiveTheme, QUIET, theme_dir};
 use odc_app::ui::window::Window;
 use odc_app::ui::{Request, preview};
 use odc_protocol::Frame;
@@ -27,7 +32,7 @@ fn main() -> ExitCode {
     common::run_at(&CHECKS, (900, 600))
 }
 
-const CHECKS: [(&str, Check); 3] = [
+const CHECKS: [(&str, Check); 8] = [
     (
         "a_sample_omarchy_theme_s_colours_where_the_design_puts_them",
         sample,
@@ -40,6 +45,20 @@ const CHECKS: [(&str, Check); 3] = [
         "no_omarchy_folder_then_a_light_theme_missing_a_key",
         no_folder,
     ),
+    (
+        "the_user_s_shell_toml_created_edited_and_removed_within_1_s",
+        user_file,
+    ),
+    ("a_theme_switch_keeps_the_user_s_keys", user_over_a_switch),
+    (
+        "the_user_s_file_is_read_only_while_the_system_s_theme_is_followed",
+        user_followed,
+    ),
+    (
+        "the_user_s_folder_created_later_is_found",
+        user_folder_later,
+    ),
+    ("a_linked_user_s_file_is_followed", user_link),
 ];
 
 /// A made-up dark theme: the mockups' sample colours.
@@ -142,12 +161,22 @@ fn write_theme(dir: &Path, colors: &str) {
     fs::write(dir.join("shell.toml"), SHELL).expect("shell.toml");
 }
 
-/// A window following the theme in `state`, and what the theme logged.
+/// A window following the theme in `state`, and what the theme logged, with no user's folder.
 fn themed(app: &gtk::Application, state: &Path) -> (Window, LiveTheme, Log<String>) {
+    themed_with(app, state, None)
+}
+
+/// A window following the theme in `state` and the user's folder `config`, both handed to the
+/// theme as the app hands them, and what the theme logged.
+fn themed_with(
+    app: &gtk::Application,
+    state: &Path,
+    config: Option<&Path>,
+) -> (Window, LiveTheme, Log<String>) {
     let logged: Log<String> = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&logged);
     let log = move |line: &str| sink.borrow_mut().push(line.to_owned());
-    let omarchy = LiveTheme::first(Some(state), &log).map(|theme| theme.tokens);
+    let omarchy = LiveTheme::first(Some(state), config, &log).map(|theme| theme.tokens);
     let window = Window::new(
         app,
         |_: Request| {},
@@ -156,8 +185,14 @@ fn themed(app: &gtk::Application, state: &Path) -> (Window, LiveTheme, Log<Strin
     );
     window.omarchy_theme(omarchy);
     window.announce_with(|_| {});
-    let live = LiveTheme::follow(&window, Some(state.to_path_buf()), omarchy, log)
-        .expect("a state folder");
+    let live = LiveTheme::follow(
+        &window,
+        Some(state.to_path_buf()),
+        config.map(Path::to_path_buf),
+        omarchy,
+        log,
+    )
+    .expect("a state folder");
     window.widget().present();
     run_until("the window maps", || {
         window.preview().widget().is_mapped() && window.preview().widget().width() > 0
@@ -329,5 +364,203 @@ fn no_folder(app: &gtk::Application) {
     run_for(Duration::from_millis(200));
     check_colours(&window, &tokens, "the light theme");
     assert!(!window.prefers_dark());
+    close(window);
+}
+
+// D78 (design, 2026-12-15): the user's own `shell.toml`, beside the made-up state folder. Each
+// change is seen through the selected tile's border, the theme's chosen frame (D67).
+
+/// A made-up user's `shell.toml` that gives the chosen frame `colour`.
+fn user_shell(colour: &str) -> String {
+    format!("[image-picker]\nselected-border = \"{colour}\"\n")
+}
+
+/// The chosen frame of the theme the window was given last.
+fn picked(live: &LiveTheme) -> Option<Rgb> {
+    live.tokens().map(|tokens| tokens.chosen.pick_selected.rgb)
+}
+
+/// Waits until the window was given the chosen frame `want`, within 1 s of `started`.
+fn taken(live: &LiveTheme, started: Instant, want: &str, what: &str) {
+    run_until(what, || picked(live) == Some(rgb(want)));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{what}: taken in {:?}",
+        started.elapsed()
+    );
+}
+
+/// How many times the theme was reloaded.
+fn reloads(logged: &Log<String>) -> usize {
+    logged
+        .borrow()
+        .iter()
+        .filter(|line| *line == "theme: reloaded, the Omarchy theme")
+        .count()
+}
+
+/// The selected tile's border and the window's colours are those the window was given last.
+fn shows(window: &Window, live: &LiveTheme, what: &str) {
+    run_for(Duration::from_millis(200));
+    check_colours(window, &live.tokens().expect("an Omarchy theme"), what);
+}
+
+// W1, W2, W3 and W5: the user's file created, edited in place (truncated and written again, as
+// Omarchy's own text size command writes it) and by a rename into place (as an editor saves),
+// and removed, each taken within 1 s with the page and scroll position kept; a change to
+// `[font]` alone reloads nothing.
+fn user_file(app: &gtk::Application) {
+    let state = state("user-file");
+    write_theme(&theme_dir(&state), DARK);
+    let config = state.with_file_name("config");
+    fs::create_dir_all(&config).expect("the user's folder");
+    let (window, live, logged) = themed_with(app, &state, Some(&config));
+    assert_eq!(*logged.borrow(), ["theme: the Omarchy theme"]);
+    assert_eq!(picked(&live), Some(rgb("#808080")));
+    let scroller = window
+        .display_page()
+        .widget()
+        .last_child()
+        .and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+        .expect("the page scrolls");
+    let adjustment = scroller.vadjustment();
+    adjustment.set_value(60.0);
+    run_for(Duration::from_millis(100));
+    let file = config.join("shell.toml");
+
+    let started = Instant::now();
+    fs::write(&file, user_shell("#123456")).expect("created");
+    taken(&live, started, "#123456", "the file created");
+    shows(&window, &live, "the file created");
+    assert_eq!(window.screen().1, "display", "the same page");
+    assert_eq!(adjustment.value(), 60.0, "the same scroll position");
+
+    let started = Instant::now();
+    fs::write(&file, user_shell("#654321")).expect("written in place");
+    taken(&live, started, "#654321", "the file written in place");
+    shows(&window, &live, "the file written in place");
+
+    let started = Instant::now();
+    let new = config.join("shell.toml.new");
+    fs::write(&new, user_shell("#123456")).expect("a new file");
+    fs::rename(&new, &file).expect("moved into place");
+    taken(&live, started, "#123456", "the file moved into place");
+    shows(&window, &live, "the file moved into place");
+
+    run_for(QUIET * 2);
+    let before = reloads(&logged);
+    let tokens = live.tokens();
+    let font = format!("{}\n[font]\nbase-size = 14\n", user_shell("#123456"));
+    fs::write(&file, font).expect("[font] added");
+    run_for(QUIET * 4);
+    assert_eq!(reloads(&logged), before, "[font] alone reloads nothing");
+    assert_eq!(live.tokens(), tokens);
+    shows(&window, &live, "after [font]");
+
+    let started = Instant::now();
+    fs::remove_file(&file).expect("removed");
+    taken(&live, started, "#808080", "the file removed");
+    shows(&window, &live, "the file removed");
+    assert_eq!(adjustment.value(), 60.0, "the same scroll position");
+    close(window);
+}
+
+// W4: Omarchy's theme switch keeps the user's keys over the new theme.
+fn user_over_a_switch(app: &gtk::Application) {
+    let state = state("user-switch");
+    write_theme(&theme_dir(&state), DARK);
+    let config = state.with_file_name("config");
+    fs::create_dir_all(&config).expect("the user's folder");
+    fs::write(config.join("shell.toml"), user_shell("#123456")).expect("the user's file");
+    let (window, live, _) = themed_with(app, &state, Some(&config));
+    assert_eq!(picked(&live), Some(rgb("#123456")), "read at the start");
+    let next = state.join("current").join("next-theme");
+    write_theme(&next, LIGHT);
+    fs::remove_dir_all(theme_dir(&state)).expect("the old theme removed");
+    fs::rename(&next, theme_dir(&state)).expect("the new one moved in");
+    run_until("the new theme", || {
+        live.tokens().is_some_and(|t| t.bg == rgb("#f4efe6"))
+    });
+    assert_eq!(picked(&live), Some(rgb("#123456")), "the user's key kept");
+    shows(&window, &live, "the user's key over the new theme");
+    close(window);
+}
+
+// W6: while OpenDeepCool's own theme is chosen, the user's file written meanwhile is never read,
+// a reload of the theme's own files included; when the system's theme is followed again, it is
+// read at once, and the window holds the theme with the user's key before any frame is drawn.
+fn user_followed(app: &gtk::Application) {
+    let state = state("user-followed");
+    write_theme(&theme_dir(&state), DARK);
+    let config = state.with_file_name("config");
+    fs::create_dir_all(&config).expect("the user's folder");
+    let (window, live, logged) = themed_with(app, &state, Some(&config));
+    let theme = live.tokens();
+    let mut own = base();
+    own.mode = Some(9);
+    own.use_system_theme = Some(false);
+    window.state(own);
+    run_for(Duration::from_millis(200));
+    assert_ne!(window.shown_tokens(), theme, "OpenDeepCool's own theme");
+    let before = reloads(&logged);
+    fs::write(config.join("shell.toml"), user_shell("#123456")).expect("the user's file");
+    run_for(QUIET * 4);
+    assert_eq!(reloads(&logged), before, "its folder isn't watched");
+    // A change to the theme's own files is read again, without the user's file.
+    fs::write(theme_dir(&state).join("shell.toml"), SHELL).expect("rewritten");
+    run_for(QUIET * 4);
+    assert_eq!(live.tokens(), theme, "the user's file isn't read");
+
+    let mut followed = base();
+    followed.mode = Some(9);
+    followed.use_system_theme = Some(true);
+    window.state(followed);
+    // At once, before the main loop runs and so before any frame.
+    let shown = window.shown_tokens().expect("a theme");
+    assert_eq!(shown.chosen.pick_selected.rgb, rgb("#123456"));
+    assert_eq!(Some(shown), live.tokens());
+    assert_eq!(reloads(&logged), before + 1);
+    shows(&window, &live, "the system's theme followed again");
+    close(window);
+}
+
+// W7: the user's folder missing at the start, then created with the file: found within 1 s.
+fn user_folder_later(app: &gtk::Application) {
+    let state = state("user-later");
+    write_theme(&theme_dir(&state), DARK);
+    let config = state.with_file_name("home").join(".config").join("omarchy");
+    let (window, live, _) = themed_with(app, &state, Some(&config));
+    assert_eq!(picked(&live), Some(rgb("#808080")));
+    let started = Instant::now();
+    fs::create_dir_all(&config).expect("the user's folder");
+    fs::write(config.join("shell.toml"), user_shell("#123456")).expect("the user's file");
+    taken(
+        &live,
+        started,
+        "#123456",
+        "the folder created with the file",
+    );
+    shows(&window, &live, "the folder created with the file");
+    close(window);
+}
+
+// W8: the user's `shell.toml` a link to a file in another folder: an edit of that file is
+// taken within 1 s.
+fn user_link(app: &gtk::Application) {
+    let state = state("user-link");
+    write_theme(&theme_dir(&state), DARK);
+    let config = state.with_file_name("config");
+    fs::create_dir_all(&config).expect("the user's folder");
+    let dotfiles = state.with_file_name("dotfiles");
+    fs::create_dir_all(&dotfiles).expect("another folder");
+    fs::write(dotfiles.join("shell.toml"), user_shell("#123456")).expect("the linked file");
+    std::os::unix::fs::symlink(dotfiles.join("shell.toml"), config.join("shell.toml"))
+        .expect("a link");
+    let (window, live, _) = themed_with(app, &state, Some(&config));
+    assert_eq!(picked(&live), Some(rgb("#123456")), "read through the link");
+    let started = Instant::now();
+    fs::write(dotfiles.join("shell.toml"), user_shell("#654321")).expect("edited");
+    taken(&live, started, "#654321", "the linked file edited");
+    shows(&window, &live, "the linked file edited");
     close(window);
 }

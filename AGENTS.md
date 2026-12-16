@@ -106,7 +106,7 @@ It is a personal project in a public repository, MIT-licensed, and not affiliate
 - **LP360**: USB HID device `3633:000c` ("DeepCool LP-Series") with a 14×14 display. Its USB messages are in `docs/spec/protocol.md`, and the display modes in `docs/spec/display.md` (1–12) and `docs/spec/music.md` (13–16 and 18–26; mode 17 is no mode). The Phase 1 report (`docs/research/phase1-wine-spike.md`) is history: the spec supersedes it, and its mode list is DeepCreative's, Creative Mode included.
 - **The owner's PC**: board, sensor drivers, CPU and GPU are in `docs/local/machine.md`, which is local only. Read it on this machine, but never copy it into committed files or other outward-facing text (rule 10), and never make the code depend on it (rule 12).
 - **Device lookup**: find hwmon and DRM devices by name or driver, never by index, because indexes change between boots.
-- **Omarchy 4 theming**: theme colours live in `~/.local/state/omarchy/current/theme/colors.toml`. App templates live in each user's `~/.config/omarchy/themed/*.tpl` and in Omarchy's own `$OMARCHY_PATH/default/themed/` (its `omarchy-theme-set-templates` script, read 2026-10-23).
+- **Omarchy 4 theming**: theme colours live in `~/.local/state/omarchy/current/theme/colors.toml`, and its shell's in `shell.toml` beside it, with each user's own `~/.config/omarchy/shell.toml` merged over it key by key, the user's keys winning (its shell's `shell/Commons/Color.qml`, `mergeShell`, read 2026-12-15). App templates live in each user's `~/.config/omarchy/themed/*.tpl` and in Omarchy's own `$OMARCHY_PATH/default/themed/` (its `omarchy-theme-set-templates` script, read 2026-10-23).
 
 ## Repository layout
 

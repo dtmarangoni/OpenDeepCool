@@ -74,6 +74,10 @@ const ACTION_NAMES: [&str; 3] = ["configuration", "back", "refresh"];
 /// Says a text to screen readers.
 type Announcer = Box<dyn Fn(&str)>;
 
+/// Told whether the window now follows the system's theme, it gives back the Omarchy theme read
+/// again when there is one to take (design, D78; [`Window::on_follow_system`]).
+type FollowSystem = Box<dyn Fn(bool) -> Option<Option<Tokens>>>;
+
 /// Whether GTK's `announce` reaches an accessibility backend (code review CRV-11). GTK 4.24
 /// falls back to its test backend's context when no accessibility bus answers (no session bus,
 /// or its launcher fails) or when `GTK_A11Y` names a backend this GTK doesn't have, and then
@@ -184,6 +188,8 @@ struct Inner {
     announcer: RefCell<Announcer>,
     /// What lives as long as the window, such as the theme it follows.
     kept: RefCell<Vec<Box<dyn std::any::Any>>>,
+    /// What the window tells when it starts or stops following the system's theme (D78).
+    follow_system: RefCell<Option<FollowSystem>>,
     actions: [gio::SimpleAction; 3],
 }
 
@@ -529,6 +535,7 @@ impl Window {
             not_available_said: RefCell::new(None),
             announcer: RefCell::new(Box::new(|_| {})),
             kept: RefCell::new(Vec::new()),
+            follow_system: RefCell::new(None),
             actions,
         });
         let weak = Rc::downgrade(&inner);
@@ -672,12 +679,14 @@ impl Window {
             inputs.products = pci_ids::names(&text, &ids);
             inputs.gpu_ids = ids;
         }
-        self.0
-            .theme_settings
-            .set(theme_choice::ThemeSettings::of(&state));
+        let settings = theme_choice::ThemeSettings::of(&state);
+        let was = self.0.theme_settings.replace(settings).use_system;
         inputs.service = Service::Up(Box::new(state));
         let wait = inputs.sending.follow(cooler, Instant::now());
         drop(inputs);
+        if settings.use_system != was {
+            self.system_followed(settings.use_system);
+        }
         self.apply_theme();
         if cooler != Some(CoolerState::WriteFailed) {
             self.stop_sending_timer();

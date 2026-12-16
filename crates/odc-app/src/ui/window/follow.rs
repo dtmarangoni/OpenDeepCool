@@ -158,6 +158,31 @@ impl Window {
         self.render();
     }
 
+    /// What the window tells when the service's `UseSystemTheme` turns on or off
+    /// (`docs/design/settings-app.md`, D78): `follow`, given whether the window now follows the
+    /// system's theme, gives back the Omarchy theme read again when there is one to take, without
+    /// calling back into the window. [`crate::ui::omarchy::LiveTheme::follow`] sets it.
+    pub fn on_follow_system(&self, follow: impl Fn(bool) -> Option<Option<Tokens>> + 'static) {
+        *self.0.follow_system.borrow_mut() = Some(Box::new(follow));
+    }
+
+    /// The service's `UseSystemTheme` turned `on` or off. Turned on, the Omarchy theme read again,
+    /// the user's own `shell.toml` included, is taken before the theme is resolved, so no frame
+    /// shows the theme without the user's keys (D78).
+    pub(super) fn system_followed(&self, on: bool) {
+        let fresh = self
+            .0
+            .follow_system
+            .borrow()
+            .as_ref()
+            .and_then(|follow| follow(on));
+        if let Some(tokens) = fresh {
+            self.0.omarchy.set(tokens);
+            self.0.inputs.borrow_mut().ui.system.omarchy = tokens.map(|t| t.dark);
+            self.0.resolved_from.set(None);
+        }
+    }
+
     /// What the theme is made from now: the system's facts and the service's two settings.
     pub(super) fn theme_inputs(&self) -> theme_choice::Inputs {
         theme_choice::Inputs::of(

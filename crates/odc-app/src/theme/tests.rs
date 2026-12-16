@@ -2190,10 +2190,16 @@ fn only_colours_follow_references() {
 
 /// Whether `line` is one of the problem lines the reader writes for `shell.toml`: no section, or
 /// a key missing, not accepted (the reason after it, if any, one of D72's) or clamped to 0 or 1
-/// (D77), with what is used, on one line, the value shown in 40 characters at most.
+/// (D77), with what is used, on one line, the value shown in 40 characters at most. A value of the
+/// user's own file is named under its own label, and only a value (D78): a missing key or section
+/// is the merged keys', under `shell.toml:`.
 fn known_form(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("shell.toml: ") else {
-        return false;
+    let (rest, user) = match line.strip_prefix("shell.toml: ") {
+        Some(rest) => (rest, false),
+        None => match line.strip_prefix("~/.config/omarchy/shell.toml: ") {
+            Some(rest) => (rest, true),
+            None => return false,
+        },
     };
     if line.chars().any(char::is_control) {
         return false;
@@ -2203,7 +2209,7 @@ fn known_form(line: &str) -> bool {
             .iter()
             .any(|s| rest == format!("no [{s}]; its fallbacks are used"))
     {
-        return true;
+        return !user;
     }
     let Some((key, after)) = rest.strip_prefix('`').and_then(|r| r.split_once('`')) else {
         return false;
@@ -2217,7 +2223,7 @@ fn known_form(line: &str) -> bool {
         return false;
     }
     if after.starts_with(" is missing; ") {
-        return true;
+        return !user;
     }
     let Some(shown) = after.strip_prefix(" = ") else {
         return false;
@@ -3064,18 +3070,307 @@ fn a_shell_toml_that_can_t_be_read_takes_omarchy_s_defaults_and_says_why() {
         missing.problems,
         ["shell.toml: missing; Omarchy's own defaults are used"]
     );
-    let refused = theme_of(Some(COLORS), &Contents::Refused("not UTF-8".to_owned()));
+    let no_user = &Contents::Missing;
+    let refused = theme_of(
+        Some(COLORS),
+        &Contents::Refused("not UTF-8".to_owned()),
+        no_user,
+    );
     assert_eq!(refused.tokens, missing.tokens);
     assert_eq!(
         refused.problems,
         ["shell.toml: can't be read (not UTF-8); Omarchy's own defaults are used"]
     );
     assert_eq!(
-        theme_of(Some(COLORS), &Contents::Missing),
+        theme_of(Some(COLORS), &Contents::Missing, no_user),
         theme(Some(COLORS), None)
     );
     assert_eq!(
-        theme_of(Some(COLORS), &Contents::Text(SHELL.to_owned())),
+        theme_of(Some(COLORS), &Contents::Text(SHELL.to_owned()), no_user),
         theme(Some(COLORS), Some(SHELL))
     );
+}
+
+// D78 (design, Answers decided on 2026-12-15): the user's own `shell.toml`, merged over the
+// theme's as Omarchy's shell merges them (its `Color.qml`, `mergeShell`). Every value is made up.
+
+/// The label of the user's file in a problem line.
+const USER: &str = "~/.config/omarchy/shell.toml";
+
+/// The theme from `COLORS`, the theme's `shell.toml` `shell` (`None`: missing) and the user's own
+/// `user`.
+fn with_user(shell: Option<&str>, user: &str) -> Theme {
+    let shell = shell.map_or(Contents::Missing, |text| Contents::Text(text.to_owned()));
+    theme_of(Some(COLORS), &shell, &Contents::Text(user.to_owned()))
+}
+
+// U1: a key the user gives takes the user's value in the theme key's place.
+#[test]
+fn a_user_s_key_takes_the_theme_s_place() {
+    let got = with_user(Some(SHELL), "[controls]\nnormal-fill-alpha = 0.1\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    let mut want = theme(Some(COLORS), Some(SHELL)).tokens;
+    want.controls.normal_fill.alpha = 0.1;
+    assert_eq!(got.tokens, want);
+}
+
+// U2: a key only the user gives is read, and no line says it is missing.
+#[test]
+fn a_user_s_key_the_theme_lacks_is_read() {
+    let shell = edited(&[("tooltip", "border-alpha", None)]);
+    let alone = theme(Some(COLORS), Some(&shell));
+    assert_eq!(
+        alone.problems,
+        ["shell.toml: `tooltip.border-alpha` is missing; 1.0 is used"]
+    );
+    let got = with_user(Some(&shell), "[tooltip]\nborder-alpha = 0.5\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    let mut want = alone.tokens;
+    want.tooltip.border = alone.tokens.tooltip.border.times(0.5);
+    assert_eq!(got.tokens, want);
+}
+
+// U3: a key the user doesn't give keeps the theme's value.
+#[test]
+fn a_theme_s_key_the_user_lacks_keeps_its_value() {
+    let got = with_user(Some(SHELL), "[popups]\nbackground-alpha = 0.8\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    let mut want = theme(Some(COLORS), Some(SHELL)).tokens;
+    want.popups.bg.alpha = 0.8;
+    assert_eq!(got.tokens, want);
+}
+
+// U4: one user's key in each section the app reads, and in `[hyprland]` reached by a reference
+// of the theme's, moves its own token and no other.
+#[test]
+fn each_section_takes_the_user_s_keys() {
+    let shell = edited(&[("popups", "border", Some("\"hyprland.active-border\""))]);
+    let alone = theme(Some(COLORS), Some(&shell));
+    assert_eq!(alone.problems, Vec::<String>::new());
+    type Change = fn(&mut Tokens);
+    let cases: [(&str, Change); 6] = [
+        ("[controls]\nhover-cursor-fill-alpha = 0.3\n", |t| {
+            t.controls.hover_fill.alpha = 0.3;
+        }),
+        ("[style]\nselected-fill-alpha = 0.3\n", |t| {
+            t.controls.selected_fill.alpha = 0.3;
+        }),
+        ("[tooltip]\ntext = \"#123456\"\n", |t| {
+            t.tooltip.fg = Rgb(HEX)
+        }),
+        ("[popups]\nbackground = \"#123456\"\n", |t| {
+            t.popups.bg.rgb = Rgb(HEX);
+        }),
+        ("[image-picker]\nselected-border = \"#123456\"\n", |t| {
+            t.chosen.pick_selected.rgb = Rgb(HEX);
+        }),
+        ("[hyprland]\nactive-border = \"#123456\"\n", |t| {
+            t.popups.border.rgb = Rgb(HEX);
+        }),
+    ];
+    for (user, change) in cases {
+        let got = with_user(Some(&shell), user);
+        assert_eq!(got.problems, Vec::<String>::new(), "{user}");
+        let mut want = alone.tokens;
+        change(&mut want);
+        assert_ne!(want, alone.tokens, "{user}: the case moves a token");
+        assert_eq!(got.tokens, want, "{user}");
+    }
+}
+
+// U5: a reference of either file reaches a key of either, and a loop across the two is refused,
+// named under the label of the file its chain starts in.
+#[test]
+fn references_reach_across_the_two_files() {
+    let palette = format!("{SHELL}\n[palette]\nedge = \"#123456\"\n");
+    let got = with_user(Some(&palette), "[popups]\nborder = \"palette.edge\"\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.popups.border, rgba(HEX, 0.6));
+
+    let shell = edited(&[("popups", "border", Some("\"hyprland.active-border\""))]);
+    let got = with_user(Some(&shell), "[hyprland]\nactive-border = \"#654321\"\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.popups.border, rgba([0x65, 0x43, 0x21], 0.6));
+
+    let looped = format!("{SHELL}\n[c]\nd = \"a.b\"\n");
+    let got = with_user(
+        Some(&looped),
+        "[popups]\nborder = \"a.b\"\n\n[a]\nb = \"c.d\"\n",
+    );
+    assert_eq!(
+        got.problems,
+        [format!(
+            "{USER}: `popups.border` = \"a.b\" isn't accepted: its references loop; the theme's \
+             accent is used"
+        )]
+    );
+    assert_eq!(got.tokens.popups.border, rgba([0xd9, 0xa3, 0x5b], 0.6));
+}
+
+// U6: `[controls]` and `[style]` are read over the merged keys: where both give a key, the one
+// that comes later in the merged order wins, a user's key in the theme key's place.
+#[test]
+fn controls_and_style_are_read_across_the_two_files() {
+    let got = with_user(Some(SHELL), "[style]\nnormal-fill-alpha = 0.1\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.controls.normal_fill.alpha, 0.1);
+
+    let shell = format!(
+        "{}\n[style]\nnormal-color = \"#bbbbbb\"\n",
+        edited(&[("controls", "normal-color", Some("\"#aaaaaa\""))])
+    );
+    let got = with_user(Some(&shell), "[controls]\nnormal-color = \"#cccccc\"\n");
+    assert_eq!(got.problems, Vec::<String>::new());
+    assert_eq!(got.tokens.controls.normal_fill.rgb, Rgb([0xbb; 3]));
+}
+
+// U7: `[font]`, which Omarchy writes in the user's file, and every other section the app doesn't
+// read from the theme's file change nothing.
+#[test]
+fn the_user_s_font_and_spacing_change_nothing() {
+    let shell = edited(&[("tooltip", "border-alpha", None)]);
+    let alone = theme(Some(COLORS), Some(&shell));
+    for user in [
+        "[font]\nbase-size = 14\n",
+        "[spacing]\nscale = 2.0\n",
+        "[font]\nbase-size = 14\n\n[spacing]\nscale = 2.0\n",
+    ] {
+        assert_eq!(with_user(Some(&shell), user), alone, "{user}");
+    }
+}
+
+// U8: a value of the user's file the app refuses still replaces the theme's, as Omarchy's merge
+// checks no value: the key takes its fallback, named under the user's label; one clamped too.
+#[test]
+fn a_user_s_refused_value_is_named_under_its_own_label() {
+    let shell = edited(&[("controls", "normal-color", Some("\"#123456\""))]);
+    let got = with_user(Some(&shell), "[controls]\nnormal-color = \"banana\"\n");
+    assert_eq!(
+        got.problems,
+        [format!(
+            "{USER}: `normal-color` = \"banana\" isn't accepted; the theme's foreground is used"
+        )]
+    );
+    assert_eq!(got.tokens.controls.normal_fill.rgb, Rgb([0xe4, 0xdc, 0xcb]));
+    let got = with_user(Some(SHELL), "[controls]\nnormal-fill-alpha = 1.5\n");
+    assert_eq!(
+        got.problems,
+        [format!(
+            "{USER}: `normal-fill-alpha` = 1.5 is outside 0 to 1; 1 is used"
+        )]
+    );
+    assert_eq!(got.tokens.controls.normal_fill.alpha, 1.0);
+}
+
+// U9: an empty user's file, or one of comments, merges nothing.
+#[test]
+fn an_empty_user_s_file_merges_nothing() {
+    let shell = edited(&[("tooltip", "border-alpha", None)]);
+    let alone = theme(Some(COLORS), Some(&shell));
+    for user in ["", "\n\n", "# a comment\n  # another\n"] {
+        assert_eq!(with_user(Some(&shell), user), alone, "{user:?}");
+    }
+}
+
+// U10: a missing key or section is judged on the merged keys, under `shell.toml:`.
+#[test]
+fn missing_keys_and_sections_are_judged_on_the_merged_keys() {
+    let shell = without_section(SHELL, "image-picker");
+    let alone = theme(Some(COLORS), Some(&shell));
+    assert_eq!(
+        alone.problems,
+        ["shell.toml: no [image-picker]; its fallbacks are used"]
+    );
+    let got = with_user(
+        Some(&shell),
+        "[image-picker]\nselected-border = \"#123456\"\n",
+    );
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: `image-picker.selected-border-alpha` is missing; 1.0 is used",
+            "shell.toml: `image-picker.unselected-border` is missing; the theme's foreground is \
+             used",
+            "shell.toml: `image-picker.unselected-border-alpha` is missing; 0.28 is used",
+        ]
+    );
+    assert_eq!(got.tokens.chosen.pick_selected, rgba(HEX, 1.0));
+}
+
+// U11: without the theme's `shell.toml`, missing or refused, its one line stands for every key
+// and section; the user's values apply over Omarchy's defaults, a refused or clamped one named.
+#[test]
+fn without_the_theme_s_file_the_user_s_values_apply_over_omarchy_s_defaults() {
+    let user = "[controls]\nnormal-fill-alpha = 0.1\n";
+    let mut want = theme(Some(COLORS), None).tokens;
+    want.controls.normal_fill.alpha = 0.1;
+    let got = with_user(None, user);
+    assert_eq!(
+        got.problems,
+        ["shell.toml: missing; Omarchy's own defaults are used"]
+    );
+    assert_eq!(got.tokens, want);
+    let refused = Contents::Refused("not UTF-8".to_owned());
+    let got = theme_of(Some(COLORS), &refused, &Contents::Text(user.to_owned()));
+    assert_eq!(
+        got.problems,
+        ["shell.toml: can't be read (not UTF-8); Omarchy's own defaults are used"]
+    );
+    assert_eq!(got.tokens, want);
+    let got = with_user(
+        None,
+        "[controls]\nnormal-fill-alpha = 1.5\nnormal-color = 7\n",
+    );
+    assert_eq!(
+        got.problems,
+        [
+            "shell.toml: missing; Omarchy's own defaults are used".to_owned(),
+            format!("{USER}: `normal-color` = 7 isn't accepted; the theme's foreground is used"),
+            format!("{USER}: `normal-fill-alpha` = 1.5 is outside 0 to 1; 1 is used"),
+        ]
+    );
+}
+
+// D79 for the user's file, at `theme_of`: one that can't be read merges nothing, under its own
+// line; a missing one merges nothing, with no line.
+#[test]
+fn a_user_s_file_that_can_t_be_read_merges_nothing() {
+    let alone = theme(Some(COLORS), Some(SHELL));
+    let shell = Contents::Text(SHELL.to_owned());
+    let got = theme_of(
+        Some(COLORS),
+        &shell,
+        &Contents::Refused("not a plain file".to_owned()),
+    );
+    assert_eq!(
+        got.problems,
+        [format!(
+            "{USER}: can't be read (not a plain file); it isn't used"
+        )]
+    );
+    assert_eq!(got.tokens, alone.tokens);
+    assert_eq!(theme_of(Some(COLORS), &shell, &Contents::Missing), alone);
+}
+
+proptest! {
+    // B7 and D78: any text in the theme's file and the user's reads without a panic; every
+    // problem line has one of the known forms, the user's under its own label; and the `:root`
+    // holds only numbers.
+    #[test]
+    fn any_text_in_both_files_reads_and_names_its_problems_in_the_known_forms(
+        lines in prop::collection::vec(shell_line(), 0..30),
+        user_lines in prop::collection::vec(shell_line(), 0..30),
+    ) {
+        let text = lines.join("\n");
+        let user = user_lines.join("\n");
+        let got = theme_of(
+            Some(COLORS),
+            &Contents::Text(text.clone()),
+            &Contents::Text(user.clone()),
+        );
+        for line in &got.problems {
+            prop_assert!(known_form(line), "{line:?}");
+        }
+        assert_root_written(&got.tokens.css(), &format!("{text}\n{user}"));
+    }
 }

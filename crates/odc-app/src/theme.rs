@@ -21,6 +21,12 @@
 //! or rejected key takes the fallback its section's reader gives it (`theme()`, `controls()`,
 //! `flyout()`, `picker()`), and a problem names it: in `shell.toml`'s `[controls]`, read with
 //! `[style]`, its old name, Omarchy's own fallbacks (D73, after the owner's answer of 2026-12-04).
+//!
+//! The user's own `~/.config/omarchy/shell.toml`, when the window follows the Omarchy theme, is
+//! read the same way and merged over the theme's key by key, the user's keys winning, as Omarchy's
+//! shell merges them (D78, after the owner's answer of 2026-12-15): references, `[style]` and the
+//! fallbacks work over the merged keys, and a problem with one of its values is named under its
+//! own label, never a path.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -328,15 +334,17 @@ pub enum Contents {
 }
 
 /// The theme from the Omarchy theme's `colors.toml` and `shell.toml`, each `None` when it's
-/// missing. Without `colors.toml`, the whole default theme, dark.
+/// missing, with no user's file. Without `colors.toml`, the whole default theme, dark.
 pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
     let shell = shell.map_or(Contents::Missing, |text| Contents::Text(text.to_owned()));
-    theme_of(colors, &shell)
+    theme_of(colors, &shell, &Contents::Missing)
 }
 
-/// [`theme`], with `shell.toml` as it was read: a refused one takes Omarchy's own defaults, as a
-/// missing one does, under a line that says why (design, D79).
-pub fn theme_of(colors: Option<&str>, shell: &Contents) -> Theme {
+/// [`theme`], with the theme's `shell.toml` and the user's own as they were read: a theme's file
+/// that was refused takes Omarchy's own defaults, as a missing one does, under a line that says why
+/// (design, D79); the user's, [`Contents::Missing`] when it isn't read, is merged over the theme's
+/// (D78), and one that was refused merges nothing, under its own line.
+pub fn theme_of(colors: Option<&str>, shell: &Contents, user: &Contents) -> Theme {
     let mut problems = Vec::new();
     let Some(colors) = colors else {
         return Theme {
@@ -398,13 +406,13 @@ pub fn theme_of(colors: Option<&str>, shell: &Contents) -> Theme {
         red,
         muted,
     };
-    let shell = read_shell(shell, &mut problems);
-    let read = controls(shell.as_ref(), own, &mut problems);
+    let shell = read_shell(shell, user, &mut problems);
+    let read = controls(&shell, own, &mut problems);
     let controls = read.controls;
     let width = controls.normal_border_width;
-    let tooltip = flyout(shell.as_ref(), Flyout::Tooltip, own, width, &mut problems);
-    let popups = flyout(shell.as_ref(), Flyout::Popups, own, width, &mut problems);
-    let (pick_selected, pick_unselected) = picker(shell.as_ref(), own, &mut problems);
+    let tooltip = flyout(&shell, Flyout::Tooltip, own, width, &mut problems);
+    let popups = flyout(&shell, Flyout::Popups, own, width, &mut problems);
+    let (pick_selected, pick_unselected) = picker(&shell, own, &mut problems);
     let chosen = Chosen {
         pick_selected,
         pick_unselected,
@@ -435,22 +443,39 @@ pub fn theme_of(colors: Option<&str>, shell: &Contents) -> Theme {
     }
 }
 
-/// `shell.toml` read as Omarchy's shell reads it, or `None`, with its one problem line, when it is
-/// missing or was refused (D79). Every text is read (design, D71): a line the reader doesn't take
-/// leaves its key missing. Without the file, every section takes its fallbacks under that one
-/// line, `[controls]` Omarchy's own defaults (D73).
-fn read_shell<'a>(shell: &'a Contents, problems: &mut Vec<String>) -> Option<Shell<'a>> {
-    match shell {
-        Contents::Text(text) => Some(Shell::parse(text)),
+/// The theme's `shell.toml` read as Omarchy's shell reads it, and the user's own merged over it
+/// (design, D71 and D78). Every text is read: a line the reader doesn't take leaves its key
+/// missing. Without the theme's file, missing or refused (D79), its one problem line stands for
+/// every key and section neither file gives, each of which takes its fallback quietly,
+/// `[controls]` Omarchy's own defaults (D73); the user's values still apply. A user's file that
+/// can't be read gives its own line and merges nothing; a missing or empty one, nothing.
+fn read_shell<'a>(
+    shell: &'a Contents,
+    user: &'a Contents,
+    problems: &mut Vec<String>,
+) -> Shell<'a> {
+    let theme = match shell {
+        Contents::Text(text) => Shell::parse(text, File::Theme),
         Contents::Missing => {
             problems.push("shell.toml: missing; Omarchy's own defaults are used".to_owned());
-            None
+            Shell::none()
         }
         Contents::Refused(why) => {
             problems.push(format!(
                 "shell.toml: can't be read ({why}); Omarchy's own defaults are used"
             ));
-            None
+            Shell::none()
+        }
+    };
+    match user {
+        Contents::Text(text) => theme.under(Shell::parse(text, File::User)),
+        Contents::Missing => theme,
+        Contents::Refused(why) => {
+            problems.push(format!(
+                "{}: can't be read ({why}); it isn't used",
+                File::User.label()
+            ));
+            theme
         }
     }
 }
@@ -599,26 +624,59 @@ fn js_integer(digits: &str, radix: u32) -> Option<f64> {
     Some(n)
 }
 
+/// Which `shell.toml` a value comes from (design, D78): the theme's, or the user's own, whose
+/// problem lines carry a label of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum File {
+    Theme,
+    User,
+}
+
+impl File {
+    /// What a problem line about one of this file's values starts with: never a path, so no line
+    /// holds one under `--omarchy-config` either.
+    fn label(self) -> &'static str {
+        match self {
+            File::Theme => "shell.toml",
+            File::User => "~/.config/omarchy/shell.toml",
+        }
+    }
+}
+
+/// One key of `shell.toml`: its section and key as written, its value, and the file that gives
+/// it.
+#[derive(Clone, Copy, Debug)]
+struct Entry<'a> {
+    section: &'a str,
+    key: &'a str,
+    value: Value<'a>,
+    file: File,
+}
+
 /// `shell.toml` read line by line as Omarchy's shell reads it (design, D71; its `Color.qml`,
 /// `parseShell`), not as TOML: each `section.key`, its section and key as written, with the value
-/// of its last line, in the order in which it first appears.
+/// of its last line, in the order in which it first appears; the user's own merged over the
+/// theme's (D78).
 struct Shell<'a> {
-    entries: Vec<(&'a str, &'a str, Value<'a>)>,
+    entries: Vec<Entry<'a>>,
     /// Where each section and key is in `entries`.
     index: HashMap<(&'a str, &'a str), usize>,
+    /// Whether a key or section neither file gives is named: only when the theme's file was read.
+    judged: bool,
 }
 
 impl<'a> Shell<'a> {
-    /// Each line trimmed of white space as JavaScript's `\s` counts it; an empty line or a `#`
-    /// comment skipped; `[name]` a section; `key = value` a key of the section before it, the
-    /// value of one of [`Value`]'s kinds, a `# comment` after either allowed. Any other line is
-    /// skipped, so a key with a value of another shape is missing; and a key before the first
-    /// section is too. A section line that isn't taken leaves the keys after it in the section
-    /// before it, as in Omarchy's shell.
-    fn parse(text: &'a str) -> Shell<'a> {
+    /// Each line of `file`'s `text` trimmed of white space as JavaScript's `\s` counts it; an
+    /// empty line or a `#` comment skipped; `[name]` a section; `key = value` a key of the section
+    /// before it, the value of one of [`Value`]'s kinds, a `# comment` after either allowed. Any
+    /// other line is skipped, so a key with a value of another shape is missing; and a key before
+    /// the first section is too. A section line that isn't taken leaves the keys after it in the
+    /// section before it, as in Omarchy's shell.
+    fn parse(text: &'a str, file: File) -> Shell<'a> {
         let mut shell = Shell {
             entries: Vec::new(),
             index: HashMap::new(),
+            judged: true,
         };
         let mut section = None;
         for line in text.split('\n') {
@@ -629,63 +687,93 @@ impl<'a> Shell<'a> {
             if let Some(name) = section_line(line) {
                 section = Some(name);
             } else if let (Some(section), Some((key, value))) = (section, key_line(line)) {
-                match shell.index.get(&(section, key)) {
-                    Some(&at) => shell.entries[at].2 = value,
-                    None => {
-                        shell.index.insert((section, key), shell.entries.len());
-                        shell.entries.push((section, key, value));
-                    }
-                }
+                shell.put(Entry {
+                    section,
+                    key,
+                    value,
+                    file,
+                });
             }
         }
         shell
     }
 
+    /// No theme's file, missing or refused: no key, and none named when missing (D79).
+    fn none() -> Shell<'a> {
+        Shell {
+            entries: Vec::new(),
+            index: HashMap::new(),
+            judged: false,
+        }
+    }
+
+    /// `entry` in its key's place, or after the others when the key is new.
+    fn put(&mut self, entry: Entry<'a>) {
+        match self.index.get(&(entry.section, entry.key)) {
+            Some(&at) => self.entries[at] = entry,
+            None => {
+                self.index
+                    .insert((entry.section, entry.key), self.entries.len());
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    /// This file's keys with `user`'s over them, as Omarchy's shell merges the two (design, D78;
+    /// its `Color.qml`, `mergeShell`): a key the user gives takes the user's value in this key's
+    /// place, a key only the user gives comes after them, in the user's order. Each file was read
+    /// on its own first, and a value is merged whatever it holds.
+    fn under(mut self, user: Shell<'a>) -> Shell<'a> {
+        for entry in user.entries {
+            self.put(entry);
+        }
+        self
+    }
+
     /// `key` of `[section]`, as written. A quoted text of white space alone is missing, as
     /// Omarchy's `[controls]` reader takes it (design, D71).
-    fn get(&self, section: &str, key: &str) -> Option<Value<'a>> {
-        self.raw(section, key).filter(|value| !blank(*value))
+    fn get(&self, section: &str, key: &str) -> Option<Entry<'a>> {
+        self.raw(section, key).filter(|entry| !blank(entry.value))
     }
 
     /// `key` of `[section]`, as written, a quoted text of white space alone included: an alpha
     /// reads one as 0, as JavaScript's `Number` reads it (design, D77).
-    fn raw(&self, section: &str, key: &str) -> Option<Value<'a>> {
+    fn raw(&self, section: &str, key: &str) -> Option<Entry<'a>> {
         let &at = self.index.get(&(section, key))?;
-        Some(self.entries[at].2)
+        Some(self.entries[at])
     }
 
-    /// Whether the file gives `[section]` at least one key.
+    /// Whether the merged keys give `[section]` at least one key.
     fn has(&self, section: &str) -> bool {
-        self.entries.iter().any(|(name, _, _)| *name == section)
+        self.entries.iter().any(|entry| entry.section == section)
     }
 
     /// `key` of `[controls]` or of `[style]`, `[controls]`' old name, which Omarchy's shell reads
     /// as one (design, D73; its `Style.qml`, `applyShellValues`): where both give it, the one
-    /// whose `section.key` first appears later in the file, with its own last value. With the
-    /// section it is read from, where a chain of references starts. A quoted text of white space
-    /// alone is missing, as [`Shell::get`] reads it.
-    fn control(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
-        self.control_raw(key).filter(|(_, value)| !blank(*value))
+    /// whose `section.key` first appears later in the merged keys (D78), with its own last value.
+    /// With the section it is read from, where a chain of references starts. A quoted text of
+    /// white space alone is missing, as [`Shell::get`] reads it.
+    fn control(&self, key: &str) -> Option<Entry<'a>> {
+        self.control_raw(key).filter(|entry| !blank(entry.value))
     }
 
     /// [`Shell::control`], a quoted text of white space alone included, for an alpha (D77).
-    fn control_raw(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
+    fn control_raw(&self, key: &str) -> Option<Entry<'a>> {
         let at = ["controls", "style"]
             .into_iter()
             .filter_map(|section| self.index.get(&(section, key)).copied())
             .max()?;
-        let (section, _, value) = self.entries[at];
-        Some((section, value))
+        Some(self.entries[at])
     }
 
     /// The colour a colour key's `value` gives (design, D71 and D72): its first part that isn't
-    /// an angle; that part, lowercased, as a `section.key` of the file, whose value is read again
-    /// the same way; else a role, lowercased, in the theme's own colours; else one of D71's
-    /// literal forms. A number or a list is no colour. The chain must end: a reference to a key
-    /// it has already followed, starting with `start`, the key being read, is a loop, and a 17th
-    /// reference is refused. The colour keeps its own alpha: the reading key's alpha, never a
-    /// followed key's, then replaces it in a fill, a background and the picture picker's frames,
-    /// and multiplies it in a border (D76).
+    /// an angle; that part, lowercased, as a `section.key` of the merged keys, of either file
+    /// (D78), whose value is read again the same way; else a role, lowercased, in the theme's own
+    /// colours; else one of D71's literal forms. A number or a list is no colour. The chain must
+    /// end: a reference to a key it has already followed, starting with `start`, the key being
+    /// read, is a loop, and a 17th reference is refused. The colour keeps its own alpha: the
+    /// reading key's alpha, never a followed key's, then replaces it in a fill, a background and
+    /// the picture picker's frames, and multiplies it in a border (D76).
     fn colour(
         &self,
         start: (&str, &str),
@@ -722,9 +810,8 @@ impl<'a> Shell<'a> {
     /// `Card`.
     fn reference(&self, name: &str) -> Option<((&'a str, &'a str), Value<'a>)> {
         let (section, key) = name.split_once('.')?;
-        let &at = self.index.get(&(section, key))?;
-        let (section, key, value) = self.entries[at];
-        Some(((section, key), value))
+        let entry = self.raw(section, key)?;
+        Some(((entry.section, entry.key), entry.value))
     }
 }
 
@@ -950,46 +1037,51 @@ fn decimal_colour(inner: &str, alpha: bool) -> Option<Rgba> {
     parts.next().is_none().then_some(Rgba { rgb, alpha })
 }
 
-/// A `shell.toml` key's problem line (design, D71 to D73): missing, or its value as the file
-/// gives it and why it isn't accepted; then what is used in its place.
-fn shell_problem(key: &str, refused: Option<(Value<'_>, Refusal)>, used: &str) -> String {
+/// A `shell.toml` key's problem line (design, D71 to D73): missing, judged on the merged keys and
+/// so under `shell.toml:` (D78); or its value as its file gives it and why it isn't accepted,
+/// under that file's label, a chain of references under the label of the value it starts from;
+/// then what is used in its place.
+fn shell_problem(key: &str, refused: Option<(Entry<'_>, Refusal)>, used: &str) -> String {
     match refused {
         None => format!("shell.toml: `{key}` is missing; {used} is used"),
-        Some((value, why)) => {
+        Some((entry, why)) => {
             let why = match why {
                 Refusal::Malformed => "",
                 Refusal::Loop => ": its references loop",
                 Refusal::TooLong => ": more than 16 references",
             };
             format!(
-                "shell.toml: `{key}` = {} isn't accepted{why}; {used} is used",
-                value.shown()
+                "{}: `{key}` = {} isn't accepted{why}; {used} is used",
+                entry.file.label(),
+                entry.value.shown()
             )
         }
     }
 }
 
-/// An alpha key's `value` as [`Alpha::of`] reads it (design, D77): the alpha, its line in
-/// `problems` when it is clamped, or `fallback`, named `used` in the line, when it is refused.
+/// An alpha key's value as [`Alpha::of`] reads it (design, D77): the alpha, its line in
+/// `problems`, under its file's label, when it is clamped, or `fallback`, named `used` in the
+/// line, when it is refused.
 fn alpha_of(
     key: &str,
-    value: Value<'_>,
+    entry: Entry<'_>,
     fallback: f64,
     used: &str,
     problems: &mut Vec<String>,
 ) -> f64 {
-    match Alpha::of(value) {
+    match Alpha::of(entry.value) {
         Alpha::Used(alpha) => alpha,
         Alpha::Clamped(alpha) => {
             problems.push(format!(
-                "shell.toml: `{key}` = {} is outside 0 to 1; {} is used",
-                value.shown(),
+                "{}: `{key}` = {} is outside 0 to 1; {} is used",
+                entry.file.label(),
+                entry.value.shown(),
                 decimal(alpha)
             ));
             alpha
         }
         Alpha::Refused => {
-            problems.push(shell_problem(key, Some((value, Refusal::Malformed)), used));
+            problems.push(shell_problem(key, Some((entry, Refusal::Malformed)), used));
             fallback
         }
     }
@@ -1000,23 +1092,18 @@ fn alpha_of(
 /// owner's answer to Q-UIX-5, in place of decisions log D32): a state's colour the theme's own
 /// foreground, the pressed and focus colours the hover colour, a state's border its state's
 /// colour, an alpha Omarchy's own default (the focus alphas the hover ones as read), and the
-/// widths Omarchy's chain (D70). Without the file or the section, all of them, under one line.
-fn controls(
-    shell: Option<&Shell<'_>>,
-    own: OwnColours,
-    problems: &mut Vec<String>,
-) -> ReadControls {
-    let present = shell.is_some_and(|shell| shell.has("controls") || shell.has("style"));
-    if shell.is_some() && !present {
+/// widths Omarchy's chain (D70). Without the theme's file or the section, all of them, under one
+/// line, but for what the user's own file gives (D78).
+fn controls(shell: &Shell<'_>, own: OwnColours, problems: &mut Vec<String>) -> ReadControls {
+    let present = shell.has("controls") || shell.has("style");
+    if shell.judged && !present {
         problems.push("shell.toml: no [controls]; Omarchy's own defaults are used".to_owned());
     }
-    // Without the file, an empty one: its one line was said, and every key takes its fallback.
-    let empty = Shell::parse("");
     let mut read = Reader {
-        shell: shell.unwrap_or(&empty),
+        shell,
         own,
         problems,
-        quiet: !present,
+        quiet: !(shell.judged && present),
     };
     let fg = Rgba {
         rgb: own.fg,
@@ -1132,7 +1219,7 @@ const PICKER_FRAME: f64 = 3.0;
 /// 2026-12-02): the theme's accent at 1.0 for the chosen tile, its foreground at 0.28 for the
 /// others. Each frame is its colour at its alpha alone, the colour's own alpha replaced, as
 /// Omarchy's `composed` gives it (D76).
-fn picker(shell: Option<&Shell<'_>>, own: OwnColours, problems: &mut Vec<String>) -> (Rgba, Rgba) {
+fn picker(shell: &Shell<'_>, own: OwnColours, problems: &mut Vec<String>) -> (Rgba, Rgba) {
     let mut read = Section::new(shell, "image-picker", own, problems);
     let opaque = |rgb| Rgba { rgb, alpha: 1.0 };
     let selected = read.colour("selected-border", opaque(own.accent), "the theme's accent");
@@ -1153,12 +1240,12 @@ struct Reader<'a> {
     /// The roles a colour may name.
     own: OwnColours,
     problems: &'a mut Vec<String>,
-    /// No `[controls]` or `[style]` at all, or no file: one problem said so already.
+    /// No `[controls]` or `[style]` at all, or no theme's file: one problem said so already.
     quiet: bool,
 }
 
 impl<'a> Reader<'a> {
-    fn value(&self, key: &str) -> Option<(&'a str, Value<'a>)> {
+    fn value(&self, key: &str) -> Option<Entry<'a>> {
         self.shell.control(key)
     }
 
@@ -1176,12 +1263,12 @@ impl<'a> Reader<'a> {
                 self.missing(key, used);
                 fallback
             }
-            Some((section, value)) => self
+            Some(entry) => self
                 .shell
-                .colour((section, key), value, self.own)
+                .colour((entry.section, key), entry.value, self.own)
                 .unwrap_or_else(|why| {
                     self.problems
-                        .push(shell_problem(key, Some((value, why)), used));
+                        .push(shell_problem(key, Some((entry, why)), used));
                     fallback
                 }),
         }
@@ -1190,12 +1277,12 @@ impl<'a> Reader<'a> {
     /// A colour key Omarchy's template doesn't write (D70): `None`, and no problem, when it is
     /// missing; `None` with its problem line, `used` standing in, when it isn't a colour.
     fn optional_colour(&mut self, key: &str, used: &str) -> Option<Rgba> {
-        let (section, value) = self.value(key)?;
+        let entry = self.value(key)?;
         self.shell
-            .colour((section, key), value, self.own)
+            .colour((entry.section, key), entry.value, self.own)
             .map_err(|why| {
                 self.problems
-                    .push(shell_problem(key, Some((value, why)), used));
+                    .push(shell_problem(key, Some((entry, why)), used));
             })
             .ok()
     }
@@ -1204,8 +1291,8 @@ impl<'a> Reader<'a> {
     /// case, name the hover colour with no problem line, as in Omarchy's shell; any other value is
     /// a colour, the hover colour standing in when it is missing or refused (design, D73).
     fn focus_colour(&mut self, hover: Rgba) -> Rgba {
-        let word = match self.value("focus-color") {
-            Some((_, Value::Quoted(text) | Value::Word(text))) => {
+        let word = match self.value("focus-color").map(|entry| entry.value) {
+            Some(Value::Quoted(text) | Value::Word(text)) => {
                 text.trim_matches(js_space).to_lowercase()
             }
             _ => String::new(),
@@ -1226,7 +1313,7 @@ impl<'a> Reader<'a> {
                 self.missing(key, used);
                 fallback
             }
-            Some((_, value)) => alpha_of(key, value, fallback, used, self.problems),
+            Some(entry) => alpha_of(key, entry, fallback, used, self.problems),
         }
     }
 
@@ -1252,20 +1339,20 @@ impl<'a> Reader<'a> {
                 self.missing(key, used);
                 fallback
             }
-            Some((_, value)) => four_sides(value).unwrap_or_else(|| {
+            Some(entry) => four_sides(entry.value).unwrap_or_else(|| {
                 self.problems
-                    .push(shell_problem(key, Some((value, Refusal::Malformed)), used));
+                    .push(shell_problem(key, Some((entry, Refusal::Malformed)), used));
                 fallback
             }),
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
             let side_key = format!("{key}-{name}");
-            if let Some((_, value)) = self.value(&side_key) {
-                match value.number().filter(|w| width_ok(*w)) {
+            if let Some(entry) = self.value(&side_key) {
+                match entry.value.number().filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
                     None => self.problems.push(shell_problem(
                         &side_key,
-                        Some((value, Refusal::Malformed)),
+                        Some((entry, Refusal::Malformed)),
                         used,
                     )),
                 }
@@ -1330,7 +1417,7 @@ enum Flyout {
 /// missing: a tooltip's is the normal width and at least 1 px on each side, as Omarchy's button
 /// tooltips, and the list's the normal width, as its dropdowns.
 fn flyout(
-    shell: Option<&Shell<'_>>,
+    shell: &Shell<'_>,
     which: Flyout,
     own: OwnColours,
     normal_width: Widths,
@@ -1373,63 +1460,65 @@ fn flyout(
 /// its problem lines.
 struct Section<'a> {
     name: &'static str,
-    shell: Option<&'a Shell<'a>>,
-    /// Whether the file gives the section at least one key.
-    present: bool,
+    shell: &'a Shell<'a>,
+    /// Whether a key it lacks is named: the theme's file was read, and the merged keys give the
+    /// section at least one key.
+    named: bool,
     /// The roles a colour may name.
     own: OwnColours,
     problems: &'a mut Vec<String>,
 }
 
 impl<'a> Section<'a> {
-    /// The section `name` of `shell`. Without `shell.toml`, its one line was said; without the
-    /// section, one line says so, and its keys take their fallbacks quietly.
+    /// The section `name` of `shell`. Without the theme's `shell.toml`, its one line was said;
+    /// without the section in either file, one line says so; either way its keys take their
+    /// fallbacks quietly.
     fn new(
-        shell: Option<&'a Shell<'a>>,
+        shell: &'a Shell<'a>,
         name: &'static str,
         own: OwnColours,
         problems: &'a mut Vec<String>,
     ) -> Section<'a> {
-        let present = shell.is_some_and(|shell| shell.has(name));
-        if shell.is_some() && !present {
+        let present = shell.has(name);
+        if shell.judged && !present {
             problems.push(format!("shell.toml: no [{name}]; its fallbacks are used"));
         }
         Section {
             name,
             shell,
-            present,
+            named: shell.judged && present,
             own,
             problems,
         }
     }
 
-    fn value(&self, key: &str) -> Option<Value<'a>> {
-        self.shell?.get(self.name, key)
+    fn value(&self, key: &str) -> Option<Entry<'a>> {
+        self.shell.get(self.name, key)
     }
 
     fn missing(&mut self, key: &str, used: &str) {
-        if self.present {
+        if self.named {
             let key = format!("{}.{key}", self.name);
             self.problems.push(shell_problem(&key, None, used));
         }
     }
 
-    fn rejected(&mut self, key: &str, value: Value<'_>, why: Refusal, used: &str) {
+    fn rejected(&mut self, key: &str, entry: Entry<'_>, why: Refusal, used: &str) {
         let key = format!("{}.{key}", self.name);
         self.problems
-            .push(shell_problem(&key, Some((value, why)), used));
+            .push(shell_problem(&key, Some((entry, why)), used));
     }
 
     /// A colour key, any form D71 gives, a reference followed (D72), with its own alpha.
     fn colour(&mut self, key: &str, fallback: Rgba, used: &str) -> Rgba {
-        let (Some(shell), Some(value)) = (self.shell, self.value(key)) else {
+        let Some(entry) = self.value(key) else {
             self.missing(key, used);
             return fallback;
         };
-        match shell.colour((self.name, key), value, self.own) {
+        match self.shell.colour((self.name, key), entry.value, self.own) {
             Ok(colour) => colour,
             Err(why) => {
-                self.rejected(key, value, why, used);
+                self.rejected(key, entry, why, used);
                 fallback
             }
         }
@@ -1445,14 +1534,14 @@ impl<'a> Section<'a> {
     /// An alpha, read as Omarchy's readers read it ([`alpha_of`], D77); `fallback` (`used` in the
     /// line) when it is missing or rejected.
     fn alpha_or(&mut self, key: &str, fallback: f64, used: &str) -> f64 {
-        match self.shell.and_then(|shell| shell.raw(self.name, key)) {
+        match self.shell.raw(self.name, key) {
             None => {
                 self.missing(key, used);
                 fallback
             }
-            Some(value) => {
+            Some(entry) => {
                 let key = format!("{}.{key}", self.name);
-                alpha_of(&key, value, fallback, used, self.problems)
+                alpha_of(&key, entry, fallback, used, self.problems)
             }
         }
     }
@@ -1463,19 +1552,19 @@ impl<'a> Section<'a> {
     fn widths(&mut self, key: &str, fallback: Widths, used: &str) -> Widths {
         let mut widths = match self.value(key) {
             None => fallback,
-            Some(value) => four_sides(value).unwrap_or_else(|| {
-                self.rejected(key, value, Refusal::Malformed, used);
+            Some(entry) => four_sides(entry.value).unwrap_or_else(|| {
+                self.rejected(key, entry, Refusal::Malformed, used);
                 fallback
             }),
         };
         for (side, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
             let side_key = format!("{key}-{name}");
-            if let Some(value) = self.value(&side_key) {
-                match value.number().filter(|w| width_ok(*w)) {
+            if let Some(entry) = self.value(&side_key) {
+                match entry.value.number().filter(|w| width_ok(*w)) {
                     Some(width) => widths.0[side] = width,
                     None => {
                         let used = format!("`{}.{key}`", self.name);
-                        self.rejected(&side_key, value, Refusal::Malformed, &used);
+                        self.rejected(&side_key, entry, Refusal::Malformed, &used);
                     }
                 }
             }
