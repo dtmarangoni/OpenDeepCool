@@ -370,6 +370,65 @@ fn every_kind_of_refusal_counts_against_its_caller_s_line_a_minute() {
     });
 }
 
+// A call that fails inside the service changes nothing and writes its own line, as a refused
+// call's, within its caller's line a minute; the failure's own error line comes each time, outside
+// that limit (`docs/spec/dbus.md`, Errors). Until Phase 12 (security review, SEC-16),
+// `RotateScreen()` was the one setter that didn't go through `Shared::change`, so a rotation that
+// couldn't be saved wrote only the error line, naming neither the call nor its caller.
+#[test]
+fn a_rotation_that_cant_be_saved_writes_its_call_s_line_within_the_limit() {
+    let h = Harness::start(
+        "rotation-unsaved",
+        Settings::default(),
+        status(readings(value(51))),
+        false,
+    );
+    // A plain file where the state directory was fails every write, even root's.
+    fs::remove_dir_all(&h.state).expect("the state directory goes");
+    fs::write(&h.state, "").expect("a plain file in its place");
+    zbus::block_on(async {
+        let caller = h.client().await;
+        let mut why = String::new();
+        for _ in 0..2 {
+            match caller.main.rotate_screen().await {
+                Err(Error::Failed(text)) => why = text,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(why.starts_with("the settings can't be saved: "), "{why}");
+        assert_eq!(h.apply.take(), None, "nothing applied");
+        let errors = h
+            .journal
+            .lines()
+            .into_iter()
+            .filter(|(priority, text)| *priority == Priority::Error && *text == why)
+            .count();
+        assert_eq!(errors, 2, "the failure's own line, each time");
+        let line = format!(
+            "RotateScreen from {} (user {USER}) refused: {why}",
+            caller.name()
+        );
+        assert_eq!(
+            refusal_lines(&h),
+            [(Priority::Notice, line.clone())],
+            "the call's line, once in its minute"
+        );
+        h.clock.advance(MINUTE);
+        let count = (
+            Priority::Notice,
+            format!(
+                "user {USER}: 1 more call refused in the last minute, not written one by one; \
+                 the last: {line}"
+            ),
+        );
+        assert!(
+            soon(|| refusal_lines(&h).contains(&count)).await,
+            "{:#?}",
+            refusal_lines(&h)
+        );
+    });
+}
+
 // The watchers are counted by their Unix user, at most 8 each and 32 in all, so `Watch()` and
 // `WatchFrames()` refuse a caller polkit allows when the bus doesn't give its user: `NotAuthorized`,
 // and no watcher (`docs/spec/dbus.md`, Errors; Phase 12 security, Sub-phase 9). Such callers count

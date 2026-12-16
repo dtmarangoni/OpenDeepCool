@@ -856,8 +856,12 @@ impl Main {
     }
 
     async fn rotate_screen(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
-        self.shared.changer(&header, "RotateScreen").await?;
-        self.shared.save(|s| s.rotation = (s.rotation + 1) % 4)
+        let shared = &self.shared;
+        shared
+            .change(&header, "RotateScreen", || {
+                shared.save(|s| s.rotation = (s.rotation + 1) % 4)
+            })
+            .await
     }
 
     async fn set_rotation(
