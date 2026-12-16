@@ -236,7 +236,7 @@ Each is reported as not executed, never as passed:
 
 Phase 12 is ready for the owner's sign-off (AGENTS.md, How to work):
 
-1. Push the branch, and wait for CI to pass. Its run is issue 4's proof.
-2. Check CI's pinned actions for newer releases, and update their hashes.
-3. Fast-forward `main` to the branch, and push it.
-4. Mark the PRD's Phase 12 row `complete`, with `-` in the PR column.
+1. Check CI's pinned actions for newer releases, and update their hashes before the push, so that CI's run covers them.
+2. Push the branch, and wait for CI to pass. Its run is issue 4's proof.
+3. Record the run, and mark the PRD's Phase 12 row `complete`, with `-` in the PR column.
+4. Once CI passes on that last commit, fast-forward `main` to the branch and push it.
