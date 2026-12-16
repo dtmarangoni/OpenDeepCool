@@ -247,6 +247,12 @@ None.
 - **Effect:** a dump of the service, which in a Music mode holds the last 2048 samples and up to 64 KiB of the pipe, about 0.2 s of sound, is readable by root and members of group root only; root can capture sound anyway. No privacy exposure beyond root. An administrator who sets `Storage=journal` would put dumps in the journal, readable by its readers (wheel, adm, systemd-journal on Arch), as for every program.
 - **Done:** evidence for Q2. Turning dumps off (`LimitCORE=0`) would also remove the developer's crash evidence that the PRD's Crash information decision relies on; I don't recommend it.
 
+#### SEC-16: A `RotateScreen()` the service couldn't save wrote no line naming the call or its caller (Sub-phase 9, 2026-12-15)
+
+- **Evidence:** `rotate_screen` returned `save`'s result straight after `changer`, without `logged` (`crates/odc-service/src/dbus.rs:858–861` at `0bb4530`). Every other setter has wrapped its save in `logged` since Phase 7 (`dca9ed3`), and through `Shared::change` since `300b109`, whose comment says "Every setter of the main interface is one". So a failed `RotateScreen()` wrote only `save`'s own error line, each time. The orchestrator's check of this review's follow-up found the contract's clause that a failed call's line counts "within each user's limit" (`docs/spec/dbus.md:163`, from `f5d5f84`) untrue for `save`'s and `attach`'s own error lines; reading `save`'s callers behind it, I found this one. A probe, a temporary test removed without a commit, confirmed it: with the settings store unwritable, two failed `SetRotation(1)` calls wrote an error line each and one notice naming the call and its caller; two failed `RotateScreen()` calls wrote an error line each and nothing else, and the minute's count left them out.
+- **Effect:** for a failed rotation, the journal said that the settings couldn't be saved, but not which call failed or who made it, and the limit on refused calls' lines never counted it. Only a caller polkit allows reaches a save, and a save fails only when the service's own state directory can't take the file (section 10), so nothing could flood the journal or get round the limit: one setter's line was incomplete. CWE-778.
+- **Done (Sub-phase 9, 2026-12-15):** fixed in `68af156`: `rotate_screen` goes through `Shared::change`, as every other setter does. Only the journal changes: the answer, the error and the settings are as before, and the save's error line still comes each time. The new test (`crates/odc-service/tests/dbus/refusals.rs`) fails two rotations on an unwritable store. It requires `Failed` both times, nothing applied, the error line twice, the call's line once (`RotateScreen from … (user N) refused: the settings can't be saved: …`) and the count a minute later. On the unchanged service it failed ("the call's line, once in its minute", left: []). The contract's clause now says which lines count within the limit (`22e9545`).
+
 ## 6. Evidence
 
 - **Each fix's test failed before its fix** (the fix's file saved, the committed one restored, the test run, the fix put back; `git status` showed only the intended files afterwards):
@@ -304,6 +310,13 @@ What changed in behaviour: only the service's journal. A refused call's line now
 
 What changed in behaviour, each for a defect the report proves: a refused caller gets `NotAuthorized` from `AttachAudio()` outside the Music modes, where it got `AudioNotWanted` (the D-Bus contract's names, methods and errors are unchanged); an out-of-range energy counter gives dashes for a second instead of a crash; the state directory stays 0700; the audit and the guard refuse more. No frame, setting key, polkit action id or installed path changed; the GPU-rank unit gained one line.
 
+**Sub-phase 9, 2026-12-15** (the orchestrator's check of the follow-up, plan D10):
+
+14. **A `RotateScreen()` the service can't save writes the call's line** (`68af156`, SEC-16): `crates/odc-service/src/dbus.rs`, `rotate_screen` through `Shared::change`; the new test in `crates/odc-service/tests/dbus/refusals.rs`.
+15. **The contract's clause on failed calls** (`22e9545`): `docs/spec/dbus.md`, the paragraph under the errors table. Item 9's commit had written that a failed call's line counts within each user's limit. Only the call's own line does: settings the service can't save, and a pipe or reader thread it can't make for `AttachAudio()`, also write an error line each time, outside the limit. The orchestrator's check found the clause, and SEC-16 was behind it. Text only: the names and the answers are unchanged.
+
+What changed in behaviour: only the service's journal. A `RotateScreen()` the service can't save now also writes the call's line, which names the call, the caller's bus name and its user, within the caller's limit. The save's error line comes each time, as before. Every D-Bus answer, name, method and error, the settings, the frames and the app are as before.
+
 ## 9. Tests and validation results
 
 All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite and the udev rules check for each commit that touched code, packaging, the guard or the contract; `deny.toml` and the report's commits ran none, as intended.
@@ -356,6 +369,25 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 - the CI run at the phase's sign-off: the three checkouts without a kept token, and every cargo command with `--locked` (Q7);
 - `--only device`, `--only display`, `--only music`, `app_real` and the full run, as for every specialist; none of these changes touches the cooler's path, the sound path or the app's code.
 
+**Sub-phase 9, 2026-12-15.** All on this PC, one at a time. The guard ran fmt, clippy, the documentation, the whole test suite and the udev rules check for the fix and for the contract's clause; this report's commit touches no code or document the tests read.
+
+| Check | Result |
+|---|---|
+| The probe: a temporary test of failed saves, removed without a commit | Two failed `SetRotation(1)`: an error line, the call's notice, an error line. Two failed `RotateScreen()`: two error lines and nothing else. A minute later, one count line, of 1 call, for `SetRotation(1)` alone |
+| The new test on the unchanged service | Failed as it should: "the call's line, once in its minute", left: [] (its two error lines were there) |
+| The new test after the fix | Passed 5 times out of 5, about 3 s each |
+| `cargo test -p odc-service --lib --test dbus` | Passed: 9 and 57 (56 before) |
+| `cargo test --workspace`, after the fix | Passed: 830 passed, 0 failed, 6 ignored, 119 suites (829 at the start, plus the new test) |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed, no warning; run again after touching `dbus.rs`, to see it check `odc-service`, `odc-e2e` and `odc-audio` |
+| `cargo fmt --all --check` | Passed |
+| `cargo test -p odc-ipc`, after the clause | Passed: 4 and 11 (its contract test reads `dbus.md`) |
+| The guard, for `68af156` and for `22e9545` | Passed both times: fmt, clippy, the documentation, the tests (830 passed, 0 failed, 6 ignored, 119 suites) and `udevadm verify` (2 of 2) |
+| `cargo run -p odc-guard -- history` | Passed: 536 commits checked, 0 binary files in the tree (before this report's commit) |
+
+**Not run, and why:** the app's weston tests and `--only app` (no change to `odc-app` or `odc-ui-e2e`); layer 2, `odc-bindings --check`, `--only sensors`, `--only gpu-rank` and the package test (no change to their crates or to `packaging/`); `cargo deny` (no change to the dependencies).
+
+**Deferred to Sub-phase 10:** `--only service` (needs `--dev-interface` and the owner's password): `RotateScreen()` through `Shared::change` on the real bus and polkit, in the packaged service. A settings store that fails can't be made there without root, so the failure's lines stay proven in process.
+
 ## 10. Remaining concerns and recommendations
 
 - SEC-08 to SEC-13 are recommendations or notes (section 5); SEC-09's hardening is the Rust specialist's to take if wanted.
@@ -384,6 +416,8 @@ All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite a
 
 No new question for the owner.
 
+**Sub-phase 9, 2026-12-15:** no new question either. SEC-16 was fixed as a defect a test proves, the orchestrator's decision under plan D10, and the failures' own error lines stay as they are (below).
+
 ### The Arch Linux follow-up's lead, judged (Sub-phase 9, 2026-12-07)
 
 The two root steps that give the cooler's hidraw nodes back to root (ARL-02, Q9): the package's `post_remove` (`_odc_cooler_nodes`, `bc8672e`) and `odc-dev teardown` (`nodes_to_reset` with `lp360_nodes`, `aaf801b`). **Not a finding; no change.**
@@ -398,6 +432,18 @@ The two root steps that give the cooler's hidraw nodes back to root (ARL-02, Q9)
 - A call without a sender is refused with `NotAuthorized` and no line; no test sends one, since the message bus sets the sender on every call it delivers (the D-Bus Specification, Header Fields: "controlled by the message bus, so it is as reliable and trustworthy as the message bus itself").
 - The limiter counts by the user the bus gives, so callers whose user it doesn't give share one entry; on a system bus every connection has one. A local account that can appear as many users (subordinate IDs) fills at most 64 entries and then shares one, so the memory stays bounded.
 - The count lines come from the D-Bus side's check each second; if that check stopped, the watchdog restarts the service (`135f579`).
+
+### The failures' own error lines, judged (Sub-phase 9, 2026-12-15)
+
+The orchestrator asked whether it matters that the error lines of `save` and `attach` fall outside the limit. **It doesn't: they stay as they are, and there is no question for the owner.** Q5's answer covers refused calls; these lines record faults.
+
+- **Who reaches them:** only a caller polkit allows. `save` comes after `change-settings` and, on a dev copy, after the check that nobody else holds the test session. `attach` comes after `feed-audio`, and only while a Music mode is shown. The policy grants each action `allow_active` yes, `allow_inactive` no and `allow_any` no (`packaging/polkit/io.github.dtmarangoni.OpenDeepCool1.policy`), so only the active local session gets there. `OverrideAudio()` exists only on a `--dev` copy, for the service's group, after `change-settings`, for the test session's holder. A refused account, SEC-08's case, never reaches any of them: polkit comes first (SEC-03), and the refusal's own line is within the limit.
+- **Whether a caller can cause them at will: no.**
+  - `save` fails only when the service's own state directory can't take the file. `SettingsStore::store` checks the settings, which the setters' argument checks keep in form, then removes an old temporary file, creates a new one, writes and syncs it, renames it over the settings and syncs the directory. The directory is the service's own (`StateDirectory=opendeepcool`, `StateDirectoryMode=0700`, its account), which no other account can write or replace. A caller without root could only fill the file system the directory is on, a larger denial of service of its own.
+  - `attach` fails only when the service can't make a pipe or start its reader thread. pipe(2) fails at the process's descriptor limit, at the system's file limit, or at a per-user hard limit on pipe memory that is off by default; past the soft limit, a user's new pipes are made smaller, not refused (pipe(7)). A thread fails to start when resources or a thread limit run out (pthread_create(3), `EAGAIN`). Each attach replaces the last, whose reader stops within 20 ms (`STOP_CHECK`) and closes its end, and each waits for polkit first, so a caller that attaches in a loop keeps alive only the readers of its last 20 ms.
+  - `OverrideAudio()` fails only when its reader thread can't start. The descriptor its caller sends is never what fails: any descriptor is read, and a bad one ends as silence. Its failure writes only the call's line, within the limit.
+- **What they say:** the bus-assigned unique name and the OS's error text; no caller-chosen text, so no log injection.
+- **Why they stay:** they record faults of the service's own resources, which an administrator should see each time, and journald's per-service limit still bounds them (SEC-08). Counting them with a caller's refusals would hide a fault behind a count.
 
 ### Scope overlap
 
@@ -414,6 +460,11 @@ The two root steps that give the cooler's hidraw nodes back to root (ARL-02, Q9)
 - `crates/odc-ipc/src/lib.rs`: `NotAuthorized`'s comment, the contract's text, not the contract.
 - `docs/prp/solution-reviews/project-overview.review.md`, a completed phase's review: the one edit the owner approved (Q3).
 - The architecture follow-up's `Shared::refusal`, which the limiter now lives in, as its hand-back asked.
+
+**Sub-phase 9, 2026-12-15:**
+
+- `crates/odc-service/src/dbus.rs`, `rotate_screen`: the D-Bus side, whose `Shared::change` the clean-code review wrote (`300b109`). The journal of refused and failed calls is SEC-08's, so the fix is within this review's brief; the call's answer is unchanged.
+- `docs/spec/dbus.md`: one paragraph, the contract's text, not the contract.
 
 ## 11. Git commit information
 
@@ -439,6 +490,14 @@ The two root steps that give the cooler's hidraw nodes back to root (ARL-02, Q9)
 | `e58c767` | test: Phase 12 security, Watch() and WatchFrames() refuse a caller whose user the bus doesn't give |
 | `3530e36` | docs: Phase 12, the entry points' update says what each one refuses at the end of the deep review |
 | These additions' own commit (the tracking file lists it) | docs: Phase 12 security review, the Sub-phase 9 follow-up for Q3, Q4, Q5 and Q7 |
+
+**Sub-phase 9, 2026-12-15**, in order, on `phase-12-deep-review` after `0bb4530`:
+
+| Commit | Subject |
+|---|---|
+| `68af156` | fix: Phase 12 security, a RotateScreen() the service can't save writes the call's journal line, as every setter does |
+| `22e9545` | docs: Phase 12 security, the contract says which journal lines of a failed call count within each user's limit |
+| These additions' own commit (the tracking file lists it) | docs: Phase 12 security review, the Sub-phase 9 correction of a failed call's journal lines, with SEC-16 |
 
 ## 12. Official documentation and technical references
 
@@ -472,6 +531,11 @@ All read on 2026-11-25. The local manual pages are those of the installed packag
   - The cargo-deny book, common options: `--locked` "Asserts that the exact same dependencies and versions are used as when the existing Cargo.lock file was originally generated", given before the subcommand, <https://embarkstudios.github.io/cargo-deny/cli/common.html> (through Context7, `/websites/embarkstudios_github_io_cargo-deny`); `cargo deny --help`, cargo-deny 0.22.1.
   - cargo fmt: its help (rustfmt 1.10.0), which has no `--locked`; its source, `src/cargo-fmt/main.rs` on rustfmt's `master`, whose `get_cargo_metadata` runs `cargo metadata` with `no_deps()`, <https://github.com/rust-lang/rustfmt/blob/master/src/cargo-fmt/main.rs>; `cargo metadata --help` (cargo 1.99.1): `--no-deps`, "Output information only about the workspace members and don't fetch dependencies"; `cargo clippy --help`, `cargo test --help` and `cargo run --help`: `--locked`.
   - rustix 1.1.6, `process::getuid`, as Cargo fetched it (the tests' own user ID).
+- **Read on 2026-12-15 (Sub-phase 9):**
+  - MITRE CWE-778, Insufficient Logging: "When a security-critical event occurs, the product either does not record the event or omits important details about the event when logging it", <https://cwe.mitre.org/data/definitions/778.html>.
+  - pipe(2), Errors: `EMFILE`, "The per-process limit on the number of open file descriptors has been reached"; `ENFILE`, "The system-wide limit on the total number of open files has been reached", and "The user hard limit on memory that can be allocated for pipes has been reached", <https://man7.org/linux/man-pages/man2/pipe.2.html>.
+  - pipe(7), `/proc/sys/fs/pipe-user-pages-hard`: "When the value of this limit is zero (which is the default), no hard limit is applied"; `pipe-user-pages-soft`: while a user is at it, "individual pipes created by a user will be limited to two pages", default 16384, <https://man7.org/linux/man-pages/man7/pipe.7.html>.
+  - pthread_create(3), Errors: `EAGAIN`, "Insufficient resources to create another thread", or a system-imposed limit on the number of threads (`RLIMIT_NPROC`, `threads-max`, `pid_max`), <https://man7.org/linux/man-pages/man3/pthread_create.3.html>. The three manual pages are man-pages 6.20, as man7.org serves them.
 - **Unverified:** whether dbus-broker ever ends a method call that gets no reply; whether polkit can accept a check and never answer (as in the architecture review); that a caller not reading its replies never holds the service (reasoned from the bus's design, not tested).
 
 ## Appendix A: Entry points, Phase 12 update (draft, for Q3)
