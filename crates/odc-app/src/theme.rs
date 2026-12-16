@@ -314,9 +314,29 @@ fn default_controls(colour: Rgb, p: &Palette) -> Controls {
     }
 }
 
+/// One of an Omarchy theme's files as it was read (design, D79): missing, refused with the reason,
+/// or its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Contents {
+    /// It doesn't exist, or a link in its place names nothing.
+    Missing,
+    /// It exists and wasn't read: why, on one line (`not a plain file`, `more than 1048576
+    /// bytes`, `not UTF-8`, or the system's own words).
+    Refused(String),
+    /// Its text.
+    Text(String),
+}
+
 /// The theme from the Omarchy theme's `colors.toml` and `shell.toml`, each `None` when it's
-/// missing or unreadable. Without `colors.toml`, the whole default theme, dark.
+/// missing. Without `colors.toml`, the whole default theme, dark.
 pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
+    let shell = shell.map_or(Contents::Missing, |text| Contents::Text(text.to_owned()));
+    theme_of(colors, &shell)
+}
+
+/// [`theme`], with `shell.toml` as it was read: a refused one takes Omarchy's own defaults, as a
+/// missing one does, under a line that says why (design, D79).
+pub fn theme_of(colors: Option<&str>, shell: &Contents) -> Theme {
     let mut problems = Vec::new();
     let Some(colors) = colors else {
         return Theme {
@@ -416,15 +436,23 @@ pub fn theme(colors: Option<&str>, shell: Option<&str>) -> Theme {
 }
 
 /// `shell.toml` read as Omarchy's shell reads it, or `None`, with its one problem line, when it is
-/// missing. Every file is read (design, D71): a line the reader doesn't take leaves its key
-/// missing. Without the file, every section takes its fallbacks under that one line, `[controls]`
-/// Omarchy's own defaults (D73).
-fn read_shell<'a>(shell: Option<&'a str>, problems: &mut Vec<String>) -> Option<Shell<'a>> {
-    let shell = shell.map(Shell::parse);
-    if shell.is_none() {
-        problems.push("shell.toml: missing; Omarchy's own defaults are used".to_owned());
+/// missing or was refused (D79). Every text is read (design, D71): a line the reader doesn't take
+/// leaves its key missing. Without the file, every section takes its fallbacks under that one
+/// line, `[controls]` Omarchy's own defaults (D73).
+fn read_shell<'a>(shell: &'a Contents, problems: &mut Vec<String>) -> Option<Shell<'a>> {
+    match shell {
+        Contents::Text(text) => Some(Shell::parse(text)),
+        Contents::Missing => {
+            problems.push("shell.toml: missing; Omarchy's own defaults are used".to_owned());
+            None
+        }
+        Contents::Refused(why) => {
+            problems.push(format!(
+                "shell.toml: can't be read ({why}); Omarchy's own defaults are used"
+            ));
+            None
+        }
     }
-    shell
 }
 
 /// One value of `shell.toml`, of the kind its line gives it, as the file writes it (design, D71):
@@ -1573,7 +1601,8 @@ fn missing_or_bad(file: &str, key: &str, value: Option<&toml::Value>, used: &str
     }
 }
 
-fn one_line(text: &str) -> String {
+/// `text` on one line: each control character, a line end included, a space.
+pub(crate) fn one_line(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()

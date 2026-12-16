@@ -3054,3 +3054,28 @@ fn a_non_decimal_integer_is_finite_up_to_javascript_s_bound() {
         assert_eq!(js_number(no), None, "{no}");
     }
 }
+
+// D79 (design, 2026-12-15): a `shell.toml` that can't be read gives Omarchy's own defaults, as a
+// missing one does, under one line that says why; a text is read as before.
+#[test]
+fn a_shell_toml_that_can_t_be_read_takes_omarchy_s_defaults_and_says_why() {
+    let missing = theme(Some(COLORS), None);
+    assert_eq!(
+        missing.problems,
+        ["shell.toml: missing; Omarchy's own defaults are used"]
+    );
+    let refused = theme_of(Some(COLORS), &Contents::Refused("not UTF-8".to_owned()));
+    assert_eq!(refused.tokens, missing.tokens);
+    assert_eq!(
+        refused.problems,
+        ["shell.toml: can't be read (not UTF-8); Omarchy's own defaults are used"]
+    );
+    assert_eq!(
+        theme_of(Some(COLORS), &Contents::Missing),
+        theme(Some(COLORS), None)
+    );
+    assert_eq!(
+        theme_of(Some(COLORS), &Contents::Text(SHELL.to_owned())),
+        theme(Some(COLORS), Some(SHELL))
+    );
+}

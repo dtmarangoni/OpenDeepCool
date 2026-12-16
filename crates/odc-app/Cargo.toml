@@ -28,8 +28,9 @@ odc-protocol = { path = "../odc-protocol" }
 odc-render = { path = "../odc-render" }
 odc-metrics = { path = "../odc-metrics" }
 # The frame log's clock, CLOCK_MONOTONIC, as the dev recording's (decisions log D84); already in
-# the tree through odc-device.
-rustix = { workspace = true, features = ["time"] }
+# the tree through odc-device. `fs`: the theme's files opened without blocking, `O_NONBLOCK`
+# (the design's D79), the feature odc-audio already takes.
+rustix = { workspace = true, features = ["time", "fs"] }
 toml.workspace = true
 zbus.workspace = true
 
