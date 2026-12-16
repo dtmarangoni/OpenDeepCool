@@ -4,15 +4,21 @@
 //! public USB ID (AGENTS.md rule 10). The sensor fixtures built on it are in
 //! [`crate::fixtures`].
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::hardware::Roots;
 
 /// The LP360's `HID_ID=` value, as the kernel writes it (`%04X:%08X:%08X`).
 pub const LP360_HID_ID: &str = "0003:00003633:0000000C";
+
+/// Numbers the files [`FakeTree::replace`] writes beside their targets, so two writers never
+/// share one.
+static BESIDE: AtomicU64 = AtomicU64::new(0);
 
 /// A fake `/sys` and `/dev` under one folder.
 pub struct FakeTree {
@@ -64,7 +70,9 @@ impl FakeTree {
         }
     }
 
-    /// A file at `path` with `contents`, its folders made as needed. Returns its full path.
+    /// A file at `path` with `contents`, its folders made as needed. Returns its full path. A file
+    /// already there is written again in place, emptied first: for one that another thread or
+    /// program reads meanwhile, use [`FakeTree::replace`].
     pub fn file(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<PathBuf> {
         let full = self.inside(path.as_ref())?;
         if let Some(dir) = full.parent() {
@@ -72,6 +80,47 @@ impl FakeTree {
         }
         fs::write(&full, contents)?;
         Ok(full)
+    }
+
+    /// A file at `path` with `contents`, as [`FakeTree::file`] makes it, but never seen empty or
+    /// half written by another thread or program reading it meanwhile. [`FakeTree::file`] empties
+    /// a file before writing it again (open(2), `O_TRUNC`), so a read in between finds nothing.
+    /// Here `contents` go to a new file beside it, under a hidden name that no rule reads, and the
+    /// new file then takes the name: rename(2) replaces it atomically, "so that there is no point
+    /// at which another process attempting to access newpath will find it missing". A reader
+    /// opens either the old file, never changed, or the new one, whole. The new file keeps the old
+    /// one's permission bits; a link at `path` is itself replaced, not the file it leads to.
+    /// Returns the full path.
+    pub fn replace(
+        &self,
+        path: impl AsRef<Path>,
+        contents: impl AsRef<[u8]>,
+    ) -> io::Result<PathBuf> {
+        let path = path.as_ref();
+        let full = self.inside(path)?;
+        let (Some(dir), Some(name)) = (full.parent(), path.file_name()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} names no file in the tree", path.display()),
+            ));
+        };
+        let target = dir.join(name);
+        fs::create_dir_all(dir)?;
+        let mut hidden = OsString::from(".");
+        hidden.push(name);
+        hidden.push(format!(".{}.new", BESIDE.fetch_add(1, Ordering::Relaxed)));
+        let beside = dir.join(hidden);
+        let replaced = fs::write(&beside, contents)
+            .and_then(|()| match fs::metadata(&target) {
+                Ok(old) => fs::set_permissions(&beside, old.permissions()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            })
+            .and_then(|()| fs::rename(&beside, &target));
+        if replaced.is_err() {
+            let _ = fs::remove_file(&beside);
+        }
+        replaced.map(|()| target)
     }
 
     /// A symbolic link at `path` to `target`, written as given, so a relative link resolves

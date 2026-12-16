@@ -2,7 +2,8 @@
 //! linked as sysfs links them, and the fake tree's own methods stay inside the tree.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use odc_testkit::fake_tree::FakeTree;
@@ -368,7 +369,49 @@ fn the_fake_tree_writes_links_and_modes_only_inside_itself() {
     assert!(!file.exists());
     for outside in ["/tmp/odc-outside", "../outside", "sys/../../outside"] {
         assert!(t.file(outside, "x").is_err(), "{outside}");
+        assert!(t.replace(outside, "x").is_err(), "{outside}");
         assert!(t.symlink(outside, "x").is_err(), "{outside}");
         assert!(t.remove(outside).is_err(), "{outside}");
     }
+    for no_file in ["", "."] {
+        assert!(t.replace(no_file, "x").is_err(), "{no_file:?}");
+    }
+}
+
+/// A reading that a test changes while another thread reads it, as the sensors check's CPU load
+/// watches its fake temperature (CI's run of 2026-12-16). `file` writes the file again in place,
+/// emptied first, so a read in between finds nothing; `replace` gives the name to a new file, so
+/// a reader opens either the old file, never changed, or the new one, whole.
+#[test]
+fn a_replaced_file_is_never_seen_empty_or_half_written() {
+    let t = tree("replace");
+    let file = t.file("sys/x/temp1_input", "49000\n").expect("a reading");
+    t.mode("sys/x/temp1_input", 0o640).expect("a mode");
+    let old = fs::metadata(&file).expect("metadata").ino();
+    // A reader that opened the reading before the change.
+    let mut before = fs::File::open(&file).expect("opened");
+    let replaced = t.replace("sys/x/temp1_input", "50000\n").expect("replaced");
+    assert_eq!(replaced, file);
+    let mut held = String::new();
+    before.read_to_string(&mut held).expect("read");
+    assert_eq!(
+        held, "49000\n",
+        "the file a reader holds is never emptied or written"
+    );
+    assert_eq!(fs::read_to_string(&file).expect("read"), "50000\n");
+    let new = fs::metadata(&file).expect("metadata");
+    assert_ne!(new.ino(), old, "a new file took the name");
+    assert_eq!(
+        new.permissions().mode() & 0o777,
+        0o640,
+        "with the old one's mode"
+    );
+    let names: Vec<_> = fs::read_dir(t.root().join("sys/x"))
+        .expect("the folder")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(names, ["temp1_input"], "nothing left beside it");
+    // A new file, its folders made, as `file` makes it.
+    let made = t.replace("proc/y/value", "7\n").expect("a new file");
+    assert_eq!(fs::read_to_string(made).expect("read"), "7\n");
 }

@@ -46,7 +46,46 @@ fn the_cpu_load_is_one_thread_for_each_16_cpus_and_at_least_one() {
     }
 }
 
-/// The load stops itself at the limit, within a look or two, and not before it.
+/// Why the next test replaces its reading instead of writing it again in place. The load's
+/// watcher reads it at every look, and a look that finds it empty costs the watcher its source
+/// until the registry's next scan, 5 s after its start (`docs/spec/sensors.md`, Sources that
+/// appear late): the read fails, and so does the search at once, which reads it too. `fs::write`
+/// empties a file before writing it, so in CI's run of 2026-12-16 the load stopped 4.4 s after the
+/// limit, which was written 0.6 s after the start.
+#[test]
+fn a_reading_seen_empty_costs_the_watcher_its_source_until_the_next_scan() {
+    // A metric without a source is looked for again 5 s after start-up.
+    const SCAN: Duration = Duration::from_secs(5);
+    fn look(registry: &mut Registry<FakeClock>) -> Result<i64, String> {
+        milli(registry.snapshot().get(Metric::CpuTemperature))
+    }
+    let dir = std::env::temp_dir().join(format!("odc-e2e-empty-{}", std::process::id()));
+    let pc = FakePc::new(&dir).expect("a fake PC");
+    let (mut registry, clock) = pc.registry();
+    let start = clock.now();
+    assert_eq!(look(&mut registry), Ok(PACKAGE_MILLIC));
+    // Emptied, as `fs::write` leaves it between opening the file and writing it.
+    fs::File::create(&pc.package_input).expect("emptied");
+    clock.advance(LOAD_WATCH);
+    assert!(look(&mut registry).is_err(), "nothing to read");
+    assert!(
+        bound(&registry, Metric::CpuTemperature).is_err(),
+        "and no source: the search at once read it empty too"
+    );
+    // Written whole before the next look, the limit is read only at the scan.
+    fs::write(&pc.package_input, format!("{LOAD_STOP_TEMP}\n")).expect("the limit");
+    while clock.now() + LOAD_WATCH < start + SCAN {
+        clock.advance(LOAD_WATCH);
+        assert!(look(&mut registry).is_err(), "a source before the scan");
+    }
+    clock.advance(LOAD_WATCH);
+    assert_eq!(clock.now(), start + SCAN);
+    assert_eq!(look(&mut registry), Ok(LOAD_STOP_TEMP), "read at the scan");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The load stops itself at the limit, within a look or two, and not before it. Its watcher reads
+/// the reading meanwhile, so the test replaces it, never writes it again in place (above).
 #[test]
 fn the_cpu_load_stops_itself_at_the_temperature_limit_and_only_there() {
     let dir = std::env::temp_dir().join(format!("odc-e2e-load-{}", std::process::id()));
@@ -56,13 +95,22 @@ fn the_cpu_load_stops_itself_at_the_temperature_limit_and_only_there() {
         sys: pc.tree.roots().sysfs,
         proc: pc.tree.roots().proc,
     };
+    let package = pc
+        .package_input
+        .strip_prefix(pc.tree.root())
+        .expect("in the tree");
+    let reading = |millic: i64| {
+        pc.tree
+            .replace(package, format!("{millic}\n"))
+            .expect("a reading");
+    };
     // Under the limit: the load runs on.
-    fs::write(&pc.package_input, format!("{}\n", LOAD_STOP_TEMP - 1_000)).expect("a reading");
+    reading(LOAD_STOP_TEMP - 1_000);
     let load = CpuLoad::start(roots());
     thread::sleep(Duration::from_millis(600));
     assert_eq!(load.capped(), None, "a degree under the limit");
     // At it: the load says so, and its threads end.
-    fs::write(&pc.package_input, format!("{LOAD_STOP_TEMP}\n")).expect("a reading");
+    reading(LOAD_STOP_TEMP);
     let waited = Instant::now();
     while load.capped().is_none() && waited.elapsed() < Duration::from_secs(5) {
         thread::sleep(Duration::from_millis(20));
