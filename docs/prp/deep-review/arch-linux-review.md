@@ -357,6 +357,15 @@ None.
 - The package test downloads into its own folder, and fails on libalpm's fallback and on pacstrap's own error.
 - No unit, rule, policy, installed path or program changed. No frame, D-Bus name, method, error or state key, settings key, polkit action or pixel changed.
 
+**The license in the System Footprint (Sub-phase 10, 2026-12-16):**
+
+13. **The license's row** (`67b3192`): the PRD's System Footprint, one row in its "Finished app" table, after the desktop entry and the icon, the other `/usr/share` rows.
+    - **Why:** the orchestrator's documentation check in Sub-phase 10 found that the table named 16 of the 18 paths `packaging/FILES.md` lists under "Installed by the package". The license's folder, `/usr/share/licenses/opendeepcool/`, and its `LICENSE` were missing. `FILES.md` has listed both since `c3ad44e` (Phase 11, 2026-11-10), the PKGBUILD has installed the file since `faac6c6` (2026-11-11), and the README has listed both since `76d285a` (2026-11-16). AGENTS.md rule 7 asks for every installed file in the README's "Installed on your system" and in the PRD's System Footprint. A test holds the README to `FILES.md` (`crates/odc-service/tests/packaging/files_md.rs`), but no test reads the PRD, and the review of Sub-phase 5 compared `FILES.md` with the PKGBUILD and the README only (section 2), so it missed the gap too.
+    - **The row:** its "Why" gives Arch's reason, from Arch's own documentation (section 12). The PKGBUILD names `MIT`; each license a package names needs its entry in `/usr/share/licenses/`; and MIT is a license family, so the package provides its own file there, as for a custom license. Its "Removed by" is `pacman -R`.
+    - **Other lists:** none of the PRD, `AGENTS.md` or the README holds another list of installed paths that lacks the license (section 9), so nothing else changed.
+
+**What changed in behaviour (Sub-phase 10, 2026-12-16):** nothing. One row of the PRD changed. No installed path, file, program, unit, rule, policy or test changed: `FILES.md`, the README and the PKGBUILD were already right.
+
 ## 9. Tests and validation results
 
 All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, the whole test suite and the udev rules check at each of the seven commits.
@@ -419,6 +428,23 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, 
 - a real `odc-dev teardown` with ARL-02's change, on a PC with the dev setup installed (a system change);
 - to Sub-phase 10: nothing new. `--only device`, `display`, `service`, `music` and `app_real` test nothing I changed. The final package installed with `pkexec pacman -U` carries the new `post_remove`, whose removal is Phase 13's.
 
+**The license in the System Footprint (Sub-phase 10, 2026-12-16).** All on this PC, read-only apart from the two commits. No code, packaging or test changed, so the guard ran no Rust checks, as the brief expected.
+
+| Check | Result |
+|---|---|
+| `git status` and `HEAD` at the start | Clean, at `6c9a8d1`, as the brief gave them |
+| Each path of `FILES.md`'s "Installed by the package" in the PRD's System Footprint (from its heading to the Decisions Log), by its full path or, for the programs' row, by its folder and its name | At `6c9a8d1`, 16 of 18: `/usr/share/licenses/opendeepcool/` and `/usr/share/licenses/opendeepcool/LICENSE` missing, as the orchestrator found. At `67b3192`, 18 of 18 |
+| The same 18 paths in the README's "Installed on your system" | 18 of 18, unchanged |
+| The cells in each line of the "Finished app" table at `67b3192` | 4 in each of its 18 lines, the header and the separator included |
+| Another list of installed paths in the rest of the PRD, `AGENTS.md` and the README: `grep` for `/usr/bin/`, `/usr/lib/`, `/usr/share/`, the packaged files' own names, `licen`, `FILES.md`, "Installed on your system" and "every file" | None to change. The PRD's other matches describe the packaging or name kinds of item, and none lists the package's paths: Core Capabilities ("Clean install and uninstall, with every installed piece documented"), Technical Approach's packaging notes (the programs' folder), Phase 11's scope ("install and uninstall docs listing every file") and the Decisions Log's "Uninstall" row ("files, the system user and group, …"). The System Footprint's development table lists the dev copy's files, and the dev setup installs no license (`grep` of `tools/dev/src/` finds none). `AGENTS.md` has only rule 7, which names the two lists. The README's Uninstall section points to the "Installed on your system" tables, which list both paths |
+| Readers of the PRD and of this report among the Rust sources: `grep` of `crates/` and `tools/` for their file names, `prds/` and `deep-review` | None, so no test reads either |
+| The guard at `67b3192` | "no Rust checks: the commit touches no code, packaging, design, guard, CI or document the tests read" |
+| `cargo run -p odc-guard -- history`, at `67b3192` | Passed: 548 commits checked, 0 binary files in the tree (547 at `6c9a8d1`) |
+
+**Not run (Sub-phase 10, 2026-12-16), and why:** the build, `cargo test --workspace`, clippy, fmt, the documentation, `cargo deny`, `udevadm verify`, the bindings check, the weston tests and every `odc-e2e` run, the package test included. The two commits touch only the PRD and this report, which no build, test or package reads (above). The orchestrator's runs on `6c9a8d1` stand for the code, which is unchanged.
+
+**Deferred (Sub-phase 10, 2026-12-16):** nothing.
+
 ## 10. Remaining concerns and recommendations
 
 - ARL-02 is the one gap in rule 7 I found; it waits for the owner.
@@ -471,6 +497,8 @@ All on this PC, one at a time. The guard ran fmt, clippy with `--all-features`, 
 | `b2d5d00` (Sub-phase 9) | fix: Phase 12 Arch, the package test's root step fails when pacstrap fails |
 | `78cdac7` (Sub-phase 9) | fix: Phase 12 Arch, the root step reads only pacstrap's error output for its failure |
 | This follow-up's own commit (Sub-phase 9; the tracking file lists it) | docs: Phase 12 Arch Linux review, the Sub-phase 9 follow-up for Q9, Q10 and the package test's /tmp leftovers |
+| `67b3192` (Sub-phase 10, 2026-12-16) | docs: Phase 12 Arch, the PRD's System Footprint names the package's license folder and file |
+| This correction's own commit (Sub-phase 10, 2026-12-16; the tracking file lists it) | docs: Phase 12 Arch Linux review, the Sub-phase 10 correction for the license missing from the System Footprint |
 
 ## 12. Official documentation and technical references
 
@@ -520,3 +548,19 @@ All read on 2026-11-26. The local manual pages are those of the installed packag
   - Online at <https://man.archlinux.org/man/pacstrap.8>.
 - `archlinux-keyring`'s install script, as installed: `pacman-key --populate archlinux` after install and upgrade, which prints the "==> ERROR:" line ARL-16's correction ignores.
 - **Unverified:** a real uninstall and a real `odc-dev teardown` with ARL-02's fix (system changes, not run); whether ARL-15's `TMPDIR` test and ARL-16's exit status are reported to pacman and arch-install-scripts.
+
+**The license in the System Footprint (Sub-phase 10, 2026-12-16): all read on 2026-12-16.**
+
+- The Arch Wiki, PKGBUILD (oldid 882712, the revision Sub-phase 5 read), the `license` section, <https://wiki.archlinux.org/title/PKGBUILD#license>:
+  - "Arch Linux uses SPDX license identifiers. Each license must have a corresponding entry in `/usr/share/licenses/`";
+  - "License families like BSD or MIT are, strictly speaking, not a single license and each instance requires a separate license file. In license variable refer to them using a common SPDX identifier (e.g. BSD-3-Clause or MIT), but then provide the corresponding file as if it was a custom license";
+  - for a custom license, "The corresponding license text must be placed in directory `/usr/share/licenses/pkgname`", with `install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}/"` as the suggested line;
+  - the section carries a notice that it should be merged into the package guidelines' Licenses, since "The PKGBUILD format does not enforce a packaging policy".
+- The Arch Wiki, Arch package guidelines (oldid 872747, the revision Sub-phase 5 read), <https://wiki.archlinux.org/title/Arch_package_guidelines>:
+  - Directories: `/usr/share/licenses/pkg`, "Application licenses";
+  - Licenses, "PKGBUILD's license field": "It lists the packaged software's upstream license. It is NOT the license of the package source. The licenses in this field must be in the SPDX license format. See also PKGBUILD#license for more details". The section itself says nothing about installing the file: it sends the reader to the PKGBUILD article;
+  - Licenses, "Package sources licenses": the 0BSD of RFC 40 and RFC 52, which is `packaging/arch/LICENSE`'s and isn't installed.
+- Both revisions, from the wiki's API: <https://wiki.archlinux.org/api.php?action=query&prop=revisions&titles=Arch_package_guidelines|PKGBUILD&rvprop=ids|timestamp&format=json> (872747 of 2026-05-02, 882712 of 2026-08-05). I read both pages as wikitext, through `index.php?title=…&action=raw`.
+- PKGBUILD(5), local, `license (array)`: "This field specifies the license(s) that apply to the package"; it says nothing about a license file. Online at <https://man.archlinux.org/man/PKGBUILD.5>.
+- The PKGBUILD's own lines: `license=('MIT')`, and in `package()`, `install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"`.
+- **Unverified:** nothing new.
