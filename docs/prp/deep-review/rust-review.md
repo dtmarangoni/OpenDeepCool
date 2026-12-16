@@ -5,6 +5,7 @@
 **Prefix of the findings:** RST
 **Inputs:** the [guideline](../final-deep-review-guideline.md), the [plan](../plans/phase-12-deep-review.plan.md), its [solution review](../solution-reviews/phase-12-deep-review.review.md), the [tracking file](deep_review_tracking.md), the [architecture review](architecture-review.md) and the [security review](security-review.md) with their commits, `AGENTS.md`, `CLAUDE.md`, the PRD (phase table, Phase 12, Decisions Log), the Phase 11a report's "After the housekeeping", and the code of every crate and tool.
 **Follow-up (Sub-phase 9, 2026-12-04):** the owner's answer to Q8 (plan D14) and the correction of RST-18's counting tests, built from `1bb7ebe` to `c93b5df` by a new Rust specialist, since the first one's session had ended; each addition below is marked "(Sub-phase 9, 2026-12-04)"
+**Follow-up (sign-off, 2026-12-16):** the CPU load's stop test, which CI's run at the sign-off push failed: its cause and its fix, `eee4082`, by a new Rust specialist, since the earlier ones' sessions had ended; each addition below is marked "(sign-off, 2026-12-16)"
 
 ## 1. Executive summary
 
@@ -356,6 +357,51 @@ None.
 
 What changed in behaviour: the guard refuses a commit whose documentation has a rustdoc warning, and CI's test job fails on one. No program of the product changed: no frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel.
 
+**(sign-off, 2026-12-16)**, the test that CI's run at the sign-off failed:
+
+13. **The CPU load's stop test replaces its fake reading** (`eee4082`):
+    - `crates/odc-testkit/src/fake_tree.rs`: the new `FakeTree::replace`, and a line in `FakeTree::file`'s comment that points to it;
+    - `crates/odc-testkit/tests/fixtures.rs`: the test of `replace`, and `replace` among the paths refused outside the tree;
+    - `crates/odc-e2e/src/sensors/tests.rs`: a new test of the cause, and the load test changing its reading with `replace`.
+
+**The failure.** CI's run 49850100396, its first since 2026-11-25, at the sign-off push of `63713c7`, failed `the_cpu_load_stops_itself_at_the_temperature_limit_and_only_there`. The load stopped at 50 °C, but 4.414 s after the test wrote the limit, not within the test's 1 s. The test came in Phase 11 (`8abc392`) and had passed in every run on this PC and in CI before.
+
+**The cause**, the orchestrator's reading, confirmed in the code:
+- The test changed the fake reading with `fs::write`, which is `File::create` and then `write_all`. `File::create` opens with `O_TRUNC`, so the file is empty between the two calls.
+- The load's watcher looks every 100 ms (`LOAD_WATCH`), through its own registry on the real clock. A look that finds the file empty reads no number. The registry then searches again at once (`Slot::read`), and that search reads the file too (`HwmonCandidate::find` checks its source's value), so the metric is left without a source.
+- A metric without a source is looked for again at the next scan, 5 s after the registry's start (`docs/spec/sensors.md`, Sources that appear late). The limit was written about 0.6 s after the start, and the load stopped at the first look after the scan: 0.6 + 4.4 = 5 s. CI's log agrees: the suite took 5.18 s and this test ended last, so at most 0.77 s passed before the write.
+- A look comes close to each write by construction: the watcher sleeps 100 ms after each look, and the test writes after sleeping 600 ms. On this PC the look came just after the write, and the load stopped 20 ms after it. On a busy runner, a writer paused between its two calls leaves that look an empty file.
+
+**Not the cause:**
+- No Phase 12 commit changed the test, `CpuLoad`, the registry, the hwmon and sysfs readers or `FakeTree::file`. Of the ones near them, `6c72ab2` changed the CPU power source, `bc8672e` added `FakeTree::usb_hid`, and CI's (`2c6efff`, `7fb2538`) changed only how it runs cargo and mise.
+- A watcher held up by the busy runner would have stopped at any time, not at the scan.
+- A reading seen half written ("5") is a valid temperature under the limit, and the next look would have read the whole one.
+- Real sysfs can't show an empty value. It calls the attribute's `show()` once for each read from the start of the file, to fill the whole buffer (the kernel's sysfs documentation). So the registry's rule stays as the spec says, and only the test's way of writing was at fault.
+
+**The fix:**
+- `FakeTree::replace` writes the new contents to a hidden file beside the target, numbered so that two writers never share one, and gives it the old file's permission bits. It then renames the new file over the target. rename(2) replaces the name atomically, "so that there is no point at which another process attempting to access newpath will find it missing", so a reader opens either the old file, never changed, or the new one, whole.
+- The project's other files that a program reads meanwhile already work this way: the fake service's and fake systemd's state files, the GPU helper's rank file and the settings store.
+- `FakeTree::file` is unchanged, and its comment now points to `replace` for a file read meanwhile.
+
+**The test's 1 s ceiling stays.** The owner's rule of ceilings about sixty times the measured figure (2026-11-17) is for work that a slower PC does more slowly, such as the sensor thread's. Here the 100 ms look sets the time, not the PC's speed:
+- one second is already ten looks, and the measured stop is one look or less (20 ms here);
+- sixty times one look, 6 s, would have passed CI's 4.4 s, which is the lost source the test must catch;
+- the test would no longer mean "within a look or two".
+
+**The same pattern elsewhere**, a fake sysfs or proc file written again while another thread or program reads it on the real clock: none but this test. What I looked at, and why each is safe:
+- `odc-e2e`'s fake-PC checks in `src/sensors.rs` (the CPU's temperature, usage and power, and the GPUs): one thread, on a fake clock, each write before the read;
+- `odc-sensors`' tests (`cpu_temperature`, `cpu_power`, `gpu_metrics`, `gpu_choice`, `procfs`, `registry`): one thread, on a fake or scripted clock;
+- `odc-testkit`'s tests (`fixtures`, `hardware_probe`, `sysfs_usb`), `odc-device`'s (`hidraw_fake_tree`, `reconnect`, `recording`) and `odc-dev`'s install tests: one thread, or an in-memory connector;
+- `odc-gpu-rank`'s tests (`binary`, `drivers`, `rank`), `odc-service`'s `start` and packaging scriptlet tests, and `odc-e2e`'s `flags_and_fakes`: the tree is written before the program or code that reads it runs;
+- the service's runtime, engine and D-Bus tests: their sensors are fakes in memory, and the service itself always reads the system's own roots;
+- `odc-e2e`'s cooler reconnect (`src/device.rs`) and its scenario plays (`src/plays.rs`): they write the real kernel's USB `authorized` switch, and only when the cooler's reconnect probes real; the fake reconnect is in memory;
+- the real `--only sensors` check: `CpuLoad` reads the real `/sys`;
+- the tests of `odc-e2e`'s `app` and `music` modules: one thread.
+
+Two files of another kind, which a fake program writes while a test reads them, are in section 10.
+
+What changed in behaviour: nothing in any program of the product, only a test file and the test kit. No frame, D-Bus name, method, error or state key, settings key, polkit action, installed path or pixel changed.
+
 ## 9. Tests and validation results
 
 All on this PC, one at a time. The guard ran fmt, clippy, the whole test suite and the udev rules check at each of the ten commits; from `ed87eec` on, its clippy has `--all-features`.
@@ -449,6 +495,30 @@ The waits that show nothing happens (600, 500, 300, 500, 300 and 300 ms) can onl
 
 **Deferred:** CI's run of the new step, to the sign-off push, as RST-03's (the tracking file's outstanding issue 4). Nothing needs Sub-phase 10's password: no program of the product changed, only the guard, CI, the documents and a test file.
 
+**(sign-off, 2026-12-16)** All on this PC, one at a time, with the CPU's temperature read before and after each heavier step. The starting count was 867 passed, 0 failed, 6 ignored, 119 suites (the guard's run on `7fb2538`).
+
+| Check | Result |
+|---|---|
+| The new test of the cause, `a_reading_seen_empty_costs_the_watcher_its_source_until_the_next_scan` | Passed. On a fake clock, one look at the emptied reading leaves the metric without a source. The limit, written whole before the next look, is read at no look before the scan, and at the scan, 5 s after the start |
+| The test of `replace`, `a_replaced_file_is_never_seen_empty_or_half_written`, with `FakeTree::file` planted in its place | Failed as it should: the reader that had opened the file before the change read "50000\n" instead of "49000\n". Passed with the plant undone and the file as before (its hash compared) |
+| The cause on the real clock: a temporary test, not committed, running the watcher's loop as `CpuLoad` does but without its busy thread, with the writer paused 300 ms in the middle of its change | Written in place, paused between emptying the file and writing it: the limit was read 4.11 s after the write, at the scan (0.6 + 0.3 + 4.1 = 5 s). Replaced, paused before the rename: read 20 ms after the rename |
+| `cargo test -p odc-e2e --lib` | Passed: 24 passed, 0 failed (23 before) |
+| `cargo test -p odc-testkit` | Passed: 99 passed, 0 failed, 12 suites |
+| The load test alone, run after run, the CPU's temperature read before each run as the sensors check reads it | 2 runs, both passed; the load stopped 20 ms after the limit each time (a temporary print, not committed). The series ended before the third run, at the 50 °C stop set for these runs: the reading was 54 °C, taken as the second run ended. It was 33 °C a few seconds later, and 34 to 40 °C over the next 6 s |
+| `cargo clippy -p odc-testkit -p odc-e2e --all-targets --all-features -- -D warnings`, and `cargo fmt --all --check` | Passed |
+| `RUSTDOCFLAGS="-D warnings" cargo doc -p odc-testkit --no-deps`, with and without `--document-private-items`, then `cargo doc --workspace --no-deps` without them | Passed, no warning |
+| `cargo test --workspace`, before `eee4082` | Passed: 869 passed, 0 failed, 6 ignored, 119 suites (the two new tests) |
+| The guard, committing `eee4082` | "odc-guard: Rust checks: fmt, clippy, doc, test, udev rules". Tests: 869 passed, 0 failed, 6 ignored, 119 suites. The udev rules: 2 of 2 |
+| `cargo run --locked -p odc-guard -- history`, at `eee4082` | Passed: 556 commits checked, 0 binary files in the tree |
+
+**Why the load test ran alone only twice:** the old test also passed in every run on this PC, so repeating the fixed one here can't tell the two apart; the reproduction with the writer paused does. The fixed test passed five times in all: twice alone, and in the crate's, the workspace's and the guard's runs. After each heavier step (clippy, the workspace's documentation, the guard's run) the reading was 52 to 55 °C, and 41 °C or less again within seconds. The PC was in use meanwhile, and with no test of mine running it read bursts up to 51 °C, the kind of burst the tracking file's Q16 records on this PC with no test running.
+
+**Not run, and why:**
+- `--only sensors`: `sensors.rs` changed only in its tests;
+- layer 2, `--only gpu-rank`, `odc-bindings --check`, `cargo deny check`, the app's weston tests, `--only app` and the package test: no change to what they check.
+
+**Deferred:** CI's run on the orchestrator's push, which is the proof: CI's runner is where the fault showed. Nothing needs Sub-phase 10's password: no program of the product changed.
+
 ## 10. Remaining concerns and recommendations
 
 - RST-10 (SEC-09): revisit if another account ever gets write access to the state folder.
@@ -476,6 +546,14 @@ RST-02 adds to Q2's evidence: the failed `READY=1` is now logged, and whether th
   - whether a toolchain without rustfmt or clippy, such as rustup's minimal profile, passes the new guard test. It is written to: it asserts only on the documentation check, and the guard names every check that fails. It passed here and in the package test's root, but I didn't check whether that root's toolchain had both tools;
   - whether the private-items build finds every fault the public build finds in every case. It did in all five planted cases, and the rustdoc book's `private_intra_doc_links` warns in both modes.
 
+### What remains (sign-off, 2026-12-16)
+
+- **CI's run on the next push** is the proof of `eee4082`: CI's runner is where the fault showed, and this PC never showed it.
+- **Two files of another kind**, which a fake program writes while a test reads them. Neither has failed so far, and neither is a sysfs or proc file, so I left them for a later change:
+  - `crates/odc-audio/tests/helper.rs`: the fake `pw-record` logs its start with `writeln!` on an unbuffered file, which writes the line in pieces (the toolchain's `default_write_fmt` calls `write_all` for each piece of the format). The test's `runs()`, which `within` polls, could read a line cut short and panic at "a PID and arguments". Writing the whole line with one `write_all` would close it.
+  - `crates/odc-e2e/tests/music_tools.rs`: the fake `opendeepcool-audio` writes its PID with `fs::write`, and the harness test waits only until the file exists. Killed between the two calls, the fake would leave the file empty, and "the dev helper was stopped" would then check `/proc/` itself and fail. Waiting for a PID in the file, or writing it beside and renaming it, would close it.
+- **Unverified:** whether the 54 °C reading after the load test's second run came from the test's one busy thread or from the PC's own bursts (section 9).
+
 ### Scope overlap
 
 - `tools/guard/`, CI's YAML, AGENTS.md's Commands and the README's Development section (RST-03): the lint command, which is this review's; no other rule changed.
@@ -483,6 +561,7 @@ RST-02 adds to Q2's evidence: the failed `READY=1` is now logged, and whether th
 - The settings app (RST-05, RST-08, RST-04): comments, a `Mode` kept instead of a number, `#[must_use]` and `Weak::clone`; nothing of its look or behaviour.
 - `odc-metrics` and `odc-sensors`: none but RST-05's comment.
 - **(Sub-phase 9, 2026-12-04)** `tools/guard/`, CI's YAML, AGENTS.md's Commands, the README's Development section and the PRD's Enforcement passage: the documentation check, the owner's answer to Q8, which this review asked. `crates/odc-audio/tests/helper.rs`: RST-18's correction, a test file only; the sound helper itself is unchanged.
+- **(sign-off, 2026-12-16)** `odc-testkit`: the new `FakeTree::replace` and its test, which the fix needs. It is test support only, and one test uses it so far.
 
 ## 11. Git commit information
 
@@ -502,6 +581,8 @@ RST-02 adds to Q2's evidence: the failed `READY=1` is now logged, and whether th
 | `aee95b5` (Sub-phase 9, 2026-12-04) | ci: Phase 12 Rust, the commit guard and CI build the documentation with warnings as errors |
 | `c93b5df` (Sub-phase 9) | test: Phase 12 Rust, the sound helper's counting tests count from its first try, so a slow start can't fail them |
 | This addition's own commit (Sub-phase 9) | docs: Phase 12 Rust review, the Sub-phase 9 follow-up for Q8 and RST-18 |
+| `eee4082` (sign-off, 2026-12-16) | test: Phase 12 Rust, the CPU load's stop test replaces its fake reading, so its watcher never reads it empty |
+| This addition's own commit (sign-off, 2026-12-16) | docs: Phase 12 Rust review, the sign-off's fix of the CPU load test's fake reading |
 
 One note on `69f7463`'s message: it says the package's `cargo fetch` downloaded `tokio`, `mio` and `wasi`; `wasi` is a dependency for another target only, so for this platform it was `tokio` and `mio` (RST-07).
 
@@ -543,3 +624,21 @@ All read on 2026-11-25.
 - GitHub Docs, Workflow syntax for GitHub Actions, `jobs.<job_id>.steps[*].env`, <https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsenv>: "an environment variable defined in a step will override job and workflow environment variables with the same name, while the step executes".
 - What I observed myself, with cargo 1.99.1, is in section 6: where `RUSTDOCFLAGS` and the `[lints]` table go, and the empty `CARGO_ENCODED_RUSTDOCFLAGS`.
 - **Unverified:** whether every toolchain that builds the package has rustfmt and clippy. The guard's new test doesn't need them (section 10).
+
+**(sign-off, 2026-12-16)** All read on 2026-12-16:
+
+- rename(2), the Linux man-pages project, <https://man7.org/linux/man-pages/man2/rename.2.html>:
+  - "If newpath already exists, it will be atomically replaced, so that there is no point at which another process attempting to access newpath will find it missing";
+  - "Open file descriptors for oldpath are also unaffected";
+  - `EXDEV` when the two paths are on different filesystems, which the file beside the target never is.
+- open(2), <https://man7.org/linux/man-pages/man2/open.2.html>, `O_TRUNC`: "If the file already exists and is a regular file and the access mode allows writing (i.e., is O_RDWR or O_WRONLY) it will be truncated to length 0."
+- The standard library, through Context7 (`/websites/doc_rust-lang_stable_std`):
+  - `fs::write`, "a convenience function for using File::create and write_all", <https://doc.rust-lang.org/stable/std/fs/fn.write.html>;
+  - `File::create`, which "will truncate it if it does" exist, <https://doc.rust-lang.org/stable/std/fs/struct.File.html#method.create>;
+  - `fs::rename`, "replacing the original file if to already exists", which "currently corresponds to the rename function on Unix", <https://doc.rust-lang.org/stable/std/fs/fn.rename.html>.
+- The pinned toolchain's source, Rust 1.99.1:
+  - `library/std/src/fs.rs`: `fs::write` is `File::create(path)?.write_all(contents)`, and `File::create` opens with `.write(true).create(true).truncate(true)`;
+  - `library/std/src/sys/fs/unix.rs`: `rename` calls `libc::rename`, and `truncate` becomes `O_TRUNC`;
+  - `library/core/src/io/write.rs`: `write_fmt` writes a format with arguments through `default_write_fmt`, which calls `write_all` for each piece (section 10).
+- The Linux kernel's documentation, sysfs, "Reading/Writing Attribute Data", <https://docs.kernel.org/filesystems/sysfs.html>: "sysfs will call the method exactly once for each read or write", and "On read(2), the show() method should fill the entire buffer".
+- The project's own: `docs/spec/sensors.md`, Sources that appear late; the Phase 11 plan's owner decisions of 2026-11-17 (the load's 50 °C stop, and ceilings wide enough that a slower PC passes).
