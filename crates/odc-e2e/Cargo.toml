@@ -13,6 +13,9 @@ odc-boot = { path = "../odc-boot" }
 odc-device = { path = "../odc-device" }
 odc-gpu-rank = { path = "../odc-gpu-rank" }
 odc-ipc = { path = "../odc-ipc" }
+# The dev setup's manifest, which says whether the fresh install gives the test access back (Phase 13
+# plan, Task 7).
+odc-manifest = { path = "../odc-manifest" }
 odc-protocol = { path = "../odc-protocol" }
 odc-render = { path = "../odc-render" }
 odc-sensors = { path = "../odc-sensors" }

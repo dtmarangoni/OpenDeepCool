@@ -11,6 +11,7 @@ pub mod baseline;
 pub mod dev_interface;
 pub mod device;
 pub mod display;
+pub mod fresh_install;
 pub mod gpu_rank;
 pub mod music;
 pub mod package;
@@ -19,7 +20,7 @@ pub mod sensors;
 pub mod service;
 pub mod session;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use odc_testkit::hardware::{Capability, Mode, Probe, Roots, Summary, probe};
@@ -27,6 +28,7 @@ use odc_testkit::hardware::{Capability, Mode, Probe, Roots, Summary, probe};
 pub const USAGE: &str =
     "usage: odc-e2e [--require <capability,...>] [--only <area>] [--modes <list>]
                 [--dev-interface]
+       odc-e2e --only fresh-install --package <file>
        odc-e2e --attended [--modes <list>]
 
   --require <list>  capabilities that must run real: lp360, lp360-reconnect,
@@ -35,9 +37,14 @@ pub const USAGE: &str =
                     dev-service, pipewire, weston, container
   --only <area>     run one area's checks: device, display, gpu-rank, sensors,
                     service, music, app; or, only when named, baseline, the dev
-                    service's resource use over 10 minutes, and package, the Arch
+                    service's resource use over 10 minutes; package, the Arch
                     package installed and uninstalled both ways in a rootless
-                    throwaway root, about 10 minutes
+                    throwaway root, about 10 minutes; and fresh-install, this
+                    PC's OpenDeepCool removed, checked gone, and the --package
+                    file installed afresh and turned on: one pkexec step, which
+                    you approve with your password
+  --package <file>  the package file fresh-install installs, such as the one
+                    odc-pkg-test --export wrote
   --modes <list>    the modes display, service and the tour take, as numbers and
                     ranges: 7, or 7-9,12; without it, every mode
   --dev-interface   with the Arch package installed: one pkexec step, which you
@@ -76,6 +83,8 @@ pub enum Area {
     Baseline,
     /// The Arch package in a rootless throwaway root (Phase 11 plan, Task 5): only when named.
     Package,
+    /// The fresh install on this PC (Phase 13 plan, Task 7): only when named, with `--package`.
+    FreshInstall,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,6 +98,8 @@ pub struct Options {
     /// The packaged service gets the dev interface for this run, through one approved root step
     /// that stays until the run ends (Phase 11 plan, Task 9).
     pub dev_interface: bool,
+    /// The package file the fresh install installs (Phase 13 plan, Task 7).
+    pub package: Option<PathBuf>,
 }
 
 impl Options {
@@ -144,6 +155,10 @@ pub fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
             "-h" | "--help" => return Ok(None),
             "--attended" => options.attended = true,
             "--dev-interface" => options.dev_interface = true,
+            "--package" => {
+                let file = args.next().ok_or("--package needs a file")?;
+                options.package = Some(PathBuf::from(file));
+            }
             "--require" => {
                 let list = args.next().ok_or("--require needs a list")?;
                 for name in list.split(',') {
@@ -170,6 +185,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
                     "app" => Area::App,
                     "baseline" => Area::Baseline,
                     "package" => Area::Package,
+                    "fresh-install" => Area::FreshInstall,
                     _ => return Err(format!("{area:?} isn't an area")),
                 });
             }
@@ -178,6 +194,14 @@ pub fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
     }
     if options.attended && options.dev_interface {
         return Err("--dev-interface isn't for the attended tour".into());
+    }
+    let fresh = options.only == Some(Area::FreshInstall);
+    if fresh != options.package.is_some() {
+        return Err("--only fresh-install and --package <file> go together".into());
+    }
+    if fresh && (options.attended || options.dev_interface || options.modes.is_some()) {
+        // The removal takes the dev interface's drop-in with it.
+        return Err("--only fresh-install takes --package and --require alone".into());
     }
     Ok(Some(options))
 }
@@ -268,6 +292,9 @@ pub fn run(options: &Options, roots: &Roots, out_dir: &Path, tick: Duration) -> 
     }
     if options.only == Some(Area::Package) {
         package::run(roots, out_dir, &mut summary);
+    }
+    if let (Some(Area::FreshInstall), Some(file)) = (options.only, &options.package) {
+        fresh_install::run(roots, file, &mut summary);
     }
     if let Some(guard) = dev_interface {
         let closed = guard

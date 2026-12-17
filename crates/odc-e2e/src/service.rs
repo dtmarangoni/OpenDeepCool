@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use odc_ipc::{State, WindowCorners, WindowOpacity};
+use odc_ipc::{OpenDeepCoolProxy, State, WindowCorners, WindowOpacity};
 use odc_protocol::{Frame, Message, encode_frame, startup_report};
 use odc_render::{Kind as ModeKind, Marquee, Mode as RenderMode, Unit as RenderUnit, Values};
 use odc_render::{mode_info, picture};
@@ -88,71 +88,97 @@ pub(crate) struct Restore<'a> {
 
 impl Drop for Restore<'_> {
     fn drop(&mut self) {
-        let main = self.session.main();
-        let dev = self.session.dev();
         let mut said = Vec::new();
-        if let Err(e) = zbus::block_on(dev.clear_override()) {
+        if let Err(e) = zbus::block_on(self.session.dev().clear_override()) {
             said.push(format!("ClearOverride: {e}"));
         }
-        if let Some(unit) = self.state.temperature_unit
-            && let Err(e) = zbus::block_on(main.set_temperature_unit(unit.as_str()))
-        {
-            said.push(format!("SetTemperatureUnit: {e}"));
-        }
-        if let Some(rotation) = self.state.rotation
-            && let Err(e) = zbus::block_on(main.set_rotation(rotation))
-        {
-            said.push(format!("SetRotation: {e}"));
-        }
-        if let Some(mode) = self.state.mode
-            && let Err(e) = zbus::block_on(main.set_mode(mode))
-        {
-            said.push(format!("SetMode: {e}"));
-        }
-        // Empty for Automatic.
-        if let Some(gpu) = &self.state.chosen_gpu
-            && let Err(e) = zbus::block_on(main.choose_gpu(gpu))
-        {
-            said.push(format!("ChooseGpu: {e}"));
-        }
-        if let Some(peaks) = self.state.music_peaks
-            && let Err(e) = zbus::block_on(main.set_music_peaks(peaks))
-        {
-            said.push(format!("SetMusicPeaks: {e}"));
-        }
-        if let Some(stop) = self.state.music_bar_fall
-            && let Err(e) = zbus::block_on(main.set_music_bar_fall(stop.as_str()))
-        {
-            said.push(format!("SetMusicBarFall: {e}"));
-        }
-        if let Some(stop) = self.state.music_peak_fall
-            && let Err(e) = zbus::block_on(main.set_music_peak_fall(stop.as_str()))
-        {
-            said.push(format!("SetMusicPeakFall: {e}"));
-        }
-        if let Some(system) = self.state.use_system_theme
-            && let Err(e) = zbus::block_on(main.set_use_system_theme(system))
-        {
-            said.push(format!("SetUseSystemTheme: {e}"));
-        }
-        if let Some(dark) = self.state.dark_theme
-            && let Err(e) = zbus::block_on(main.set_dark_theme(dark))
-        {
-            said.push(format!("SetDarkTheme: {e}"));
-        }
-        if let Some(opacity) = self.state.window_opacity
-            && let Err(e) = zbus::block_on(main.set_window_opacity(opacity.as_str()))
-        {
-            said.push(format!("SetWindowOpacity: {e}"));
-        }
-        if let Some(corners) = self.state.window_corners
-            && let Err(e) = zbus::block_on(main.set_window_corners(corners.as_str()))
-        {
-            said.push(format!("SetWindowCorners: {e}"));
-        }
+        said.extend(set_settings(self.session.main(), &self.state));
         for line in said {
             eprintln!("odc-e2e: the owner's settings weren't all set back: {line}");
         }
+    }
+}
+
+/// Sets each setting `state` holds through the main interface's setters, in an order that lets
+/// each take: the unit and rotation, the mode, the GPU, Music's and the window's. What was
+/// refused, said; nothing when every setter took its value.
+pub(crate) fn set_settings(main: &OpenDeepCoolProxy<'_>, state: &State) -> Vec<String> {
+    let mut said = Vec::new();
+    if let Some(unit) = state.temperature_unit
+        && let Err(e) = zbus::block_on(main.set_temperature_unit(unit.as_str()))
+    {
+        said.push(format!("SetTemperatureUnit: {e}"));
+    }
+    if let Some(rotation) = state.rotation
+        && let Err(e) = zbus::block_on(main.set_rotation(rotation))
+    {
+        said.push(format!("SetRotation: {e}"));
+    }
+    if let Some(mode) = state.mode
+        && let Err(e) = zbus::block_on(main.set_mode(mode))
+    {
+        said.push(format!("SetMode: {e}"));
+    }
+    // Empty for Automatic.
+    if let Some(gpu) = &state.chosen_gpu
+        && let Err(e) = zbus::block_on(main.choose_gpu(gpu))
+    {
+        said.push(format!("ChooseGpu: {e}"));
+    }
+    if let Some(peaks) = state.music_peaks
+        && let Err(e) = zbus::block_on(main.set_music_peaks(peaks))
+    {
+        said.push(format!("SetMusicPeaks: {e}"));
+    }
+    if let Some(stop) = state.music_bar_fall
+        && let Err(e) = zbus::block_on(main.set_music_bar_fall(stop.as_str()))
+    {
+        said.push(format!("SetMusicBarFall: {e}"));
+    }
+    if let Some(stop) = state.music_peak_fall
+        && let Err(e) = zbus::block_on(main.set_music_peak_fall(stop.as_str()))
+    {
+        said.push(format!("SetMusicPeakFall: {e}"));
+    }
+    if let Some(system) = state.use_system_theme
+        && let Err(e) = zbus::block_on(main.set_use_system_theme(system))
+    {
+        said.push(format!("SetUseSystemTheme: {e}"));
+    }
+    if let Some(dark) = state.dark_theme
+        && let Err(e) = zbus::block_on(main.set_dark_theme(dark))
+    {
+        said.push(format!("SetDarkTheme: {e}"));
+    }
+    if let Some(opacity) = state.window_opacity
+        && let Err(e) = zbus::block_on(main.set_window_opacity(opacity.as_str()))
+    {
+        said.push(format!("SetWindowOpacity: {e}"));
+    }
+    if let Some(corners) = state.window_corners
+        && let Err(e) = zbus::block_on(main.set_window_corners(corners.as_str()))
+    {
+        said.push(format!("SetWindowCorners: {e}"));
+    }
+    said
+}
+
+/// The settings in `state`, what the user chose, and none of what the PC reads: the keys
+/// [`set_settings`] sets.
+pub(crate) fn settings_of(state: &State) -> State {
+    State {
+        mode: state.mode,
+        rotation: state.rotation,
+        temperature_unit: state.temperature_unit,
+        chosen_gpu: state.chosen_gpu.clone(),
+        music_peaks: state.music_peaks,
+        music_bar_fall: state.music_bar_fall,
+        music_peak_fall: state.music_peak_fall,
+        use_system_theme: state.use_system_theme,
+        dark_theme: state.dark_theme,
+        window_opacity: state.window_opacity,
+        window_corners: state.window_corners,
+        ..State::default()
     }
 }
 

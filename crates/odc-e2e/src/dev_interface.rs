@@ -170,16 +170,21 @@ pub fn check_caller(
         return Err(Refusal::NotRoot { euid });
     }
     let uid = pkexec_uid.ok_or(Refusal::NoPkexecUid)?;
-    let user_id = uid.to_str().is_some_and(|uid| {
-        !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()) && uid.parse::<u32>().is_ok()
-    });
-    if !user_id {
+    if !is_user_id(uid) {
         return Err(Refusal::BadPkexecUid);
     }
     if !args.is_empty() {
         return Err(Refusal::Arguments { count: args.len() });
     }
     Ok(())
+}
+
+/// Whether `uid` is a user ID as `pkexec` sets `PKEXEC_UID`: digits only, which `u32`'s parser
+/// would also take with a leading `+`, and in range.
+pub fn is_user_id(uid: &OsStr) -> bool {
+    uid.to_str().is_some_and(|uid| {
+        !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()) && uid.parse::<u32>().is_ok()
+    })
 }
 
 /// The drop-in's text: the package's one `ExecStart=` line, which must name exactly `binary`,

@@ -71,6 +71,7 @@ fn flags_are_read_and_anything_unknown_is_refused() {
             attended: false,
             modes: None,
             dev_interface: false,
+            package: None,
         }))
     );
     assert_eq!(
@@ -86,6 +87,7 @@ fn flags_are_read_and_anything_unknown_is_refused() {
             attended: false,
             modes: None,
             dev_interface: false,
+            package: None,
         }))
     );
     assert_eq!(
@@ -101,6 +103,7 @@ fn flags_are_read_and_anything_unknown_is_refused() {
             attended: false,
             modes: None,
             dev_interface: false,
+            package: None,
         }))
     );
     assert_eq!(
@@ -116,6 +119,7 @@ fn flags_are_read_and_anything_unknown_is_refused() {
             attended: false,
             modes: None,
             dev_interface: false,
+            package: None,
         }))
     );
     assert_eq!(
@@ -126,8 +130,69 @@ fn flags_are_read_and_anything_unknown_is_refused() {
             attended: false,
             modes: None,
             dev_interface: false,
+            package: None,
         }))
     );
+    // The fresh install (Phase 13 plan, Task 7): named only, with its package file, and alone.
+    assert_eq!(
+        parse_args(&args(&[
+            "--only",
+            "fresh-install",
+            "--package",
+            "/made/up/opendeepcool-0.1.0-1-x86_64.pkg.tar.zst"
+        ])),
+        Ok(Some(Options {
+            only: Some(Area::FreshInstall),
+            package: Some("/made/up/opendeepcool-0.1.0-1-x86_64.pkg.tar.zst".into()),
+            ..Options::default()
+        }))
+    );
+    for (bad, reason) in [
+        (&["--only", "fresh-install"][..], "go together"),
+        (&["--package", "x.pkg.tar.zst"][..], "go together"),
+        (
+            &["--only", "display", "--package", "x.pkg.tar.zst"][..],
+            "go together",
+        ),
+        (
+            &[
+                "--only",
+                "fresh-install",
+                "--package",
+                "x.pkg.tar.zst",
+                "--dev-interface",
+            ][..],
+            "alone",
+        ),
+        (
+            &[
+                "--attended",
+                "--only",
+                "fresh-install",
+                "--package",
+                "x.pkg.tar.zst",
+            ][..],
+            "alone",
+        ),
+        (
+            &[
+                "--only",
+                "fresh-install",
+                "--package",
+                "x.pkg.tar.zst",
+                "--modes",
+                "1",
+            ][..],
+            "alone",
+        ),
+        (
+            &["--only", "fresh-install", "--package"][..],
+            "needs a file",
+        ),
+    ] {
+        let error = parse_args(&args(bad)).expect_err("refused");
+        assert!(error.contains(reason), "{bad:?}: {error}");
+    }
     for (bad, reason) in [
         (&["--require", "lp361"][..], "isn't a capability"),
         (&["--only", "nowhere"][..], "isn't an area"),
@@ -270,6 +335,7 @@ fn a_gpu_whose_kind_query_fails_fails_its_check_with_the_error() {
         attended: false,
         modes: None,
         dev_interface: false,
+        package: None,
     };
     let summary = run(&options, &t.roots(), &dir("gpu-query-fails"), TICK);
     let table = summary.table();
@@ -298,6 +364,7 @@ fn a_required_capability_that_is_absent_fails_the_run() {
         attended: false,
         modes: None,
         dev_interface: false,
+        package: None,
     };
     let summary = run(&options, &t.roots(), &dir("required"), TICK);
     assert!(!summary.passed());

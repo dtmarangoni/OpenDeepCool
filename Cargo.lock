@@ -1122,6 +1122,7 @@ dependencies = [
  "odc-device",
  "odc-gpu-rank",
  "odc-ipc",
+ "odc-manifest",
  "odc-protocol",
  "odc-render",
  "odc-sensors",
