@@ -395,7 +395,7 @@ The tasks run in this order. Each is one commit, or one commit per item it lists
 - `Cargo.toml:5`: ADD `version = "0.1.0"` to `[workspace.package]`. Every member's `[package]` gets `version.workspace = true`, the tools included.
 - `CHANGELOG.md`: CREATE, with:
   - Keep a Changelog 1.1.0's header and a line that the project follows Semantic Versioning (its 0.y.z rule, as the PRD's Version numbers decision says);
-  - one `## [Unreleased]` section listing what `0.1.0` brings, in plain words with no machine data: the display service and its 23 modes, the settings app, the package;
+  - one `## [Unreleased]` section listing what `0.1.0` brings, in plain words with no machine data: the display service and its 25 modes, the settings app, the package (25 corrected on 2026-12-16 from a first 23: the spec's modes are 1–26 but 17, as `Mode::all()` gives them);
   - version headings without link references, which would repeat the repository's URL for each version.
 - `crates/odc-service/tests/packaging/pkgbuild.rs`: ADD `one_version_everywhere`.
 - `tools/guard/src/checks.rs:201-215`: ADD `CHANGELOG.md` to the documents whose change runs the Rust checks. AGENTS.md's list of those documents follows.

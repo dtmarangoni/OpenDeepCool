@@ -1,6 +1,7 @@
 [package]
 name = "odc-e2e"
 description = "Layer 4: the end-to-end checks, on the real hardware where present and fakes where absent; dev-only"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

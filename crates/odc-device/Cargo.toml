@@ -1,6 +1,7 @@
 [package]
 name = "odc-device"
 description = "The display port and the LP360's hidraw adapter, which finds the cooler by USB ID and reconnects"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

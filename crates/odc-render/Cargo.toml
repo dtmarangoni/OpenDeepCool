@@ -1,6 +1,7 @@
 [package]
 name = "odc-render"
 description = "What the LP360's display shows, as pure code: glyphs, value rules, pictures, the mode table and the movement"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

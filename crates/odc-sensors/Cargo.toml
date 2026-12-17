@@ -1,6 +1,7 @@
 [package]
 name = "odc-sensors"
 description = "The display's readings on any PC: one source per metric, bound from built-in driver rules, read through the readings port"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

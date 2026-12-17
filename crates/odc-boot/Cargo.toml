@@ -1,6 +1,7 @@
 [package]
 name = "odc-boot"
 description = "The settings app's Start at boot switch: turns OpenDeepCool's units on or off with systemctl, run as root through pkexec, taking only on or off"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

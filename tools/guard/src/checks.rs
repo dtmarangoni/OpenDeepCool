@@ -208,15 +208,17 @@ pub fn runs_rust_checks(path: &str) -> bool {
     ];
     // The contract (odc-ipc's tests, and the service's and its fake's introspection), the
     // Dancer's pictures (the oracle reads them), the parity checklist, whose rows name tests
-    // (odc-testkit's check), and the README, whose "Installed on your system" and install
-    // commands the packaging tests compare.
-    const FILES: [&str; 6] = [
+    // (odc-testkit's check), the README, whose "Installed on your system" and install commands
+    // the packaging tests compare, and the changelog, whose versions they check (Phase 13 plan,
+    // Task 3).
+    const FILES: [&str; 7] = [
         "Cargo.toml",
         "Cargo.lock",
         "docs/spec/dbus.md",
         "docs/spec/music.md",
         "docs/spec/parity-checklist.md",
         "README.md",
+        "CHANGELOG.md",
     ];
     FILES.contains(&path) || FOLDERS.iter().any(|f| path.starts_with(f))
 }
@@ -355,6 +357,7 @@ mod tests {
             "docs/spec/music.md",
             "docs/spec/parity-checklist.md",
             "README.md",
+            "CHANGELOG.md",
             "docs/design/mockups/display.html",
             "docs/design/mockups-src/app.js",
             ".githooks/pre-commit",

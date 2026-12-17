@@ -1,6 +1,7 @@
 [package]
 name = "odc-guard"
 description = "OpenDeepCool's commit guard: what git checks at commit and push, and CI's privacy check; dev-only"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -1,6 +1,7 @@
 [package]
 name = "odc-audio"
 description = "The session's sound helper: while the display service shows a Music mode, it hands it the default output's sound through pw-record"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

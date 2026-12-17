@@ -224,6 +224,116 @@ fn the_pkgbuild_builds_the_signed_tag() {
     assert_eq!(listed, depends);
 }
 
+/// One version everywhere (Phase 13 plan, Task 3): the workspace's, which every member inherits
+/// and none sets for itself, is the PKGBUILD's `pkgver` and `.SRCINFO`'s. The changelog follows
+/// Keep a Changelog 1.1.0: one `[Unreleased]` section first, then `[x.y.z] - YYYY-MM-DD` ones
+/// (each maybe ` [YANKED]`) from the newest down, each change under one of its six kinds; once a
+/// version is dated, the newest is the workspace's. Before the first release none is, and the
+/// guard checks each release tag itself (Task 5).
+#[test]
+fn one_version_everywhere() {
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        variable(&arch("PKGBUILD"), "pkgver"),
+        version,
+        "the PKGBUILD's pkgver"
+    );
+    assert!(
+        arch(".SRCINFO").contains(&format!("\tpkgver = {version}\n")),
+        ".SRCINFO's pkgver is {version}"
+    );
+    for (dir, manifest) in workspace_manifests() {
+        let inherited = manifest
+            .get("package")
+            .and_then(|package| package.get("version"))
+            .and_then(|v| v.get("workspace"))
+            .and_then(toml::Value::as_bool);
+        assert_eq!(
+            inherited,
+            Some(true),
+            "{}: version.workspace = true",
+            dir.display()
+        );
+    }
+    let changelog = fs::read_to_string(packaging("../CHANGELOG.md")).expect("CHANGELOG.md");
+    let mut unreleased = 0;
+    let mut released: Vec<([u64; 3], &str)> = Vec::new();
+    for line in changelog.lines() {
+        if let Some(kind) = line.strip_prefix("### ") {
+            assert!(
+                [
+                    "Added",
+                    "Changed",
+                    "Deprecated",
+                    "Removed",
+                    "Fixed",
+                    "Security"
+                ]
+                .contains(&kind),
+                "{line}: one of Keep a Changelog's six kinds of change"
+            );
+        }
+        let Some(heading) = line.strip_prefix("## ") else {
+            continue;
+        };
+        if heading == "[Unreleased]" {
+            assert!(
+                unreleased == 0 && released.is_empty(),
+                "one [Unreleased] section, first"
+            );
+            unreleased += 1;
+            continue;
+        }
+        let heading = heading.strip_suffix(" [YANKED]").unwrap_or(heading);
+        let (number, date) = heading
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once("] - "))
+            .unwrap_or_else(|| panic!("{line}: [x.y.z] - YYYY-MM-DD"));
+        let parts: Vec<u64> = number
+            .split('.')
+            .map(|part| {
+                assert!(
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
+                    "{line}: x.y.z, digits only"
+                );
+                part.parse().expect("a number")
+            })
+            .collect();
+        let number: [u64; 3] = parts.try_into().unwrap_or_else(|_| panic!("{line}: x.y.z"));
+        let (year, month, day) = (date.get(..4), date.get(5..7), date.get(8..));
+        assert!(
+            date.len() == 10
+                && date.as_bytes()[4] == b'-'
+                && date.as_bytes()[7] == b'-'
+                && [year, month, day]
+                    .iter()
+                    .all(|p| p.is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit())))
+                && month
+                    .and_then(|m| m.parse::<u8>().ok())
+                    .is_some_and(|m| (1..=12).contains(&m))
+                && day
+                    .and_then(|d| d.parse::<u8>().ok())
+                    .is_some_and(|d| (1..=31).contains(&d)),
+            "{line}: a date, YYYY-MM-DD"
+        );
+        if let Some((newer, newer_date)) = released.last() {
+            assert!(
+                number < *newer && date <= *newer_date,
+                "{line}: the newest version first"
+            );
+        }
+        released.push((number, date));
+    }
+    assert_eq!(unreleased, 1, "an [Unreleased] section");
+    if let Some((newest, _)) = released.first() {
+        assert_eq!(
+            newest.map(|p| p.to_string()).join("."),
+            version,
+            "the newest release in the changelog is the workspace's version"
+        );
+    }
+}
+
 /// The scriptlets enable, start, restart and reload nothing. OpenDeepCool's units are stopped
 /// and disabled only in `pre_remove`; `post_remove` runs no `systemctl` at all.
 #[test]

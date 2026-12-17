@@ -1,6 +1,7 @@
 [package]
 name = "odc-manifest"
 description = "The development setup's manifest: what it created, checked whole, and removed exactly"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

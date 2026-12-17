@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "odc-app"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-core",
  "gtk4",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "odc-audio"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-core",
  "odc-ipc",
@@ -1086,18 +1086,18 @@ dependencies = [
 
 [[package]]
 name = "odc-bindings"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "odc-boot"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "odc-dev"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "odc-device",
  "odc-manifest",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "odc-device"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "odc-protocol",
  "odc-testkit",
@@ -1116,7 +1116,7 @@ dependencies = [
 
 [[package]]
 name = "odc-e2e"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "odc-boot",
  "odc-device",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "odc-gpu-rank"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "libloading",
@@ -1144,11 +1144,11 @@ dependencies = [
 
 [[package]]
 name = "odc-guard"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "odc-ipc"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "odc-protocol",
  "zbus 6.2.0",
@@ -1156,30 +1156,30 @@ dependencies = [
 
 [[package]]
 name = "odc-manifest"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "odc-metrics"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "odc-mockups"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "odc-oracle"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "odc-pkg-test"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "odc-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "odc-testkit",
  "proptest",
@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "odc-render"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "odc-metrics",
  "odc-protocol",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "odc-sensors"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nvml-wrapper",
  "odc-metrics",
@@ -1208,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "odc-service"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-core",
  "odc-device",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "odc-testkit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures-core",
  "odc-device",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "odc-ui-e2e"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "atspi",
  "toml",

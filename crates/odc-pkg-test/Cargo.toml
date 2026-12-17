@@ -1,6 +1,7 @@
 [package]
 name = "odc-pkg-test"
 description = "The package test: builds the Arch package in a rootless throwaway root, installs and uninstalls it both ways, and requires the root to end as it started; dev-only"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
