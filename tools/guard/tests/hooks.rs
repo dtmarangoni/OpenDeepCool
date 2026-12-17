@@ -482,3 +482,319 @@ fn a_tag_whose_message_holds_a_listed_value_is_refused_at_push() {
         "refs/tags/v0.0.1's message contains a sensitive value",
     );
 }
+
+// Release tags (Phase 13 plan, Task 5): a pushed `v*` tag is checked against the commit it tags.
+// Each test makes its keys in a keyring of its own, and its release as the procedure makes one.
+
+/// A keyring of gpg's for a test's keys, in the system's temporary folder under a short name:
+/// where `/run/user/<uid>` doesn't exist (CI's container, a clean chroot), gpg-agent puts its
+/// sockets in the keyring's folder, and their paths must stay under 107 characters. Dropping it
+/// stops what gpg started for it and removes its socket folder and itself.
+struct Keyring(PathBuf);
+
+impl Keyring {
+    fn new() -> Keyring {
+        use std::os::unix::fs::DirBuilderExt;
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let home =
+                std::env::temp_dir().join(format!("odc-guard-test-gpg-{}-{n}", std::process::id()));
+            // A folder of its own, made here: one another run left is never used or removed.
+            match fs::DirBuilder::new().mode(0o700).create(&home) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{}: {e}", home.display()),
+            }
+            fs::write(home.join("common.conf"), "").expect("its common.conf");
+            return Keyring(home);
+        }
+    }
+
+    fn home(&self) -> &str {
+        self.0.to_str().expect("UTF-8")
+    }
+
+    /// `gpg --batch` with `args` in this keyring: its standard output.
+    fn gpg(&self, args: &[&str]) -> String {
+        let out = Command::new("gpg")
+            .arg("--homedir")
+            .arg(&self.0)
+            .args(["--batch", "--no-tty"])
+            .args(args)
+            .output()
+            .expect("gpg runs");
+        assert!(out.status.success(), "gpg {args:?}: {}", said(&out));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// A new ed25519 key for `identity` that can only sign, with no passphrase: its fingerprint.
+    fn key(&self, identity: &str) -> String {
+        self.gpg(&[
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            "--quick-gen-key",
+            identity,
+            "ed25519",
+            "sign",
+            "2y",
+        ]);
+        self.gpg(&["--with-colons", "--list-keys", identity])
+            .lines()
+            .find_map(|l| l.strip_prefix("fpr:"))
+            .and_then(|rest| rest.split(':').find(|f| f.len() == 40))
+            .expect("its fingerprint")
+            .to_owned()
+    }
+}
+
+impl Drop for Keyring {
+    fn drop(&mut self) {
+        for args in [&["--kill", "all"][..], &["--remove-socketdir"][..]] {
+            let _ = Command::new("gpgconf")
+                .arg("--homedir")
+                .arg(&self.0)
+                .args(args)
+                .output();
+        }
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The changelog's section for version 0.1.0, as a release commit holds it. Its headings start
+/// with `#`, which git's default message cleanup drops.
+const SECTION: &str = "## [0.1.0] - 2026-12-17\n\n### Added\n\n- The first release.\n";
+
+/// A repository whose `main` holds the release 0.1.0 as the release procedure makes it, pushed:
+/// the workspace version, the PKGBUILD's `pkgver` and `validpgpkeys`, the release key's public
+/// part in its key folder, and the changelog with its section. With the keyring that holds the
+/// key, the key's fingerprint, and the section's file for `git tag -F`.
+fn released(name: &str) -> (Repo, Keyring, String, String) {
+    let repo = Repo::new(name);
+    let keyring = Keyring::new();
+    let key = keyring.key(&format!("Dev <{NO_REPLY}>"));
+    let public = keyring.gpg(&["--armor", "--export", &key]);
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"0.1.0\"\n",
+    );
+    repo.write(
+        "packaging/arch/PKGBUILD",
+        &format!("pkgname=x\npkgver=0.1.0\npkgrel=1\nvalidpgpkeys=('{key}')\n"),
+    );
+    repo.write(&format!("packaging/arch/keys/pgp/{key}.asc"), &public);
+    repo.write(
+        "CHANGELOG.md",
+        &format!("# Changelog\n\n## [Unreleased]\n\n{SECTION}"),
+    );
+    repo.ok(&["add", "Cargo.toml", "packaging", "CHANGELOG.md"]);
+    // No Rust checks: the repository holds no workspace to build.
+    let out = repo.git(&["commit", "-q", "--no-verify", "-m", "the release"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    repo.ok(&["push", "-q", "origin", "main"]);
+    let section = repo.home.join("section.md");
+    fs::write(&section, SECTION).expect("the section's file");
+    let section = section.to_str().expect("UTF-8").to_owned();
+    (repo, keyring, key, section)
+}
+
+/// `git tag` with `args`, signing with `keyring`'s keys.
+fn tag(repo: &Repo, keyring: &Keyring, args: &[&str]) {
+    let mut all = vec!["tag"];
+    all.extend_from_slice(args);
+    let out = repo.git(&all, &[("GNUPGHOME", keyring.home())]);
+    assert!(out.status.success(), "git {all:?}: {}", said(&out));
+}
+
+#[test]
+fn a_release_tag_that_keeps_every_rule_is_accepted_at_push() {
+    let (repo, keyring, key, section) = released("release-ok");
+    tag(
+        &repo,
+        &keyring,
+        &[
+            "-s",
+            "--cleanup=verbatim",
+            "-u",
+            &key,
+            "v0.1.0",
+            "-F",
+            &section,
+        ],
+    );
+    let out = repo.git(&["push", "-q", "origin", "v0.1.0"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+}
+
+#[test]
+fn a_lightweight_release_tag_is_refused_at_push() {
+    let (repo, _keyring, _key, _section) = released("release-light");
+    repo.ok(&["tag", "v0.1.0"]);
+    refused(
+        &repo.git(&["push", "-q", "origin", "v0.1.0"], &[]),
+        "refs/tags/v0.1.0 is a lightweight tag",
+    );
+}
+
+#[test]
+fn an_unsigned_release_tag_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-unsigned");
+    tag(
+        &repo,
+        &keyring,
+        &["-a", "--cleanup=verbatim", "v0.1.0", "-F", &section],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "v0.1.0"], &[]),
+        &format!(
+            "refs/tags/v0.1.0 isn't signed by the release key its commit's PKGBUILD names, \
+             {key}: it has no signature"
+        ),
+    );
+}
+
+#[test]
+fn a_release_tag_signed_by_another_key_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-other-key");
+    let other = keyring.key("Other <2+other@users.noreply.github.com>");
+    tag(
+        &repo,
+        &keyring,
+        &[
+            "-s",
+            "--cleanup=verbatim",
+            "-u",
+            &other,
+            "v0.1.0",
+            "-F",
+            &section,
+        ],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "v0.1.0"], &[]),
+        &format!(
+            "refs/tags/v0.1.0 isn't signed by the release key its commit's PKGBUILD names, \
+             {key}: another key signed it"
+        ),
+    );
+}
+
+#[test]
+fn a_release_tag_with_another_name_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-name");
+    tag(
+        &repo,
+        &keyring,
+        &[
+            "-s",
+            "--cleanup=verbatim",
+            "-u",
+            &key,
+            "v0.1.1",
+            "-F",
+            &section,
+        ],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "v0.1.1"], &[]),
+        "refs/tags/v0.1.1: a release tag is named v and the workspace version at its commit: \
+         v0.1.0",
+    );
+}
+
+#[test]
+fn a_release_tag_made_without_verbatim_cleanup_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-message");
+    // git's default cleanup drops the section's lines that start with `#`, its headings.
+    tag(
+        &repo,
+        &keyring,
+        &["-s", "-u", &key, "v0.1.0", "-F", &section],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "v0.1.0"], &[]),
+        "refs/tags/v0.1.0's message isn't the changelog's section for 0.1.0",
+    );
+}
+
+#[test]
+fn a_release_tag_off_main_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-off-main");
+    repo.ok(&["switch", "-q", "-c", "elsewhere"]);
+    let out = repo.commit("notes.txt", "x\n", &["--no-verify"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    tag(
+        &repo,
+        &keyring,
+        &[
+            "-s",
+            "--cleanup=verbatim",
+            "-u",
+            &key,
+            "v0.1.0",
+            "-F",
+            &section,
+        ],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "v0.1.0"], &[]),
+        "refs/tags/v0.1.0 tags a commit that isn't on main",
+    );
+}
+
+#[test]
+fn a_release_whose_pkgbuild_names_another_version_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-pkgver");
+    repo.write(
+        "packaging/arch/PKGBUILD",
+        &format!("pkgname=x\npkgver=0.0.9\npkgrel=1\nvalidpgpkeys=('{key}')\n"),
+    );
+    repo.ok(&["add", "packaging/arch/PKGBUILD"]);
+    let out = repo.git(
+        &["commit", "-q", "--no-verify", "-m", "another pkgver"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    tag(
+        &repo,
+        &keyring,
+        &[
+            "-s",
+            "--cleanup=verbatim",
+            "-u",
+            &key,
+            "v0.1.0",
+            "-F",
+            &section,
+        ],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "main", "v0.1.0"], &[]),
+        "refs/tags/v0.1.0: the PKGBUILD's pkgver at its commit is 0.0.9, not the workspace \
+         version 0.1.0",
+    );
+}
+
+#[test]
+fn a_release_tag_published_under_another_name_is_refused_at_push() {
+    let (repo, keyring, key, section) = released("release-renamed");
+    tag(
+        &repo,
+        &keyring,
+        &[
+            "-s",
+            "--cleanup=verbatim",
+            "-u",
+            &key,
+            "release",
+            "-F",
+            &section,
+        ],
+    );
+    refused(
+        &repo.git(&["push", "-q", "origin", "release:refs/tags/v0.1.0"], &[]),
+        "refs/tags/v0.1.0: its tag object is named release, not v0.1.0",
+    );
+}

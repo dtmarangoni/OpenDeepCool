@@ -8,6 +8,7 @@
 
 mod checks;
 mod git;
+mod release;
 
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,10 @@ const USAGE: &str = "usage: odc-guard <hook>
                              the parity checklist, the README) change or go, or a spec
                              file goes
   commit-msg <file>          the commit message
-  pre-push <remote> <url>    every commit and tag the push adds (refs on standard input)
+  pre-push <remote> <url>    every commit and tag the push adds (refs on standard input),
+                             and a v* tag's release rules: annotated, signed by the release
+                             key its commit's PKGBUILD names, named v and its version, its
+                             changelog section as its message, on main
   history                    CI: every commit's identity, and no binary file in the tree
 
 git starts the first three through .githooks/ (git config core.hooksPath .githooks).
@@ -282,6 +286,10 @@ fn pre_push(remote: &str) -> Result<Vec<String>, String> {
             tip = git_text(&["rev-parse", &format!("{local_sha}^{{commit}}")])?
                 .trim()
                 .to_owned();
+        }
+        // A release, by the name the push publishes (Phase 13 plan, Task 5).
+        if remote_ref.starts_with("refs/tags/v") {
+            problems.extend(release::check_release_tag(remote_ref, local_sha));
         }
         let range = if is_zero(remote_sha) || local_ref.starts_with("refs/tags/") {
             git_text(&["rev-list", &tip, "--not", &format!("--remotes={remote}")])?
