@@ -133,7 +133,11 @@ fn fake(me: &Path, name: &str, args: &[String]) -> i32 {
         }
         ("pw-dump", []) => print!("{}", file("dump")),
         ("opendeepcool-audio", _) => {
-            fs::write(dir.join("helper-pid"), process::id().to_string()).expect("the PID");
+            // Written beside, then renamed in: the test waits until the file exists, so it must
+            // never find it empty, as it could between `fs::write`'s create and its write.
+            let beside = dir.join(".helper-pid.new");
+            fs::write(&beside, process::id().to_string()).expect("the PID");
+            fs::rename(&beside, dir.join("helper-pid")).expect("the PID in place");
             // Until it's killed.
             thread::sleep(Duration::from_secs(60));
         }

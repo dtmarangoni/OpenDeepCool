@@ -117,7 +117,10 @@ fn fake_pw_record(me: &Path, args: &[String]) -> i32 {
         .append(true)
         .open(dir.join("runs"))
         .expect("the runs log");
-    writeln!(runs, "pid {} {}", process::id(), args.join(" ")).expect("logged");
+    // The whole line in one write: `writeln!` writes each piece of its format on its own (core's
+    // `default_write_fmt`), so a test reading `runs` meanwhile could find the line cut short.
+    let line = format!("pid {} {}\n", process::id(), args.join(" "));
+    runs.write_all(line.as_bytes()).expect("logged");
     drop(runs);
     let first = fs::read_to_string(dir.join("runs"))
         .map(|t| t.lines().count() == 1)
