@@ -251,22 +251,33 @@ fn the_pkgbuild_builds_the_signed_tag() {
     assert!(problems.is_empty(), "the release key: {problems:#?}");
 }
 
-/// A keyring of gpg's in the tests' own temporary folder, made empty, with an empty
-/// `common.conf` so that gpg 2.4 doesn't make it use keyboxd. Dropping it stops what gpg started
-/// for it and removes its socket folder and the keyring.
+/// A keyring of gpg's, made empty, with an empty `common.conf` so that gpg 2.4 doesn't make it
+/// use keyboxd. Dropping it stops what gpg started for it and removes its socket folder and the
+/// keyring.
+///
+/// It lives in the system's temporary folder under a short name, never under the build folder.
+/// Where `/run/user/<uid>` doesn't exist (a clean chroot, a container), gpg-agent puts its sockets
+/// in the keyring's folder, and their paths must stay under 107 characters. A keyring under a
+/// deep build folder, such as the GitHub way's `packaging/arch/src/opendeepcool/target/tmp`,
+/// passes that, the agent can't start, and no key can be made (the package test, 2026-12-17).
 struct Keyring(PathBuf);
 
 impl Keyring {
     fn new() -> Keyring {
+        use std::os::unix::fs::DirBuilderExt;
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let home =
-            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gpg-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).expect("a keyring's folder");
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).expect("its mode");
-        fs::write(home.join("common.conf"), "").expect("its common.conf");
-        Keyring(home)
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let home = std::env::temp_dir().join(format!("odc-gpg-{}-{n}", std::process::id()));
+            // A folder of its own, made here: one another run left is never used or removed.
+            match fs::DirBuilder::new().mode(0o700).create(&home) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{}: {e}", home.display()),
+            }
+            fs::write(home.join("common.conf"), "").expect("its common.conf");
+            return Keyring(home);
+        }
     }
 
     /// `gpg --batch` with `args` in this keyring: its standard output.
