@@ -401,6 +401,26 @@ What each entry point refuses as built at the end of [Phase 12's deep review](..
 - **The commit guard** (development): a listed value in a file's text or name, in a symbolic link's target (CRV-01), in any line of a commit or tag message (comment lines included), in an identity or in a pushed ref's name; a local-only folder; a vendor file type; a file over 2 MiB; a binary file; DeepCreative's code markers outside Markdown; another identity than the no-reply address (SEC-02, SEC-06). A commit that only removes files runs the Rust checks when a change of one of them would (CRV-02), and the checks build the documentation with warnings as errors, private items included (plan D14, Q8). Tested in `tools/guard/tests/hooks.rs`.
 - **CI:** no checkout keeps the job's token for the later steps, and every cargo command that resolves the crates fails instead of changing `Cargo.lock` (SEC-12; plan D14, Q7); the sign-off's CI run proves it.
 
+## Phase 13 update (2026-12-16)
+
+What [Phase 13](../plans/phase-13-releases.plan.md) adds to the architecture, as planned, from [its review](phase-13-releases.review.md). This section only reports. The entry points above change in the tasks that build them, with the owner's OK.
+
+- **One trust anchor for releases** (plan D4, D13):
+  - One PGP key, the owner's, signs every release tag.
+  - The PKGBUILD's `validpgpkeys` names it, and makepkg refuses any other signature and any tree whose archive doesn't match the committed checksum.
+  - Its public part is in the repository (`packaging/arch/keys/pgp/`), on the owner's GitHub account and on a keyserver. Its secret part never leaves the owner's PC.
+- **A new root entry point on the development PC:** `odc-e2e fresh-install-root --package <file>`, through `pkexec` after the administrator's password (Task 7; review P13-06).
+  - It refuses a caller `pkexec` didn't start, any other argument, and a file that isn't an OpenDeepCool package.
+  - It removes and installs the package, runs the Start at boot switch's program, and gives the test access back.
+- **Two more guard checks:**
+  - **Release tags (Task 5):** a pushed `v*` tag must be annotated, signed by the key in its tree, named for the version and on `main`, and carry the changelog's section as its message.
+  - **The AUR repository (Task 14):** its pushes pass the same identity and value checks as this repository's, and its files must equal `packaging/arch` on `main`.
+- **A new outward-facing surface from `v1.0.0`:** the AUR repository, with its identity set to the project's and its own SSH key (Task 15).
+- **The package test reaches the network for releases:** `--published` builds GitHub's copy (and `--aur` the AUR's) in the rootless root, the way users do (Task 6).
+- **The D-Bus contract freezes** at `v1.0.0`: a frozen copy of `…OpenDeepCool1` in the tests (Task 13).
+- **Layer 2 retires** with DeepCreative's captures after `v1.0.0`, and layer 1's expected frames stay the proof (D11).
+- **`CHANGELOG.md`** joins the documents the tests read, and holds every release's notes (D2).
+
 ## Sources
 
 Read on 2026-10-26:
