@@ -431,16 +431,17 @@ impl Test {
         fs::create_dir_all(&aur).map_err(|e| format!("{}: {e}", aur.display()))?;
         let mut names = Vec::new();
         for file in candidate::aur_files(&self.repo)? {
-            let name = Path::new(&file)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .ok_or_else(|| format!("{file}: no file name"))?;
+            let name = candidate::aur_path(&file)?.to_owned();
             let content = match name.as_str() {
                 "PKGBUILD" => pkgbuild.clone().into_bytes(),
                 ".SRCINFO" => Vec::new(),
                 _ => fs::read(self.repo.join(&file)).map_err(|e| format!("{file}: {e}"))?,
             };
-            fs::write(aur.join(&name), content).map_err(|e| format!("{name}: {e}"))?;
+            let path = aur.join(&name);
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            }
+            fs::write(&path, content).map_err(|e| format!("{name}: {e}"))?;
             names.push(name);
         }
         let srcinfo = std::process::Command::new("makepkg")

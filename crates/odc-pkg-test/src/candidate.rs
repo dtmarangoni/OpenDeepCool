@@ -147,6 +147,19 @@ pub fn installed(repo: &Path) -> Result<Vec<Installed>, String> {
         .collect()
 }
 
+/// Where `file`, one of `FILES.md`'s PKGBUILD files, lives in the AUR repository: its place below
+/// `packaging/arch/`, so the release key stays at `keys/pgp/<fingerprint>.asc`, where
+/// `makepkg --source` takes it from.
+pub fn aur_path(file: &str) -> Result<&str, String> {
+    file.strip_prefix("packaging/arch/")
+        .filter(|rest| {
+            !rest
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        })
+        .ok_or_else(|| format!("{file}: not a file below packaging/arch/"))
+}
+
 /// `FILES.md`'s "The PKGBUILD's own files", which the AUR repository holds.
 pub fn aur_files(repo: &Path) -> Result<Vec<String>, String> {
     Ok(table(repo, "The PKGBUILD's own files")?
@@ -190,6 +203,24 @@ mod tests {
              validpgpkeys=('0123456789ABCDEF0123456789ABCDEF01234567')\nsha256sums=('SKIP')\n\
              build() {\n  true\n}\n"
         );
+    }
+
+    #[test]
+    fn the_aur_repository_keeps_each_file_s_place() {
+        assert_eq!(aur_path("packaging/arch/PKGBUILD"), Ok("PKGBUILD"));
+        assert_eq!(
+            aur_path("packaging/arch/keys/pgp/AB12.asc"),
+            Ok("keys/pgp/AB12.asc")
+        );
+        for wrong in [
+            "packaging/FILES.md",
+            "packaging/arch/",
+            "packaging/arch/../FILES.md",
+            "packaging/arch/keys//AB12.asc",
+            "packaging/arch/./PKGBUILD",
+        ] {
+            assert!(aur_path(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
