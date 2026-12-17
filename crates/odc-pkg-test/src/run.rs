@@ -1,11 +1,13 @@
-//! The package test's steps, in order (Phase 11 plan, Task 5). A step that later ones need stops
-//! the run when it fails; the root is removed however the run ends, unless `--keep`.
+//! The package test's steps, in order (Phase 11 plan, Task 5; a published release's, Phase 13
+//! plan, Task 6). A step that later ones need stops the run when it fails; the root is removed
+//! however the run ends, unless `--keep`.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use crate::candidate::{self, Commit, REPO_INSIDE};
@@ -21,9 +23,19 @@ use crate::snapshot::{self, Allowed, Difference, Snapshot};
 /// last one, after the build user is gone, doesn't.
 const SKIP: &[&str] = &[BUILDER_HOME];
 const AUR_DIR: &str = "/home/builder/aur/opendeepcool";
+/// The GitHub way's clone of the repository, and its folder that holds the PKGBUILD.
+const GITHUB_CLONE: &str = "/home/builder/github/OpenDeepCool";
 const GITHUB_DIR: &str = "/home/builder/github/OpenDeepCool/packaging/arch";
 const STAGE: &str = "/srv/stage";
-const CANDIDATE: &str = "/srv/candidate";
+/// The candidate run's stand-in for GitHub (Phase 13 plan, Task 6): a bare repository whose
+/// `main` is the candidate with a release's checksum commit on top, and whose release tag a
+/// throwaway key signed. The GitHub way builds from it as a user builds a published release.
+const ORIGIN: &str = "/srv/origin.git";
+/// Where the stand-in's throwaway key and its commits are made; both go once it's made.
+const SIGNER: &str = "/srv/signer";
+const RELEASE: &str = "/srv/release";
+/// The AUR's repository, which `--aur` builds from.
+const AUR_URL: &str = "https://aur.archlinux.org/opendeepcool.git";
 const ID: &str = "io.github.dtmarangoni.OpenDeepCool";
 const BOOT: &str = "/usr/lib/opendeepcool/opendeepcool-boot";
 /// The switch's two links (`opendeepcool-boot on`, FILES.md).
@@ -73,19 +85,64 @@ impl Report {
     }
 }
 
+/// What a run builds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Build {
+    /// The committed HEAD of `--repo`, the release candidate (Phase 11 plan, Task 5).
+    Candidate,
+    /// A release as published (`--published`; Phase 13 plan, Task 6).
+    Published(Published),
+}
+
+/// A published release, and how to build it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Published {
+    /// Its tag, such as `v0.1.0`.
+    pub tag: String,
+    /// An earlier release, built from its own tag and installed first, which the published one
+    /// then upgrades (`--previous`).
+    pub previous: Option<String>,
+    /// From the AUR's repository instead of GitHub's (`--aur`).
+    pub aur: bool,
+}
+
+/// Where the build user gets a release from, as a user does: the repository it clones, its
+/// clone, and the clone's folder that holds the PKGBUILD and `keys/pgp/`.
+struct Way {
+    url: String,
+    clone: &'static str,
+    pkgdir: &'static str,
+}
+
+/// The release a way builds, as the checks before the build read it (`release_checks`).
+#[derive(Default)]
+struct Release {
+    /// Its tag, `v0.1.0`.
+    tag: String,
+    /// The release key its PKGBUILD names.
+    key: String,
+    /// The commit the build user's clone must have checked out to build it: `main`'s, or the AUR
+    /// repository's.
+    main: String,
+    /// With `--previous`, the key the earlier release's own PKGBUILD names.
+    previous_key: String,
+}
+
 /// The run: whether every check passed.
-pub fn run(repo: &Path, work: &Path, keep: bool, export: Option<&Path>) -> bool {
+pub fn run(repo: &Path, work: &Path, keep: bool, export: Option<&Path>, build: &Build) -> bool {
     let mut report = Report::default();
-    let mut commit = None;
-    report.check("candidate", || {
-        let head = candidate::head(repo)?;
-        let note = format!("HEAD {}", &head.hash[..12]);
-        commit = Some(head);
-        Ok(note)
-    });
-    let Some(commit) = commit else {
+    let mut commit = Commit::default();
+    // A published release is checked once the leftovers are gone: its clone goes under `work`.
+    if *build == Build::Candidate
+        && !report.check("candidate", || {
+            let head = candidate::head(repo)?;
+            let note = format!("HEAD {}", &head.hash[..12]);
+            commit = head;
+            Ok(note)
+        })
+    {
         return false;
-    };
+    }
     let root = match Root::new(&work.join("root")) {
         Ok(root) => root,
         Err(e) => {
@@ -117,6 +174,13 @@ pub fn run(repo: &Path, work: &Path, keep: bool, export: Option<&Path>) -> bool 
         packages: Vec::new(),
         aur_packages: Vec::new(),
         export: export.map(Path::to_owned),
+        build: build.clone(),
+        way: Way {
+            url: format!("file://{ORIGIN}"),
+            clone: GITHUB_CLONE,
+            pkgdir: GITHUB_DIR,
+        },
+        release: Release::default(),
     };
     test.steps(&mut report);
     report.check("power_counters", || {
@@ -155,6 +219,12 @@ struct Test {
     aur_packages: Vec<String>,
     /// Where the built packages are copied to, when asked (`--export`).
     export: Option<PathBuf>,
+    /// What the run builds.
+    build: Build,
+    /// Where the GitHub way's release, or the published one, comes from.
+    way: Way,
+    /// The release the way builds.
+    release: Release,
 }
 
 /// The account files shadow-utils backs up as `<file>-` when an account changes.
@@ -236,6 +306,13 @@ fn power_counters() -> Vec<String> {
 
 impl Test {
     fn steps(&mut self, report: &mut Report) {
+        match self.build.clone() {
+            Build::Candidate => self.candidate_steps(report),
+            Build::Published(published) => self.published_steps(report, &published),
+        }
+    }
+
+    fn candidate_steps(&mut self, report: &mut Report) {
         if !report.check("root", || self.build_root()) {
             return;
         }
@@ -256,16 +333,251 @@ impl Test {
         report.check("teardown", || self.teardown());
     }
 
-    /// Copies the GitHub way's packages, release 1 and the upgrade's release 2, out of the root
-    /// into `dir` (Phase 11 plan, Task 7): the exact packages this run validated, built with
+    /// A published release (`--published`; Phase 13 plan, Task 6): checked before anything is
+    /// built (`published`), then built from GitHub, or the AUR, as a user builds it, maybe as an
+    /// upgrade from an earlier one (`previous_way`), and installed and uninstalled with the
+    /// candidate's checks.
+    fn published_steps(&mut self, report: &mut Report, published: &Published) {
+        if !report.check("published", || self.published(published)) {
+            return;
+        }
+        if !report.check("root", || self.build_root()) {
+            return;
+        }
+        if !report.check("setup", || {
+            self.builder_user()?;
+            self.baseline = self.snapshot()?;
+            Ok(format!(
+                "the build user; {} from {}",
+                self.release.tag, self.way.url
+            ))
+        }) {
+            return;
+        }
+        let mut output = String::new();
+        let built = match &published.previous {
+            None => report.check("published_build", || {
+                let (said, note) = self.release_build("HEAD", true)?;
+                output = said;
+                Ok(note)
+            }),
+            Some(previous) => self.previous_way(report, previous, &mut output),
+        };
+        if !built {
+            return;
+        }
+        report.check("namcap", || self.namcap(&self.packages));
+        self.after_install(report, "published", &output);
+        report.check("switch", || self.switch());
+        report.check("published_uninstall", || self.uninstall_with_changes());
+        if let Some(dir) = &self.export {
+            report.check("export", || self.export_packages(dir));
+        }
+        report.check("teardown", || self.teardown());
+    }
+
+    /// Before anything is built (`--published`): a clone of GitHub's repository, the one the
+    /// PKGBUILD's `url` names, under the work folder, with `main` and the tags; the release's
+    /// checks on it (`release_checks`), and the earlier release's with `--previous`; and with
+    /// `--aur`, the AUR's repository, which must hold exactly FILES.md's AUR files, each as `main`
+    /// has it. The later checks read FILES.md and `.SRCINFO` from that clone, and the build user
+    /// must build the commit checked here.
+    fn published(&mut self, published: &Published) -> Result<String, String> {
+        let ours = self.repo.join("packaging/arch/PKGBUILD");
+        let text = fs::read_to_string(&ours).map_err(|e| format!("{}: {e}", ours.display()))?;
+        let url = format!("{}.git", candidate::value(&text, "url")?);
+        let github = self.work.join("published/github");
+        clone_on_host(&url, &github, Some("main"))?;
+        let tag = published.tag.clone();
+        let key = release_checks(&github, &tag, true).map_err(|e| format!("{url}: {e}"))?;
+        let main = candidate::git(&github, &["rev-parse", "refs/heads/main"])?;
+        self.commit = Commit {
+            hash: main.clone(),
+            time: candidate::git(&github, &["log", "-1", "--format=%ct", "refs/heads/main"])?,
+        };
+        let mut notes = vec![format!(
+            "{url}: {tag} signed and on main {}, whose PKGBUILD builds it with its checksum",
+            &main[..12]
+        )];
+        let mut previous_key = String::new();
+        if let Some(previous) = &published.previous {
+            previous_key =
+                release_checks(&github, previous, false).map_err(|e| format!("{url}: {e}"))?;
+            notes.push(format!("{previous} signed and on main"));
+        }
+        self.release = Release {
+            tag,
+            key,
+            main,
+            previous_key,
+        };
+        self.way = Way {
+            url,
+            clone: GITHUB_CLONE,
+            pkgdir: GITHUB_DIR,
+        };
+        if published.aur {
+            let aur = self.work.join("published/aur");
+            clone_on_host(AUR_URL, &aur, None)?;
+            let differences = candidate::aur_differences(&aur, &github)?;
+            if !differences.is_empty() {
+                return Err(format!("{AUR_URL}: {}", differences.join("; ")));
+            }
+            self.release.main = candidate::git(&aur, &["rev-parse", "HEAD"])?;
+            self.way = Way {
+                url: AUR_URL.into(),
+                clone: AUR_DIR,
+                pkgdir: AUR_DIR,
+            };
+            notes.push(format!(
+                "{AUR_URL} holds exactly FILES.md's AUR files, each as main has it"
+            ));
+        }
+        self.repo = github;
+        Ok(notes.join("; "))
+    }
+
+    /// `--previous`: the earlier release built from its own tag, then the published one, and the
+    /// upgrade from one to the other, with the candidate's upgrade checks and the package's own
+    /// files free to change (`upgrade_checks`); then the published one installed again for the
+    /// install checks.
+    fn previous_way(&mut self, report: &mut Report, previous: &str, output: &mut String) -> bool {
+        let mut first = Vec::new();
+        if !report.check("previous_build", || {
+            let commit = candidate::git(
+                &self.repo,
+                &["rev-parse", &format!("refs/tags/{previous}^{{commit}}")],
+            )?;
+            self.checkout(previous, &commit)?;
+            let key = self.release.previous_key.clone();
+            let (_, names) = self.make(&key, false, previous.trim_start_matches('v'))?;
+            first = names
+                .iter()
+                .map(|n| format!("{}/{n}", self.way.pkgdir))
+                .collect();
+            Ok(format!(
+                "{previous} from its own tag and PKGBUILD, its signature verified: {}",
+                names.join(", ")
+            ))
+        }) {
+            return false;
+        }
+        if !report.check("published_build", || {
+            self.release_build("main", false).map(|(_, note)| note)
+        }) {
+            return false;
+        }
+        if !report.check("upgrade", || {
+            let mut made = Made::default();
+            let result = self.upgrade_checks(&mut made, &first, &self.packages, true);
+            self.settle(result, made)
+        }) {
+            return false;
+        }
+        report.check("published_install", || {
+            let mut argv = vec!["pacman".to_owned(), "-U".into(), "--noconfirm".into()];
+            argv.extend(self.packages.iter().cloned());
+            let ran = self.root.root(&argv, &[]).check("pacman -U")?;
+            *output = ran.said();
+            Ok(format!("pacman -U {}", self.release.tag))
+        })
+    }
+
+    /// The build user's clone of the way's repository, made the first time, with `rev` checked
+    /// out (`HEAD` as cloned, `main`, or an earlier release's tag), which must be `commit`: the
+    /// one the checks before the build read.
+    fn checkout(&self, rev: &str, commit: &str) -> Result<(), String> {
+        let way = &self.way;
+        if !self.builder(BUILDER_HOME, &["test", "-d", way.clone]).ok {
+            self.builder(
+                BUILDER_HOME,
+                &["git", "clone", "-q", way.url.as_str(), way.clone],
+            )
+            .check("git clone")?;
+        }
+        self.builder(way.clone, &["git", "checkout", "-q", rev])
+            .check(&format!("git checkout {rev}"))?;
+        let head = self
+            .builder(way.clone, &["git", "rev-parse", "HEAD"])
+            .check("git rev-parse")?;
+        let head = head.stdout.trim();
+        if head != commit {
+            return Err(format!(
+                "{rev} is {head} in the build user's clone, not {commit}, which the checks read"
+            ));
+        }
+        Ok(())
+    }
+
+    /// What the clone holds built as a user builds it, after `checkout`: the release key `key`
+    /// imported from beside the PKGBUILD, as the README tells users, then `makepkg -si` (`-s`
+    /// unless `install`), which checks the tag's signature and the checksum the PKGBUILD names.
+    /// makepkg's output, and the one package it built, which must be release `version`.
+    fn make(
+        &self,
+        key: &str,
+        install: bool,
+        version: &str,
+    ) -> Result<(String, Vec<String>), String> {
+        let dir = self.way.pkgdir;
+        self.builder(dir, &["gpg", "--import", &format!("keys/pgp/{key}.asc")])
+            .check("gpg --import")?;
+        let before = self.listed(dir)?;
+        let flags = if install { "-si" } else { "-s" };
+        let ran = self
+            .builder(dir, &["makepkg", flags, "--noconfirm"])
+            .check(&format!("makepkg {flags}"))?;
+        let names: Vec<String> = self
+            .listed(dir)?
+            .into_iter()
+            .filter(|name| !before.contains(name))
+            .collect();
+        the_one_package(&names).map_err(|e| format!("{dir}: {e}"))?;
+        if !names[0].starts_with(&format!("opendeepcool-{version}-")) {
+            return Err(format!("{dir}: {} isn't release {version}", names[0]));
+        }
+        Ok((ran.said(), names))
+    }
+
+    /// The release the way names built as a user builds it, from the build user's clone at `rev`
+    /// (`checkout`), and installed with `install` (`make`); its package becomes the run's
+    /// (`packages`). makepkg's output, and a note of what was done.
+    fn release_build(&mut self, rev: &str, install: bool) -> Result<(String, String), String> {
+        let commit = self.release.main.clone();
+        self.checkout(rev, &commit)?;
+        let key = self.release.key.clone();
+        let version = self.release.tag.trim_start_matches('v').to_owned();
+        let (said, names) = self.make(&key, install, &version)?;
+        self.packages = names
+            .iter()
+            .map(|n| format!("{}/{n}", self.way.pkgdir))
+            .collect();
+        Ok((
+            said,
+            format!(
+                "git clone of {} at {}, the release key imported from it, makepkg {} with \
+                 check(), which verified {}'s signature and checksum: {}",
+                self.way.url,
+                &commit[..12],
+                if install { "-si" } else { "-s" },
+                self.release.tag,
+                names.join(", ")
+            ),
+        ))
+    }
+
+    /// Copies the GitHub way's packages, release 1 and the upgrade's release 2, or the published
+    /// releases', out of the root into `dir` (Phase 11 plan, Task 7; Phase 13 plan, Task 6): the
+    /// exact packages this run validated, built with
     /// Arch's own toolchain under a neutral path, for the owner's PC. The build user's folders
     /// can't be read from outside the user namespace, so root inside copies each one to the
     /// stage folder, it's read from there, and the copy is removed again.
     fn export_packages(&self, dir: &Path) -> Result<String, String> {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut done = Vec::new();
-        for name in self.built(GITHUB_DIR)? {
-            let from = format!("{GITHUB_DIR}/{name}");
+        let built_in = self.way.pkgdir;
+        for name in self.built(built_in)? {
+            let from = format!("{built_in}/{name}");
             let to = format!("{STAGE}/{name}");
             self.root
                 .root(&["install", "-m", "0644", from.as_str(), to.as_str()], &[])
@@ -378,9 +690,8 @@ impl Test {
         ))
     }
 
-    /// The build user, allowed `sudo pacman` only, as makepkg -si needs; the repository's bare
-    /// clone; the AUR repository with exactly the AUR's files; the PKGBUILD's temporary copy.
-    fn setup(&mut self) -> Result<String, String> {
+    /// The build user, allowed `sudo pacman` only, as makepkg -si needs, and the stage folder.
+    fn builder_user(&self) -> Result<(), String> {
         self.root
             .root(&["useradd", "-m", BUILDER], &[])
             .check("useradd")?;
@@ -395,6 +706,13 @@ impl Test {
             fs::Permissions::from_mode(0o440),
         )
         .map_err(|e| format!("the sudoers file: {e}"))?;
+        fs::create_dir_all(self.root.path(STAGE)).map_err(|e| format!("{STAGE}: {e}"))
+    }
+
+    /// The build user; the repository's bare clone; the AUR repository with exactly the AUR's
+    /// files, its PKGBUILD the candidate's copy; and the stand-in for GitHub (`stand_in`).
+    fn setup(&mut self) -> Result<String, String> {
+        self.builder_user()?;
         let host_git = |args: &[&std::ffi::OsStr]| -> Result<(), String> {
             let out = std::process::Command::new("git")
                 .args(args)
@@ -419,12 +737,6 @@ impl Test {
             self.root.path(REPO_INSIDE).as_os_str(),
         ])?;
         let pkgbuild = candidate::pkgbuild(&self.repo, &self.commit)?;
-        self.put(
-            &format!("{CANDIDATE}/PKGBUILD"),
-            pkgbuild.as_bytes(),
-            &mut none,
-        )?;
-        fs::create_dir_all(self.root.path(STAGE)).map_err(|e| format!("{STAGE}: {e}"))?;
         // The AUR repository: the files FILES.md names, the PKGBUILD as the candidate's copy and
         // .SRCINFO written from it.
         let aur = self.work.join("aur");
@@ -480,17 +792,186 @@ impl Test {
             aur.as_os_str(),
             self.root.path("/srv/aur.git").as_os_str(),
         ])?;
+        let stand_in = self.stand_in()?;
         self.baseline = self.snapshot()?;
         names.sort();
         Ok(format!(
-            "the build user, the repository at {}, the AUR repository with {}",
+            "the build user, the repository at {}, the AUR repository with {}; {stand_in}",
             &self.commit.hash[..12],
             names.join(", ")
         ))
     }
 
-    /// The built packages in `dir`, by file name.
+    /// The candidate run's stand-in for GitHub (`ORIGIN`), made the way a release is (Phase 13
+    /// plan, Task 9 and D3): the candidate tagged `v` and its version, the tag signed by a
+    /// throwaway release key, and a checksum commit on top, whose PKGBUILD builds that tag from
+    /// the stand-in, names the throwaway key, holds its public part beside it, and names the
+    /// checksum of the candidate's archive, by makepkg's own command. It must pass the checks a
+    /// published release passes (`release_checks`). The key goes again with the working copy:
+    /// nothing is signed after this.
+    fn stand_in(&mut self) -> Result<String, String> {
+        let signer = self.root.path(SIGNER);
+        fs::create_dir(&signer).map_err(|e| format!("{SIGNER}: {e}"))?;
+        fs::set_permissions(&signer, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{SIGNER}: {e}"))?;
+        // root's own home stays as pacstrap left it: gpg and git keep their files in SIGNER.
+        let env = [("HOME", SIGNER), ("GNUPGHOME", SIGNER)];
+        let run = |what: &str, argv: &[&str]| self.root.root(argv, &env).check(what);
+        run(
+            "gpg --quick-gen-key",
+            &[
+                "gpg",
+                "--batch",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+                "--quick-gen-key",
+                "odc-pkg-test release <release@odc-pkg-test.invalid>",
+                "ed25519",
+                "sign",
+                "never",
+            ],
+        )?;
+        let listed = run(
+            "gpg --list-secret-keys",
+            &["gpg", "--batch", "--with-colons", "--list-secret-keys"],
+        )?;
+        let key = fingerprint(&listed.stdout)?;
+        let public = run(
+            "gpg --export",
+            &[
+                "gpg",
+                "--batch",
+                "--armor",
+                "--export",
+                "--export-options",
+                "export-minimal",
+                &key,
+            ],
+        )?
+        .stdout;
+        let git = |what: &str, args: &[&str]| {
+            let mut argv = vec![
+                "git",
+                "-c",
+                "user.name=odc-pkg-test",
+                "-c",
+                "user.email=odc-pkg-test@invalid",
+            ];
+            argv.extend_from_slice(args);
+            run(what, &argv)
+        };
+        let commit = self.commit.hash.clone();
+        let from = format!("file://{REPO_INSIDE}");
+        git("git clone", &["clone", "-q", &from, RELEASE])?;
+        git(
+            "git checkout",
+            &["-C", RELEASE, "checkout", "-q", "-B", "main", &commit],
+        )?;
+        let pkgbuild = self
+            .root
+            .path(&format!("{RELEASE}/packaging/arch/PKGBUILD"));
+        let template = fs::read_to_string(&pkgbuild).map_err(|e| format!("the PKGBUILD: {e}"))?;
+        let tag = format!("v{}", candidate::value(&template, "pkgver")?);
+        let signing = format!("user.signingkey={key}");
+        git(
+            "git tag -s",
+            &[
+                "-C", RELEASE, "-c", &signing, "tag", "-s", "-m", &tag, &tag, &commit,
+            ],
+        )?;
+        let archive = format!("{RELEASE}.tar");
+        git(
+            "git archive",
+            &[
+                "-C",
+                RELEASE,
+                "-c",
+                "core.abbrev=no",
+                "archive",
+                "--format",
+                "tar",
+                "-o",
+                &archive,
+                &commit,
+            ],
+        )?;
+        let sum =
+            snapshot::sha256(&self.root.path(&archive)).map_err(|e| format!("{archive}: {e}"))?;
+        fs::remove_file(self.root.path(&archive)).map_err(|e| format!("{archive}: {e}"))?;
+        let released = candidate::replace(
+            &template,
+            &[
+                (
+                    "source=(",
+                    format!("source=(\"$pkgname::git+file://{ORIGIN}?signed#tag=v$pkgver\")"),
+                ),
+                ("validpgpkeys=(", format!("validpgpkeys=('{key}')")),
+                ("sha256sums=(", format!("sha256sums=('{sum}')")),
+            ],
+        )?;
+        fs::write(&pkgbuild, released).map_err(|e| format!("the PKGBUILD: {e}"))?;
+        let keys = self
+            .root
+            .path(&format!("{RELEASE}/packaging/arch/keys/pgp"));
+        for entry in fs::read_dir(&keys).map_err(|e| format!("keys/pgp: {e}"))? {
+            let path = entry.map_err(|e| format!("keys/pgp: {e}"))?.path();
+            fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        fs::write(keys.join(format!("{key}.asc")), public)
+            .map_err(|e| format!("the key's public part: {e}"))?;
+        git("git add", &["-C", RELEASE, "add", "-A", "packaging/arch"])?;
+        git(
+            "git commit",
+            &[
+                "-C",
+                RELEASE,
+                "commit",
+                "-q",
+                "-m",
+                "The release's checksum",
+            ],
+        )?;
+        git("git init", &["init", "-q", "--bare", "-b", "main", ORIGIN])?;
+        let tag_ref = format!("refs/tags/{tag}");
+        git(
+            "git push",
+            &["-C", RELEASE, "push", "-q", ORIGIN, "main", &tag_ref],
+        )?;
+        fs::remove_dir_all(self.root.path(RELEASE)).map_err(|e| format!("{RELEASE}: {e}"))?;
+        fs::remove_dir_all(&signer).map_err(|e| format!("{SIGNER}: {e}"))?;
+        let origin = self.root.path(ORIGIN);
+        let checked = release_checks(&origin, &tag, true).map_err(|e| format!("{ORIGIN}: {e}"))?;
+        if checked != key {
+            return Err(format!("{ORIGIN}: its PKGBUILD names {checked}, not {key}"));
+        }
+        let main = candidate::git(&origin, &["rev-parse", "refs/heads/main"])?;
+        let note = format!(
+            "{ORIGIN}, the candidate tagged {tag} and signed by a throwaway key, under its \
+             checksum commit {}",
+            &main[..12]
+        );
+        self.release = Release {
+            tag,
+            key,
+            main,
+            previous_key: String::new(),
+        };
+        Ok(note)
+    }
+
+    /// The built packages in `dir`, by file name, at least one.
     fn built(&self, dir: &str) -> Result<Vec<String>, String> {
+        let names = self.listed(dir)?;
+        if names.is_empty() {
+            return Err(format!("{dir}: no package"));
+        }
+        Ok(names)
+    }
+
+    /// The built packages in `dir`, by file name; none is fine.
+    fn listed(&self, dir: &str) -> Result<Vec<String>, String> {
         let ran = self
             .builder(
                 dir,
@@ -508,9 +989,6 @@ impl Test {
             .check("listing the packages")?;
         let mut names: Vec<String> = ran.stdout.lines().map(str::to_owned).collect();
         names.sort();
-        if names.is_empty() {
-            return Err(format!("{dir}: no package"));
-        }
         Ok(names)
     }
 
@@ -527,12 +1005,15 @@ impl Test {
     /// no warning but the explained ones ([`namcap_findings`]). Its binary checks (full RELRO,
     /// PIE, no executable stack, no text relocations, no RPATH) and its dependency checks are
     /// the PRD's "namcap's binary checks" (Decisions Log, Packaging guidelines).
-    fn namcap(&self) -> Result<String, String> {
+    fn namcap(&self, packages: &[String]) -> Result<String, String> {
         let mut notes = Vec::new();
-        for name in &self.aur_packages {
+        for package in packages {
             let ran = self
-                .builder(AUR_DIR, &["namcap", "-m", name.as_str()])
+                .builder(BUILDER_HOME, &["namcap", "-m", package.as_str()])
                 .check("namcap")?;
+            let name = Path::new(package)
+                .file_name()
+                .map_or_else(|| package.clone(), |n| n.to_string_lossy().into_owned());
             notes.push(format!("{name}: {}", namcap_findings(&ran.stdout)?));
         }
         Ok(notes.join("; "))
@@ -637,7 +1118,14 @@ impl Test {
         }) {
             return false;
         }
-        report.check("namcap", || self.namcap());
+        report.check("namcap", || {
+            let packages: Vec<String> = self
+                .aur_packages
+                .iter()
+                .map(|n| format!("{AUR_DIR}/{n}"))
+                .collect();
+            self.namcap(&packages)
+        });
         self.after_install(report, "aur", &output);
         report.check("switch", || self.switch());
         report.check("aur_uninstall", || self.uninstall_with_changes());
@@ -651,39 +1139,17 @@ impl Test {
     fn github_way(&mut self, report: &mut Report) -> bool {
         let mut output = String::new();
         if !report.check("github_build", || {
-            self.builder(
-                BUILDER_HOME,
-                &[
-                    "git",
-                    "clone",
-                    "-q",
-                    &format!("file://{REPO_INSIDE}"),
-                    "github/OpenDeepCool",
-                ],
-            )
-            .check("git clone of the repository")?;
-            self.builder(
-                &format!("{BUILDER_HOME}/github/OpenDeepCool"),
-                &["git", "checkout", "-q", &self.commit.hash],
-            )
-            .check("checking out the candidate")?;
-            self.builder(
-                BUILDER_HOME,
-                &[
-                    "cp",
-                    &format!("{CANDIDATE}/PKGBUILD"),
-                    &format!("{GITHUB_DIR}/PKGBUILD"),
-                ],
-            )
-            .check("the PKGBUILD's temporary copy")?;
-            let ran = self
-                .builder(GITHUB_DIR, &["makepkg", "-si", "--noconfirm"])
-                .check("makepkg -si")?;
-            output = ran.said();
-            let names = self.built_one(GITHUB_DIR)?;
-            self.packages = names.iter().map(|n| format!("{GITHUB_DIR}/{n}")).collect();
-            // The same source and PKGBUILD as the AUR way's, built in another folder: alike, or
-            // which of the packages' files differ.
+            // As a user builds a published release, from the stand-in (Phase 13 plan, Task 6).
+            let (said, note) = self.release_build("main", true)?;
+            output = said;
+            let names: Vec<String> = self
+                .packages
+                .iter()
+                .filter_map(|p| Path::new(p).file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .collect();
+            // The same source as the AUR way's, built in another folder from the stand-in's
+            // PKGBUILD: alike, or which of the packages' files differ.
             let mut compared = Vec::new();
             for name in &names {
                 let alike = self.aur_packages.contains(name)
@@ -709,10 +1175,7 @@ impl Test {
                     )
                 });
             }
-            Ok(format!(
-                "git clone, the PKGBUILD's temporary copy, makepkg -si with check(); {}",
-                compared.join("; ")
-            ))
+            Ok(format!("{note}; {}", compared.join("; ")))
         }) {
             return false;
         }
@@ -1093,14 +1556,52 @@ impl Test {
     /// the same, and the restart hook skips its work in the chroot.
     fn upgrade(&self) -> Result<String, String> {
         let mut made = Made::default();
-        let result = self.upgrade_steps(&mut made);
+        let result = self
+            .raised()
+            .and_then(|second| self.upgrade_checks(&mut made, &self.packages, &second, false));
         self.settle(result, made)
     }
 
-    fn upgrade_steps(&self, made: &mut Made) -> Result<String, String> {
+    /// Release 2: the GitHub way's build repackaged at a raised pkgrel, as package paths.
+    fn raised(&self) -> Result<Vec<String>, String> {
+        self.builder(
+            GITHUB_DIR,
+            &["sed", "-i", "s/^pkgrel=1$/pkgrel=2/", "PKGBUILD"],
+        )
+        .check("raising pkgrel")?;
+        self.builder(GITHUB_DIR, &["makepkg", "-R", "--noconfirm"])
+            .check("makepkg -R")?;
+        // The folder still holds release 1's package, so only release 2's names count.
+        let release_2: Vec<String> = self
+            .built(GITHUB_DIR)?
+            .into_iter()
+            .filter(|n| n.ends_with("-2-x86_64.pkg.tar.zst"))
+            .collect();
+        if release_2.is_empty() {
+            return Err("no release 2 package".into());
+        }
+        the_one_package(&release_2).map_err(|e| format!("release 2: {e}"))?;
+        Ok(release_2
+            .into_iter()
+            .map(|n| format!("{GITHUB_DIR}/{n}"))
+            .collect())
+    }
+
+    /// `first` installed and switched on, with settings and an administrator's drop-in, then
+    /// `second` installed over it: the switch's links, the account, the settings and the drop-in
+    /// survive, the restart hook skips its work in the chroot, and nothing else changes but
+    /// pacman's database and, between two releases (`new_files`), the package's own files
+    /// (`changed_paths`). Then the uninstall, which must take the drop-in too.
+    fn upgrade_checks(
+        &self,
+        made: &mut Made,
+        first: &[String],
+        second: &[String],
+        new_files: bool,
+    ) -> Result<String, String> {
         let mut argv = vec!["pacman".to_owned(), "-U".into(), "--noconfirm".into()];
-        argv.extend(self.packages.iter().cloned());
-        self.root.root(&argv, &[]).check("pacman -U release 1")?;
+        argv.extend(first.iter().cloned());
+        self.root.root(&argv, &[]).check("pacman -U the first")?;
         self.root
             .root(&[BOOT, "on"], &[("PKEXEC_UID", "1000")])
             .check("opendeepcool-boot on")?;
@@ -1123,31 +1624,11 @@ impl Test {
             b"[Service]\nNice=5\n",
             &mut made.dirs,
         )?;
+        let paths_before = self.package_paths()?;
         let before = self.snapshot()?;
-        self.builder(
-            GITHUB_DIR,
-            &["sed", "-i", "s/^pkgrel=1$/pkgrel=2/", "PKGBUILD"],
-        )
-        .check("raising pkgrel")?;
-        self.builder(GITHUB_DIR, &["makepkg", "-R", "--noconfirm"])
-            .check("makepkg -R")?;
-        // The folder still holds release 1's package, so only release 2's names count.
-        let release_2: Vec<String> = self
-            .built(GITHUB_DIR)?
-            .into_iter()
-            .filter(|n| n.ends_with("-2-x86_64.pkg.tar.zst"))
-            .collect();
-        if release_2.is_empty() {
-            return Err("no release 2 package".into());
-        }
-        the_one_package(&release_2).map_err(|e| format!("release 2: {e}"))?;
-        let next: Vec<String> = release_2
-            .into_iter()
-            .map(|n| format!("{GITHUB_DIR}/{n}"))
-            .collect();
         let mut argv = vec!["pacman".to_owned(), "-U".into(), "--noconfirm".into()];
-        argv.extend(next.iter().cloned());
-        let ran = self.root.root(&argv, &[]).check("pacman -U release 2")?;
+        argv.extend(second.iter().cloned());
+        let ran = self.root.root(&argv, &[]).check("pacman -U the second")?;
         let said = ran.said();
         let hook = said
             .lines()
@@ -1164,6 +1645,11 @@ impl Test {
         upgraded
             .starts
             .push("/var/lib/pacman/local/opendeepcool-".into());
+        if new_files {
+            upgraded
+                .anything
+                .extend(changed_paths(&paths_before, &self.package_paths()?));
+        }
         equal(&before, &after, &upgraded).map_err(|e| format!("the upgrade changed: {e}"))?;
         let (_, allowed) = self.uninstall()?;
         made.allowed = Some(allowed);
@@ -1172,9 +1658,33 @@ impl Test {
         {
             return Err("the administrator's drop-in stayed after the uninstall".into());
         }
+        let file = |packages: &[String]| -> String {
+            packages
+                .iter()
+                .filter_map(|p| Path::new(p).file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         Ok(format!(
-            "release 1, then 2: everything else alike; restart hook: {hook}"
+            "{}, then {}: {}; restart hook: {hook}",
+            file(first),
+            file(second),
+            if new_files {
+                "the package's own files changed, the rest alike"
+            } else {
+                "everything else alike"
+            }
         ))
+    }
+
+    /// pacman's list of `opendeepcool`'s paths, its folders ending in `/`.
+    fn package_paths(&self) -> Result<BTreeSet<String>, String> {
+        let ran = self
+            .root
+            .root(&["pacman", "-Qlq", "opendeepcool"], &[])
+            .check("pacman -Qlq")?;
+        Ok(ran.stdout.lines().map(str::to_owned).collect())
     }
 
     /// A copy of the PKGBUILD with `?signed` and a throwaway key's fingerprint verifies a tag
@@ -1211,13 +1721,7 @@ impl Test {
                     ],
                 )
                 .check("gpg --list-secret-keys")?;
-            let fpr = listed
-                .stdout
-                .lines()
-                .find_map(|l| l.strip_prefix("fpr:"))
-                .and_then(|rest| rest.split(':').find(|f| f.len() == 40))
-                .ok_or("no fingerprint")?
-                .to_owned();
+            let fpr = fingerprint(&listed.stdout)?;
             keys.push(fpr);
         }
         self.builder(
@@ -1337,7 +1841,11 @@ impl Test {
             .check("userdel -r")?;
         let sudoers = "/etc/sudoers.d/builder";
         fs::remove_file(self.root.path(sudoers)).map_err(|e| format!("{sudoers}: {e}"))?;
-        for dir in [REPO_INSIDE, "/srv/aur.git", CANDIDATE, STAGE] {
+        let made: &[&str] = match self.build {
+            Build::Candidate => &[REPO_INSIDE, ORIGIN, "/srv/aur.git", STAGE],
+            Build::Published(_) => &[STAGE],
+        };
+        for dir in made {
             fs::remove_dir_all(self.root.path(dir)).map_err(|e| format!("{dir}: {e}"))?;
         }
         let after = self.root.snapshot(&[])?;
@@ -1347,6 +1855,116 @@ impl Test {
             accepted(&self.pristine, &after, &allowed)
         ))
     }
+}
+
+/// The first full fingerprint in gpg's `--with-colons` listing.
+fn fingerprint(listing: &str) -> Result<String, String> {
+    listing
+        .lines()
+        .find_map(|l| l.strip_prefix("fpr:"))
+        .and_then(|rest| rest.split(':').find(|f| f.len() == 40))
+        .map(str::to_owned)
+        .ok_or_else(|| "no fingerprint".to_owned())
+}
+
+/// `git clone` of `url` into `dir` on the host, as a new user's git does it: without the
+/// account's or the system's git configuration, and failing at once where git would ask for a
+/// login. `branch`, or the repository's own default.
+fn clone_on_host(url: &str, dir: &Path, branch: Option<&str>) -> Result<(), String> {
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let mut command = Command::new("git");
+    command.args(["clone", "--quiet"]);
+    if let Some(branch) = branch {
+        command.args(["--branch", branch]);
+    }
+    let out = command
+        .arg(url)
+        .arg(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git can't start: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "git clone {url}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// The checks a release passes before it's built (Phase 13 plan, Task 6), in `git`, a
+/// repository with `main` and the tags: `tag` is there, annotated, on `main`, and the PKGBUILD
+/// that builds it names it, signed, with one release key whose public part is beside it. That
+/// PKGBUILD is `main`'s for the published release, which must name the tag's checksum
+/// (`candidate::published`), and the tag's own for an earlier one (`candidate::recipe`). makepkg
+/// checks the signature and the checksum when it builds. The key's fingerprint.
+fn release_checks(git: &Path, tag: &str, published: bool) -> Result<String, String> {
+    let kind = candidate::git(git, &["cat-file", "-t", &format!("refs/tags/{tag}")])
+        .map_err(|_| format!("there's no tag {tag}"))?;
+    if kind != "tag" {
+        return Err(format!("{tag} is a lightweight tag, not a signed one"));
+    }
+    let on_main = Command::new("git")
+        .arg("-C")
+        .arg(git)
+        .args([
+            "merge-base",
+            "--is-ancestor",
+            &format!("refs/tags/{tag}^{{commit}}"),
+            "refs/heads/main",
+        ])
+        .output()
+        .map_err(|e| format!("git can't start: {e}"))?;
+    match on_main.status.code() {
+        Some(0) => {}
+        Some(1) => return Err(format!("{tag} tags a commit that isn't on main")),
+        _ => {
+            return Err(format!(
+                "git merge-base: {}",
+                String::from_utf8_lossy(&on_main.stderr).trim()
+            ));
+        }
+    }
+    let (name, rev) = if published {
+        ("main".to_owned(), "refs/heads/main".to_owned())
+    } else {
+        (tag.to_owned(), format!("refs/tags/{tag}"))
+    };
+    let pkgbuild = candidate::git(git, &["show", &format!("{rev}:packaging/arch/PKGBUILD")])?;
+    let recipe = if published {
+        candidate::published(&pkgbuild, tag)
+    } else {
+        candidate::recipe(&pkgbuild, tag)
+    }
+    .map_err(|e| format!("{name}: {e}"))?;
+    let key_file = format!("packaging/arch/keys/pgp/{}.asc", recipe.key);
+    candidate::git(git, &["cat-file", "-e", &format!("{rev}:{key_file}")])
+        .map_err(|_| format!("{name} has no {key_file}"))?;
+    Ok(recipe.key)
+}
+
+/// What an upgrade from one release to another may change (`upgrade_checks`), from pacman's lists
+/// of the package's paths before and after, its folders ending in `/`: every file of either, and
+/// each folder only one of them has. A folder both have stays compared, with all in it that isn't
+/// the package's.
+fn changed_paths(before: &BTreeSet<String>, after: &BTreeSet<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for path in before.union(after) {
+        match path.strip_suffix('/') {
+            None => out.push(path.clone()),
+            Some(folder) if !(before.contains(path) && after.contains(path)) => {
+                out.push(folder.to_owned());
+            }
+            Some(_) => {}
+        }
+    }
+    out
 }
 
 /// The differences `allowed` accepted between `before` and `after`, counted by kind: each
@@ -1432,10 +2050,44 @@ fn the_one_package(names: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::the_one_package;
+    use super::{BTreeSet, changed_paths, the_one_package};
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_upgrade_between_releases_may_change_only_the_package_s_own_paths() {
+        let set = |paths: &[&str]| -> BTreeSet<String> {
+            paths.iter().map(|p| (*p).to_owned()).collect()
+        };
+        let before = set(&[
+            "/usr/",
+            "/usr/bin/",
+            "/usr/bin/opendeepcool",
+            "/usr/share/old/",
+            "/usr/share/old/a",
+        ]);
+        let after = set(&[
+            "/usr/",
+            "/usr/bin/",
+            "/usr/bin/opendeepcool",
+            "/usr/bin/opendeepcool-new",
+            "/usr/share/new/",
+            "/usr/share/new/b",
+        ]);
+        assert_eq!(
+            changed_paths(&before, &after),
+            [
+                "/usr/bin/opendeepcool",
+                "/usr/bin/opendeepcool-new",
+                "/usr/share/new",
+                "/usr/share/new/b",
+                "/usr/share/old",
+                "/usr/share/old/a",
+            ]
+        );
+        assert_eq!(changed_paths(&before, &before).len(), 2);
     }
 
     #[test]
