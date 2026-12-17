@@ -1237,13 +1237,14 @@ impl Test {
             .find_map(|l| l.strip_prefix("pkgver="))
             .ok_or("no pkgver")?
             .to_owned();
-        let pkgbuild: String = template
+        let pinned = candidate::pin(
+            &template,
+            "source=(\"$pkgname::git+file:///home/builder/signed?signed#tag=v$pkgver\")",
+        )?;
+        let pkgbuild: String = pinned
             .lines()
             .map(|line| {
-                if line.starts_with("source=(") {
-                    "source=(\"$pkgname::git+file:///home/builder/signed?signed#tag=v$pkgver\")"
-                        .to_owned()
-                } else if line.starts_with("validpgpkeys=(") {
+                if line.starts_with("validpgpkeys=(") {
                     format!("validpgpkeys=('{}')", keys[0])
                 } else {
                     line.to_owned()

@@ -51,24 +51,45 @@ pub fn head(repo: &Path) -> Result<Commit, String> {
     })
 }
 
-/// The PKGBUILD's temporary copy for `commit`: its one `source=` line built from the root's
-/// clone at that commit instead of the release's signed tag. A signed tag doesn't exist before a
-/// release; the commit pins the source as firmly.
+/// The PKGBUILD's temporary copy for `commit`: its source the root's clone at that commit instead
+/// of the release's signed tag, and its checksum `SKIP` (`pin`). A signed tag doesn't exist before
+/// a release; the commit pins the source as firmly.
 pub fn pkgbuild(repo: &Path, commit: &Commit) -> Result<String, String> {
     let path = repo.join("packaging/arch/PKGBUILD");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let sources = text.lines().filter(|l| l.starts_with("source=(")).count();
-    if sources != 1 {
-        return Err(format!("the PKGBUILD has {sources} source= lines, not one"));
+    pin(
+        &text,
+        &format!(
+            "source=(\"$pkgname::git+file://{REPO_INSIDE}#commit={}\")",
+            commit.hash
+        ),
+    )
+}
+
+/// `pkgbuild` with its one `source=` line replaced by `source`, and its one `sha256sums=` line by
+/// `sha256sums=('SKIP')`. A release commits the checksum of its tag's archive (Phase 13 plan, D3),
+/// which a build of another source fails: a temporary copy builds a commit or a throwaway tag.
+pub fn pin(pkgbuild: &str, source: &str) -> Result<String, String> {
+    for key in ["source=(", "sha256sums=("] {
+        let lines: Vec<&str> = pkgbuild.lines().filter(|l| l.starts_with(key)).collect();
+        match lines.as_slice() {
+            [line] if line.trim_end().ends_with(')') => {}
+            [_] => return Err(format!("the PKGBUILD's {key} array spans lines")),
+            _ => {
+                return Err(format!(
+                    "the PKGBUILD has {} {key} lines, not one",
+                    lines.len()
+                ));
+            }
+        }
     }
-    Ok(text
+    Ok(pkgbuild
         .lines()
         .map(|line| {
             if line.starts_with("source=(") {
-                format!(
-                    "source=(\"$pkgname::git+file://{REPO_INSIDE}#commit={}\")",
-                    commit.hash
-                )
+                source.to_owned()
+            } else if line.starts_with("sha256sums=(") {
+                "sha256sums=('SKIP')".to_owned()
             } else {
                 line.to_owned()
             }
@@ -147,4 +168,40 @@ pub fn dependencies(repo: &Path) -> Result<Vec<String>, String> {
             matches!(key, "depends" | "makedepends" | "checkdepends").then(|| value.to_owned())
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A release's PKGBUILD, its checksum committed (Phase 13 plan, D3).
+    const RELEASED: &str = "pkgname=opendeepcool\npkgver=0.1.0\n\
+        source=(\"$pkgname::git+$url.git?signed#tag=v$pkgver\")\n\
+        validpgpkeys=('0123456789ABCDEF0123456789ABCDEF01234567')\n\
+        sha256sums=('9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08')\n\
+        build() {\n  true\n}\n";
+
+    #[test]
+    fn a_temporary_copy_skips_the_release_s_checksum() {
+        let copy = pin(RELEASED, "source=(\"x::git+file:///srv/x#commit=abc\")").expect("pinned");
+        assert_eq!(
+            copy,
+            "pkgname=opendeepcool\npkgver=0.1.0\nsource=(\"x::git+file:///srv/x#commit=abc\")\n\
+             validpgpkeys=('0123456789ABCDEF0123456789ABCDEF01234567')\nsha256sums=('SKIP')\n\
+             build() {\n  true\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_pkgbuild_without_one_whole_source_or_checksum_is_refused() {
+        let source = "source=(\"x\")";
+        let none = RELEASED.replace("sha256sums=", "b2sums=");
+        assert!(pin(&none, source).is_err_and(|e| e.contains("0 sha256sums=( lines")));
+        let two = format!("{RELEASED}sha256sums=('SKIP')\n");
+        assert!(pin(&two, source).is_err_and(|e| e.contains("2 sha256sums=( lines")));
+        let spread = RELEASED.replace("sha256sums=('", "sha256sums=(\n  '");
+        assert!(pin(&spread, source).is_err_and(|e| e.contains("spans lines")));
+        let sourceless = RELEASED.replace("source=", "noextract=");
+        assert!(pin(&sourceless, source).is_err_and(|e| e.contains("0 source=( lines")));
+    }
 }
