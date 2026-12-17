@@ -95,7 +95,8 @@ fn files_md_lists_what_the_package_installs() {
         }
     }
     let own = pkgbuild_files();
-    assert_eq!(own.len(), 4, "{own:?}");
+    // The PKGBUILD, its scriptlets, `.SRCINFO`, the release key (Phase 13) and the license.
+    assert_eq!(own.len(), 5, "{own:?}");
     for file in &own {
         assert!(root.join(file).is_file(), "{file} doesn't exist");
     }

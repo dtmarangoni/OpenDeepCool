@@ -40,6 +40,7 @@ They build the package and aren't installed. From `v1.0.0` they are also the AUR
 | `packaging/arch/PKGBUILD` | The build: the signed release tag through git, by Arch's package and Rust package guidelines |
 | `packaging/arch/opendeepcool.install` | pacman's scriptlets: the install message, and on removal the disable, the stop and the clean-up in the tables below |
 | `packaging/arch/.SRCINFO` | The PKGBUILD's metadata, as `makepkg --printsrcinfo` writes it |
+| `packaging/arch/keys/pgp/0F452D13C45030C56686E52FCBCEF9A55159C831.asc` | The release key's public part, named by its fingerprint as makepkg's convention for `validpgpkeys` wants: the key that signs every release tag, which users import to build the package, and which `makepkg --source` puts in the source package |
 | `packaging/arch/LICENSE` | These files' own license, the 0BSD text Arch publishes for package sources (AUR submission guidelines). The program stays MIT |
 
 ## Created by systemd's pacman hooks at install
@@ -87,3 +88,4 @@ The development copy keeps its files in `/etc` under these names, so `odc-dev te
 - shadow-utils' backups of the account files, `/etc/passwd-`, `/etc/group-`, `/etc/shadow-` and `/etc/gshadow-`: `userdel` saves each file as it was just before the account went, so they keep the `opendeepcool` lines until the next change to any account on the PC (the package test, 2026-11-11). The account files themselves no longer have them.
 - Users' home folders, which Arch's package guidelines keep packages out of. OpenDeepCool's programs write nothing there. A user's own `systemctl --user` changes to the sound helper stay theirs, and WirePlumber's remembered volume is kept for `pw-record`, which every `pw-record` capture shares.
 - Software an administrator installs in `/usr/local`, such as the development copy, which `odc-dev teardown` removes.
+- The release key, if a user imported it into their own keyring to build the package (`gpg --import` or `gpg --recv-keys`): pacman doesn't track it, and `gpg --delete-keys 0F452D13C45030C56686E52FCBCEF9A55159C831` removes it.

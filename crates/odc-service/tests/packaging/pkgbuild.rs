@@ -222,6 +222,288 @@ fn the_pkgbuild_builds_the_signed_tag() {
         .map(str::to_owned)
         .collect();
     assert_eq!(listed, depends);
+    let handle = variable(&text, "url")
+        .strip_prefix("https://github.com/")
+        .and_then(|rest| rest.split('/').next())
+        .expect("the url's GitHub handle")
+        .to_owned();
+    let keys = packaging("arch/keys/pgp");
+    let mut files: Vec<String> = fs::read_dir(&keys)
+        .map(|entries| {
+            entries
+                .map(|e| {
+                    e.expect("an entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    let problems = release_key_problems(
+        &variable(&text, "validpgpkeys"),
+        &files,
+        &srcinfo,
+        &handle,
+        &keys,
+    );
+    assert!(problems.is_empty(), "the release key: {problems:#?}");
+}
+
+/// A keyring of gpg's in the tests' own temporary folder, made empty, with an empty
+/// `common.conf` so that gpg 2.4 doesn't make it use keyboxd. Dropping it stops what gpg started
+/// for it and removes its socket folder and the keyring.
+struct Keyring(PathBuf);
+
+impl Keyring {
+    fn new() -> Keyring {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gpg-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).expect("a keyring's folder");
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).expect("its mode");
+        fs::write(home.join("common.conf"), "").expect("its common.conf");
+        Keyring(home)
+    }
+
+    /// `gpg --batch` with `args` in this keyring: its standard output.
+    fn gpg(&self, args: &[&str]) -> String {
+        let out = Command::new("gpg")
+            .arg("--homedir")
+            .arg(&self.0)
+            .args(["--batch", "--no-tty"])
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("gpg: {e}; pacman brings it on every Arch system"));
+        assert!(
+            out.status.success(),
+            "gpg {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("gpg's output")
+    }
+}
+
+impl Drop for Keyring {
+    fn drop(&mut self) {
+        for args in [&["--kill", "all"][..], &["--remove-socketdir"][..]] {
+            let _ = Command::new("gpgconf")
+                .arg("--homedir")
+                .arg(&self.0)
+                .args(args)
+                .output();
+        }
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What's wrong with the release key (Phase 13 plan, Task 4). `validpgpkeys` must hold one full
+/// fingerprint in capitals, the key folder `dir` that key's file alone, named for it, and
+/// `.SRCINFO` that fingerprint. In the file, as gpg reads it in a keyring of its own, there must
+/// be one primary key with that fingerprint, able to sign, with an expiry date, not revoked, and
+/// with one identity: `<handle> <…+<handle>@users.noreply.github.com>`. An expired key only
+/// warns at build time (makepkg), so the date itself isn't checked: extending the key is the
+/// release procedure's job.
+fn release_key_problems(
+    validpgpkeys: &str,
+    files: &[String],
+    srcinfo: &str,
+    handle: &str,
+    dir: &Path,
+) -> Vec<String> {
+    let keys: Vec<&str> = validpgpkeys
+        .strip_prefix('(')
+        .and_then(|v| v.strip_suffix(')'))
+        .unwrap_or(validpgpkeys)
+        .split_whitespace()
+        .map(|key| key.trim_matches(|c| c == '\'' || c == '"'))
+        .collect();
+    let [fingerprint] = keys.as_slice() else {
+        return vec![format!("validpgpkeys={validpgpkeys}: one fingerprint")];
+    };
+    let mut problems = Vec::new();
+    if fingerprint.len() != 40
+        || !fingerprint
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+    {
+        problems.push(format!(
+            "{fingerprint}: 40 hexadecimal digits, letters in capitals"
+        ));
+    }
+    let file = format!("{fingerprint}.asc");
+    if files != [file.clone()] {
+        problems.push(format!("the key folder holds {files:?}, not {file} alone"));
+    }
+    if !srcinfo.contains(&format!("\tvalidpgpkeys = {fingerprint}\n")) {
+        problems.push(format!(".SRCINFO doesn't name {fingerprint}"));
+    }
+    let [found] = files else {
+        return problems;
+    };
+    let path = dir.join(found);
+    let listing = Keyring::new().gpg(&["--with-colons", "--show-keys", &path.to_string_lossy()]);
+    let records: Vec<Vec<&str>> = listing.lines().map(|l| l.split(':').collect()).collect();
+    fn field<'a>(record: &[&'a str], n: usize) -> &'a str {
+        record.get(n).copied().unwrap_or_default()
+    }
+    let primaries: Vec<&Vec<&str>> = records.iter().filter(|r| r[0] == "pub").collect();
+    let [primary] = primaries.as_slice() else {
+        problems.push(format!(
+            "{found}: {} primary keys, not one",
+            primaries.len()
+        ));
+        return problems;
+    };
+    let read = records
+        .iter()
+        .skip_while(|r| r[0] != "pub")
+        .nth(1)
+        .filter(|r| r[0] == "fpr")
+        .map(|r| field(r, 9));
+    if read != Some(*fingerprint) {
+        problems.push(format!("{found}: the key is {read:?}, not {fingerprint}"));
+    }
+    if !field(primary, 11).contains('s') {
+        problems.push(format!("{found}: the key can't sign"));
+    }
+    if field(primary, 1) == "r" {
+        problems.push(format!("{found}: the key is revoked"));
+    }
+    if field(primary, 6).is_empty() {
+        problems.push(format!("{found}: the key has no expiry date"));
+    }
+    let identities: Vec<&str> = records
+        .iter()
+        .filter(|r| r[0] == "uid")
+        .map(|r| field(r, 9))
+        .collect();
+    let the_handle_s = |uid: &str| {
+        uid.strip_prefix(&format!("{handle} <"))
+            .and_then(|rest| rest.strip_suffix(&format!("+{handle}@users.noreply.github.com>")))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if !matches!(identities.as_slice(), [uid] if the_handle_s(uid)) {
+        problems.push(format!(
+            "{found}: identities {identities:?}, not one: {handle} <…+{handle}@users.noreply.github.com>"
+        ));
+    }
+    problems
+}
+
+/// The release key's check refuses each fault, in keys made for the test in a keyring of its
+/// own (Phase 13 plan, Task 4): a fingerprint in small letters, a file named for another key,
+/// a second identity, an identity that isn't the handle's no-reply address, a key without an
+/// expiry date, one that can't sign, and a revoked one. The same key without the fault passes.
+#[test]
+fn the_release_key_check_refuses_each_fault() {
+    let handle = "odc-test";
+    let keyring = Keyring::new();
+    let made = |identity: &str, usage: &str, expiry: &str| {
+        keyring.gpg(&[
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            "--quick-gen-key",
+            identity,
+            "ed25519",
+            usage,
+            expiry,
+        ]);
+        keyring
+            .gpg(&["--with-colons", "--list-keys", identity])
+            .lines()
+            .find_map(|l| l.strip_prefix("fpr:"))
+            .and_then(|rest| rest.split(':').find(|f| f.len() == 40))
+            .expect("its fingerprint")
+            .to_owned()
+    };
+    let address = |n: u8| format!("{handle} <{n}+{handle}@users.noreply.github.com>");
+    let fingerprint = made(&address(1), "sign", "2y");
+    let dir = keyring.0.join("keys");
+    fs::create_dir_all(&dir).expect("a key folder");
+    let export = |fingerprint: &str, name: &str| {
+        let key = keyring.gpg(&[
+            "--armor",
+            "--export",
+            "--export-options",
+            "export-minimal",
+            fingerprint,
+        ]);
+        fs::write(dir.join(name), key).expect("a key file");
+        vec![name.to_owned()]
+    };
+    let check = |fingerprint: &str, files: &[String]| {
+        release_key_problems(
+            &format!("('{fingerprint}')"),
+            files,
+            &format!("\tvalidpgpkeys = {fingerprint}\n"),
+            handle,
+            &dir,
+        )
+    };
+    let refused = |problems: Vec<String>, why: &str| {
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{why}: {problems:#?}"
+        );
+    };
+    let files = export(&fingerprint, &format!("{fingerprint}.asc"));
+    assert_eq!(
+        check(&fingerprint, &files),
+        Vec::<String>::new(),
+        "the key as it should be"
+    );
+
+    let lower = fingerprint.to_lowercase();
+    let files = export(&fingerprint, &format!("{lower}.asc"));
+    refused(check(&lower, &files), "letters in capitals");
+
+    let files = export(&fingerprint, "0123456789ABCDEF0123456789ABCDEF01234567.asc");
+    refused(check(&fingerprint, &files), "the key folder holds");
+
+    keyring.gpg(&[
+        "--pinentry-mode",
+        "loopback",
+        "--passphrase",
+        "",
+        "--quick-add-uid",
+        &fingerprint,
+        "someone <someone@example.invalid>",
+    ]);
+    let files = export(&fingerprint, &format!("{fingerprint}.asc"));
+    refused(check(&fingerprint, &files), "identities");
+
+    let other = made("someone else <someone.else@example.invalid>", "sign", "2y");
+    let files = export(&other, &format!("{other}.asc"));
+    refused(check(&other, &files), "identities");
+
+    let lasting = made(&address(2), "sign", "never");
+    let files = export(&lasting, &format!("{lasting}.asc"));
+    refused(check(&lasting, &files), "no expiry date");
+
+    let certifying = made(&address(3), "cert", "2y");
+    let files = export(&certifying, &format!("{certifying}.asc"));
+    refused(check(&certifying, &files), "can't sign");
+
+    // gpg writes each new key's revocation certificate with a colon before its armour, so that
+    // it isn't imported by mistake; without the colon, importing it revokes the key.
+    let revoked = made(&address(4), "sign", "2y");
+    let certificate = fs::read_to_string(keyring.0.join(format!("openpgp-revocs.d/{revoked}.rev")))
+        .expect("its revocation certificate");
+    let armour = certificate
+        .split_once(":-----BEGIN PGP PUBLIC KEY BLOCK-----")
+        .map(|(_, rest)| format!("-----BEGIN PGP PUBLIC KEY BLOCK-----{rest}"))
+        .expect("the certificate's armour");
+    let revocation = keyring.0.join("revocation.asc");
+    fs::write(&revocation, armour).expect("the revocation");
+    keyring.gpg(&["--import", &revocation.to_string_lossy()]);
+    let files = export(&revoked, &format!("{revoked}.asc"));
+    refused(check(&revoked, &files), "revoked");
 }
 
 /// One version everywhere (Phase 13 plan, Task 3): the workspace's, which every member inherits
