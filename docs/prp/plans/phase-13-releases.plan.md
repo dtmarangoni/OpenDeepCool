@@ -594,7 +594,7 @@ The tasks run in this order. Each is one commit, or one commit per item it lists
    - Push the branch, and CI passes.
    - The owner's passphrase signs `v0.1.0` on the release commit, with the section as its message, kept verbatim (`--cleanup=verbatim`, Task 8). `gpgconf --reload gpg-agent` flushes the passphrase (D4). `git verify-tag v0.1.0` passes.
 6. **`main`:** with the owner's OK, `main` fast-forwards to the checksum commit, and `main` and the tag are pushed the documented way. The guard's tag rules pass, and CI passes on `main` and on the tag.
-7. **Published check:** `cargo run -p odc-pkg-test -- --published v0.1.0 --export target/published-v0.1.0` passes. Its programs' hashes equal the installed ones (D6).
+7. **Published check:** `cargo run -p odc-pkg-test -- --repo . --work target/pkg-work --published v0.1.0 --export target/published-v0.1.0` passes. Its programs' hashes equal the installed ones (D6).
 8. **GitHub release:** with the owner's OK, `gh release create v0.1.0 --verify-tag --prerelease --notes-from-tag --title "OpenDeepCool 0.1.0 (alpha)"`, then read back with `gh release view v0.1.0`.
 9. **Tracking:** the alpha's start date, and its earliest end, one month later.
 
