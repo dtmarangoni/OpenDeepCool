@@ -6,7 +6,7 @@ A Linux app, written in Rust, that drives the 14×14 pixel display of a **DeepCo
 
 ## Status
 
-Pre-alpha. The service, the settings app and the Arch package are built and tested, but no release is published yet; the first alpha comes in Phase 13, after the deep review of Phase 12 (see Install).
+Alpha. `0.1.0` is the first release, a GitHub pre-release meant for the developer's own PC. The alpha lasts at least a month, and until every bug found in it is fixed. If you'd like to test OpenDeepCool, wait for the beta, `0.9.z`, which comes next. The [changelog](CHANGELOG.md) lists what each release holds.
 
 - **Phase 1** (done, 2026-10-22): DeepCreative 1.2.14 runs under Wine on the target PC and drives the real cooler; every display mode was recorded. See [the report](docs/research/phase1-wine-spike.md).
 - **Phase 2** (done, 2026-10-22): this repository, with agent instructions and a commit guard.
@@ -22,7 +22,7 @@ Pre-alpha. The service, the settings app and the Arch package are built and test
 - **Phase 11** (done, 2026-11-17): the Arch package. One PKGBUILD for the AUR and for a GitHub clone; installing, upgrading and uninstalling leave nothing of OpenDeepCool behind, tested in a rootless throwaway root; the Start at boot switch; `opendeepcool --report` for bug reports; and a full unattended run of every end-to-end check against the installed package on the real cooler, with every row of the parity checklist proven. See [the report](docs/prp/reports/phase-11-packaging-final-validation.report.md).
 - **Phase 11a** (done, 2026-11-24): the owner's review of the settings app, in nine lists. Fans and pump leave the product; the app gets a new header, pages, window size and a Theme card with its own dark and light themes (Dusk and Snowday) and a Default Theme that greys out while the system theme is followed; its tiles go live; the Start at boot switch asks for the password in plain words; two-value pictures are centred on the cooler; the Music modes gain the owner's own emoji. A housekeeping pass over the whole repository closed it: leftovers removed, duplicated tables tied together by tests, large files split into topics. See [the plan](docs/prp/plans/phase-11a-settings-app-ui-review.plan.md) and [the report](docs/prp/reports/phase-11a-settings-app-ui-review.report.md).
 - **Phase 12** (done, 2026-12-16): a deep review of the whole project before the alpha. Seven specialists in turn (software architecture, security, Rust, Arch Linux, clean code, UI/UX and an independent code review) each reviewed everything against the official documentation, fixed what they could justify and committed it; then an integration check, a final validation against the starting baseline and a final report. They made 119 findings, none critical or high; every fix they could justify is in, and the rest are recorded with their reasons. The tests grew from 751 to 869, and every check passed, on the real cooler too. See [the plan](docs/prp/plans/phase-12-deep-review.plan.md), [the tracking file](docs/prp/deep-review/deep_review_tracking.md) and [the report](docs/prp/reports/phase-12-deep-review.report.md).
-- **Releases** (Phase 13, after the deep review): an alpha, then a beta, each a GitHub pre-release for one month and until its open bugs are fixed; then `v1.0.0`, on GitHub and the AUR.
+- **Releases** (Phase 13, in progress): the alpha, `0.1.0`, then a beta, each a GitHub pre-release for at least a month and until its open bugs are fixed; then `v1.0.0`, on GitHub and the AUR.
 
 The [PRD phase table](docs/prp/prds/opendeepcool-lp360.prd.md#implementation-phases) is the only progress record.
 
@@ -54,19 +54,39 @@ The [PRD phase table](docs/prp/prds/opendeepcool-lp360.prd.md#implementation-pha
 
 ## Install
 
-There is no release yet: the first alpha, `0.1.z`, comes in Phase 13. The package builds the signed tag of the release it installs, so these steps work once a tag exists.
+The current release is the alpha, `0.1.0` (see Status). OpenDeepCool is built from source on your PC: the package builds the tag of the release it installs, and makepkg refuses a tag that OpenDeepCool's release key didn't sign.
 
-From GitHub, on Arch Linux or an Arch-based distribution:
+`makepkg` builds one package with Arch's Rust toolchain and runs the tests first, which takes a few minutes. pacman installs what it needs: GTK 4, PipeWire's tools, polkit and the rest of its dependencies. `nvidia-utils` is optional, for NVIDIA GPUs.
+
+### The release key
+
+makepkg checks each tag's signature with the key's public part, so your keyring needs it once. The key's full fingerprint is:
+
+```text
+0F452D13C45030C56686E52FCBCEF9A55159C831
+```
+
+Compare it with the key the project's GitHub account publishes: `curl -s https://github.com/dtmarangoni.gpg | gpg --show-keys` prints that key's fingerprint without importing it. Then import the key in one of two ways:
+
+- from the repository, in the folder that holds the PKGBUILD (`packaging/arch` in the clone below): `gpg --import keys/pgp/0F452D13C45030C56686E52FCBCEF9A55159C831.asc`;
+- from a keyserver: `gpg --recv-keys 0F452D13C45030C56686E52FCBCEF9A55159C831`. Fetch it only by its full fingerprint: a keyserver checks no one's identity, so anyone can upload a key with OpenDeepCool's name on it.
+
+Each upgrade needs the key too. pacman doesn't track it, so uninstalling OpenDeepCool leaves it in your keyring, and `gpg --delete-keys 0F452D13C45030C56686E52FCBCEF9A55159C831` removes it.
+
+### From GitHub
+
+On Arch Linux or an Arch-based distribution:
 
 ```sh
 git clone https://github.com/dtmarangoni/OpenDeepCool.git
 cd OpenDeepCool/packaging/arch
+gpg --import keys/pgp/0F452D13C45030C56686E52FCBCEF9A55159C831.asc
 makepkg -si
 ```
 
-From the AUR, from `v1.0.0` (Phase 13): `yay -S opendeepcool`, or any AUR helper, or clone `https://aur.archlinux.org/opendeepcool.git` and run `makepkg -si` in it. Releases are signed, and the steps to import the signing key come with the first release.
+### From the AUR
 
-`makepkg` builds one package with Arch's Rust toolchain and runs the tests first, which takes a few minutes. pacman installs what it needs: GTK 4, PipeWire's tools, polkit and the rest of its dependencies. `nvidia-utils` is optional, for NVIDIA GPUs.
+From `v1.0.0` (Phase 13): `yay -S opendeepcool`, or any AUR helper, or clone `https://aur.archlinux.org/opendeepcool.git` and run `makepkg -si` in it. Each needs the release key in your keyring, imported as above.
 
 ## What it needs
 
@@ -109,7 +129,8 @@ What stays, because it isn't OpenDeepCool's to delete:
 - pacman's own log and cache;
 - shadow-utils' backups of the account files, `/etc/passwd-`, `/etc/group-`, `/etc/shadow-` and `/etc/gshadow-`, which keep the `opendeepcool` lines until the next change to any account on the PC;
 - users' home folders, which OpenDeepCool never writes to;
-- software an administrator installed in `/usr/local`.
+- software an administrator installed in `/usr/local`;
+- the release key, if you imported it to build the package, which `gpg --delete-keys 0F452D13C45030C56686E52FCBCEF9A55159C831` removes.
 
 ## Installed on your system
 

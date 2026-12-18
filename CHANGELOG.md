@@ -8,6 +8,8 @@ Before 1.0.0 it follows Semantic Versioning's rule for initial development: 0.1.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
 ### Added
 
 - A system service that drives the DeepCool LP360's 14×14 display from boot, the same for every user, once it is turned on. It finds the PC's CPU and GPU sensors itself and loads no kernel driver.
