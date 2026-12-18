@@ -253,7 +253,7 @@ Once a release is published:
 The lock covers only releases published after it is turned on (GitHub Docs, "Immutable releases" and "Preventing changes to your releases").
 
 - **Turn it on:** `gh api -X PUT repos/{owner}/{repo}/immutable-releases`.
-- **Read it back:** `gh api repos/{owner}/{repo}/immutable-releases` must answer `{"enabled":true,"enforced_by_owner":false}`. When the lock is off, the answer is 404.
+- **Read it back:** `gh api repos/{owner}/{repo}/immutable-releases` must answer `{"enabled":true,"enforced_by_owner":false}`. Only `"enabled":true` means the lock is on. GitHub's REST reference gives 404 for a repository with the lock off, but on 2026-12-18 this repository answered `{"enabled":false,"enforced_by_owner":false}` before the lock was turned on. Turning it on answered `204 No Content`.
 
 gh fills in `{owner}` and `{repo}` from the repository in the current folder.
 
@@ -283,6 +283,7 @@ EOF
 To read them back:
 
 - `gh api repos/{owner}/{repo}/rulesets` lists both;
+- `gh api repos/{owner}/{repo}/rulesets/<id>`, with an id from that list, shows one ruleset whole: its refs, its rules, its bypass list, which must be empty, and `current_user_can_bypass`, which must be `never`;
 - `gh api repos/{owner}/{repo}/rules/branches/main` lists `deletion` and `non_fast_forward`.
 
 The rule names come from GitHub's REST API, "Create a repository ruleset" (read 2026-12-17):
@@ -293,4 +294,10 @@ The rule names come from GitHub's REST API, "Create a repository ruleset" (read 
 | `update` | Restrict updates |
 | `non_fast_forward` | Block force pushes |
 
-They stay unverified on this repository until both rulesets are set and read back (plan Task 9).
+Both locks were set on this repository on 2026-12-18 (plan Task 9) and read back the same day:
+
+- the immutability check answered `{"enabled":true,"enforced_by_owner":false}`;
+- each ruleset, read by its id, was active with the refs and rules above, an empty bypass list and `"current_user_can_bypass":"never"`;
+- `main` carried `deletion` and `non_fast_forward`, and a phase branch carried no rule.
+
+GitHub's answers show the `update` rule as `{"type":"update"}` alone, without the `update_allows_fetch_and_merge: false` it was created with.
