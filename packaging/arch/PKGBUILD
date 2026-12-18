@@ -48,7 +48,7 @@ source=("$pkgname::git+$url.git?signed#tag=v$pkgver")
 # keys/pgp/ holds its public part. The checksum, makepkg's over the tag's files, comes with each
 # release's checksum commit, made before its tag (Phase 13 plan, D3 and D4).
 validpgpkeys=('0F452D13C45030C56686E52FCBCEF9A55159C831')
-sha256sums=('SKIP')
+sha256sums=('1da367821b131b2477026eb4df3a8bceeaac48e4942ffc38fa11baaa80bb1d63')
 
 prepare() {
   cd "$pkgname"
