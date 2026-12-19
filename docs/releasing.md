@@ -177,6 +177,8 @@ Then read the release back with `gh release view vX --json tagName,name,isPrerel
 - one row for each bug;
 - each release's date.
 
+A release's date there is the day its GitHub release was published, and a stage's month starts with its first. The changelog's and the tag's date is the release commit's, which can be earlier: `0.1.0`'s is 2026-12-18, and its GitHub release was published on 2026-12-19 (owner, 2026-12-19).
+
 ## A fix to the packaging alone
 
 Sometimes only the PKGBUILD or its files change after a release (a dependency, a checksum), and the program doesn't (review P13-11):

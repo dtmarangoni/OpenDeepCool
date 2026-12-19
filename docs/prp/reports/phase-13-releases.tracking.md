@@ -8,9 +8,11 @@ It uses plain words and holds no machine data. A device is named by its role ("t
 
 A stage lasts at least one month from its first release. It ends only when every bug found in it is fixed and has its test (PRD, Phase 13).
 
+A release's date here is the day its GitHub release was published. The changelog's and the tag's date is the day of the release commit, which can be earlier: `0.1.0`'s is 2026-12-18 (owner, 2026-12-19).
+
 | Stage | Versions | First release | Earliest end | Ended | Releases |
 |---|---|---|---|---|---|
-| Alpha | `0.1.z` | - | - | - | - |
+| Alpha | `0.1.z` | 2026-12-19 | 2027-01-19 | - | `0.1.0` (2026-12-19) |
 | Beta | `0.9.z` | - | - | - | - |
 | 1.0 | `1.0.0` | - | - | - | - |
 

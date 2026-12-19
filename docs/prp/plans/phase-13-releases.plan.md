@@ -609,7 +609,7 @@ The tasks run in this order. Each is one commit, or one commit per item it lists
   - the gate's install on the owner's PC is `pkexec pacman -U` of the candidate (one password);
   - the gate's e2e run covers only the areas the fix touched;
   - `--published` runs with `--previous v0.1.z`.
-- **The stage ends** at least one month after `v0.1.0`'s date, with every bug closed. The tracking file records the end.
+- **The stage ends** at least one month after `v0.1.0`'s GitHub release was published (2026-12-19, so not before 2027-01-19; owner, 2026-12-19), with every bug closed. The tracking file records the end.
 
 ### 11. The fresh install, then the beta, `v0.9.0`
 
