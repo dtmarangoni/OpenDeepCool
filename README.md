@@ -199,6 +199,8 @@ It also changes two things through the udev rule: the cooler's device node gets 
 
 Report every bug, crash or wrong reading as an issue at <https://github.com/dtmarangoni/OpenDeepCool/issues>. You need a GitHub account, nothing else. Search the existing issues first, and open one issue per problem.
 
+**A security problem** goes privately instead, so it isn't public before a fix exists: use **Report a vulnerability** on the repository's [security advisories page](https://github.com/dtmarangoni/OpenDeepCool/security/advisories).
+
 Put in it:
 
 1. **What happened, and what you expected.** List the steps that make it happen, and say whether it happens every time.
