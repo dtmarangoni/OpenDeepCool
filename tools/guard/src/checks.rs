@@ -21,8 +21,13 @@ const BLOCKED_EXTENSIONS: [&str; 13] = [
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// Binary files the guard lets through: none yet (P2-03).
-const BINARY_ALLOWED: [&str; 0] = [];
+/// Binary files the guard lets through, each by its exact path (P2-03): only the README's two
+/// screenshots, taken by hand and checked for private details before they were committed (owner,
+/// 2026-12-20; `docs/development.md`, The README).
+const BINARY_ALLOWED: [&str; 2] = [
+    "docs/screenshots/configuration.png",
+    "docs/screenshots/display.png",
+];
 
 const NO_REPLY: &str = "@users.noreply.github.com";
 
@@ -307,6 +312,31 @@ mod tests {
         assert!(check_file("app.js", marker.as_bytes(), false, &s)[0].contains("DeepCreative"));
         assert!(check_file("notes.md", marker.as_bytes(), false, &s).is_empty());
         assert!(check_file("src/main.rs", b"fn main() {}", false, &s).is_empty());
+    }
+
+    // The README's two screenshots are the only binary files let through, each by its exact path
+    // (owner, 2026-12-20; P2-03), and both are in the repository: the same picture anywhere else
+    // is refused.
+    #[test]
+    fn only_the_readme_s_screenshots_pass_as_binary_files() {
+        let s = sensitive();
+        let png = b"\x89PNG\r\n\x1a\n";
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for path in BINARY_ALLOWED {
+            assert!(check_file(path, png, true, &s).is_empty(), "{path}");
+            assert!(root.join(path).is_file(), "{path} is allowed but missing");
+        }
+        for path in [
+            "docs/screenshots/other.png",
+            "display.png",
+            "docs/design/display.png",
+        ] {
+            let problems = check_file(path, png, true, &s);
+            assert!(
+                problems.iter().any(|p| p.contains("a binary file")),
+                "{path}: {problems:?}"
+            );
+        }
     }
 
     // git keeps a `#` line of a message given with `-m` or `-F` (Phase 12 security review,

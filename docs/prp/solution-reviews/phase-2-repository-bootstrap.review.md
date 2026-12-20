@@ -95,6 +95,7 @@ Nothing checks the repository on the server side. The sensitive list must stay l
 - **Evidence:** `grep -I` in the sensitive-value scan; `blocked_ext` has no image types.
 - **Recommendation:** block raster images by default, with an explicit allow-list for a design folder if the project ever needs them. Mockups are HTML today. Alternatively, strip and scan image metadata.
 - **Outcome (2026-10-27):** accepted in a broader form: every staged file git treats as binary is rejected unless its path is on an allow-list, empty for now (Phase 5 Task 10). The repository holds no binary file today, and the planned app icon is an SVG, which is text and gets scanned.
+- **Note (owner, 2026-12-20):** the allow-list holds the README's two screenshots, `docs/screenshots/display.png` and `docs/screenshots/configuration.png`, by their exact paths. They were taken by hand on the development PC, stripped of every text, time and EXIF chunk, and checked by eye for private details before the commit; nothing scans them, so each new picture needs the same check ([how](../../development.md#the-readme)).
 
 ### P2-04: Tags, release notes and the AUR repository
 

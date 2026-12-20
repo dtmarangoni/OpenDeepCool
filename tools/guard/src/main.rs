@@ -33,6 +33,7 @@ const USAGE: &str = "usage: odc-guard <hook>
                              key its commit's PKGBUILD names, named v and its version, its
                              changelog section as its message, on main
   history                    CI: every commit's identity, and no binary file in the tree
+                             outside the allow-list (the README's screenshots)
 
 git starts the first three through .githooks/ (git config core.hooksPath .githooks).
 The Rust checks run on the working tree: commit with no unrelated unstaged changes.";

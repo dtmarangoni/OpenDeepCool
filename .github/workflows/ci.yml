@@ -81,5 +81,5 @@ jobs:
       # refuses a repository someone else owns. actions/checkout marks it safe only for itself.
       - name: Let git read the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Every commit's identity, and no binary file in the tree
+      - name: Every commit's identity, and no binary file in the tree outside the allow-list
         run: cargo run --locked -p odc-guard -- history
