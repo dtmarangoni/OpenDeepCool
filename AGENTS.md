@@ -34,6 +34,7 @@ It is a personal project in a public repository, MIT-licensed, and not affiliate
 - When a phase changes state, update the PRD table (status, plan, report, PR). In Claude Code, use `/prp-core:prp-prd-update`.
 - When a phase is done and signed off, push its branch and wait until its CI run passes, then fast-forward `main` to it and push; no pull requests (owner, 2026-10-23 and 2026-10-27). Its PRD row then becomes `complete`, with `-` in the PR column. At sign-off, CI's pinned actions are checked for newer releases and their hashes updated (owner, 2026-10-27). A release moves `main` too, once CI passes on its commits, as [docs/releasing.md](docs/releasing.md) describes (Phase 13 plan, D1).
 - Write what you learn about the hardware or DeepCreative into the spec (`docs/spec/`, from Phase 3), not only into code or chat.
+- **The README is the user manual** (owner, 2026-12-20): what the app is, its status, what it needs, install, use, upgrade, uninstall, troubleshooting, bug reports and the license, concisely. Progress, history, the documents map and the developer setup live in `docs/development.md`; update the README only where users see a change (the status at each release stage, install, use).
 - When a rule or command changes, update this file in the same commit.
 
 ## Rules
@@ -112,6 +113,9 @@ It is a personal project in a public repository, MIT-licensed, and not affiliate
 
 | Path | Contents |
 |---|---|
+| `README.md` | The user manual (How to work); two of its sections are tested, `docs/development.md` says which |
+| `docs/development.md` | The developer guide: project status in short, the documents map, building and testing, the README's rules and how its screenshots were taken |
+| `docs/screenshots/` | The README's two screenshots of the app, the only binary files the guard lets through (P2-03; owner, 2026-12-20) |
 | `docs/prp/prds/` | PRD: scope, decisions, phase status |
 | `docs/prp/plans/` | One plan per phase (from Phase 3) |
 | `docs/prp/reports/` | Implementation reports |

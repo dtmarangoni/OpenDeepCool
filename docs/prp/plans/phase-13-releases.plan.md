@@ -182,7 +182,7 @@ The owner accepted every recommendation below on 2026-12-16, at the cross-check 
 **D7. Bugs found during the stages are kept in a committed tracking file.**
 - *Recommendation:* `docs/prp/reports/phase-13-releases.tracking.md`:
   - **What it holds:** the stages' dates and one row per bug, in plain words, with no machine data. Devices are named by their role, never by driver or vendor (rule 10; P13-13).
-  - **Outside reports:** others' reports come as GitHub issues (the README's "Reporting a crash"), each mirrored as a row.
+  - **Outside reports:** others' reports come as GitHub issues (the README's "Reporting a bug", called "Reporting a crash" until 2026-12-20), each mirrored as a row.
   - **Each fix:** a test that fails first, the fix in one commit (rule 4), a `Fixed` line in the changelog, and a new pre-release, which it shares with the other fixes ready at the same time (D16).
 - *Why:*
   - The owner's own bugs would otherwise be public issues, with whatever their reports carry.
@@ -305,7 +305,7 @@ Every arrow that publishes something waits for the owner's explicit OK at that m
 - `tools/guard/src/{main,checks}.rs`: the release-tag rules, the AUR check, and `CHANGELOG.md` among the documents the tests read.
 - `crates/odc-pkg-test/src/main.rs:53-56`: the flags `--published`, `--previous` and `--aur`.
 - `crates/odc-e2e/src/lib.rs:27` (USAGE): the named-only area `fresh-install`.
-- `README.md:7-9` ("Status") and `README.md:55` ("Install"): updated at each stage.
+- `README.md`'s "Status" and "Install" sections: updated at each stage (the README is the user manual since 2026-12-20, and its phase lines moved to `docs/development.md`).
 - `AGENTS.md:35` (sign-off rule), `:135` (toolchain), `:148` (layer 2), and Commands: updated with the tasks that change them.
 
 ## Scope
@@ -718,7 +718,7 @@ The tasks run in this order. Each is one commit, or one commit per item it lists
 
 - `cargo run -p odc-e2e -- --dev-interface --only baseline --require dev-service` (one password), for the PRD's Success Metrics.
 - The report `docs/prp/reports/phase-13-releases.report.md`.
-- The PRD row set to `complete`, and the README's phase line.
+- The PRD row set to `complete`, and the phase's line in `docs/development.md` (in the README until 2026-12-20).
 - The sign-off as AGENTS.md describes it: CI's pins checked for newer releases, the branch pushed, CI passing, `main` fast-forwarded and pushed. `main` already carries `v1.0.0`; these commits change no released tag.
 
 ## Acceptance

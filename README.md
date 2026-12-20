@@ -1,81 +1,53 @@
 # OpenDeepCool
 
-A Linux app, written in Rust, that drives the 14×14 pixel display of a **DeepCool LP360** AIO cooler on **Arch Linux** and on Arch-based distributions that use systemd, Omarchy included. It replaces DeepCool's Windows-only DeepCreative app.
+OpenDeepCool drives the 14×14 display of the **DeepCool LP360** AIO cooler on **Arch Linux** and on Arch-based distributions that use systemd. It replaces DeepCool's Windows-only DeepCreative app: a system service shows your CPU, GPU and RAM readings, or the music you play, on the cooler from boot, and a settings app chooses what it shows.
 
-> **Not affiliated with DeepCool.** "DeepCool", "LP360" and "DeepCreative" are trademarks of their respective owners. This repository contains no DeepCool code, firmware or documents; facts about the device are described in our own words.
+![The settings app: a live preview of the cooler on the left, and every display mode as a live tile on the right](docs/screenshots/display.png)
 
-## Status
+> **Not affiliated with DeepCool.** "DeepCool", "LP360" and "DeepCreative" are trademarks of their respective owners. OpenDeepCool contains no DeepCool code, firmware or documents.
 
-Alpha. `0.1.0` is the first release, a GitHub pre-release meant for the developer's own PC. The alpha lasts at least a month, and until every bug found in it is fixed. If you'd like to test OpenDeepCool, wait for the beta, `0.9.z`, which comes next. The [changelog](CHANGELOG.md) lists what each release holds.
+## Status: alpha
 
-- **Phase 1** (done, 2026-10-22): DeepCreative 1.2.14 runs under Wine on the target PC and drives the real cooler; every display mode was recorded. See [the report](docs/research/phase1-wine-spike.md).
-- **Phase 2** (done, 2026-10-22): this repository, with agent instructions and a commit guard.
-- **Phase 3** (done, 2026-10-23): the full functionality and protocol spec in [docs/spec/](docs/spec/), with the expected frame of every mode, rotation and unit, and a parity checklist the owner checked on the cooler.
-- **Phase 4** (done, 2026-10-25): one implementation plan for each of Phases 5–11.
-- **Solution reviews** (done, 2026-10-27): every plan's [review](docs/prp/solution-reviews/README.md) was crossed with the owner, and the PRD, plans and spec follow the decisions.
-- **Phase 5** (done, 2026-10-28): the Rust workspace. Frames reach the cooler byte-exact, without root, and keep reaching it after a reconnect, all tested unattended on the real cooler. CI runs on every push. See [the report](docs/prp/reports/phase-5-device-protocol-core.report.md).
-- **Phase 6** (done, 2026-10-29): the sensors. The display's seven readings come from built-in driver rules on any PC. A short-lived helper tells each GPU's kind. Every test runs unattended: real where the PC has the device, through fakes where it hasn't. See [the report](docs/prp/reports/phase-6-sensors.report.md).
-- **Phase 7** (done, 2026-11-05): the MVP. A sandboxed system service shows Load on the cooler from boot, keeps its settings in one file, and takes changes over D-Bus, each checked with polkit. On the development PC, its end-to-end checks drive the real service through every Load mode and each scenario type a run can drive, unattended. See [the report](docs/prp/reports/phase-7-service-settings-load-mode.report.md).
-- **Phase 8** (done, 2026-11-05): Temperature and Power. The service shows the CPU's and the GPU's temperatures in °C or °F and their power in W, each alone or one over the other, every value in full up to 9999. Every scenario of modes 1–12 runs in-process in all four rotations, and each mode ran on the real cooler before its commit. See [the report](docs/prp/reports/phase-8-temperature-power.report.md).
-- **Phase 9** (done, 2026-11-06): Music. The service shows the sound the PC plays as a 14-column spectrum with falling peak dots, alone, under one of four emoji animations, or under a value; and OpenDeepCool's own Dancer, who dances to the bass. A small helper in each user's session hands the service that sound, only while a Music mode is shown. Every mode from 1 to 23 is now drawn, and each ran on the real cooler before its commit. See [the report](docs/prp/reports/phase-9-music.report.md).
-- **Phase 10** (done, 2026-11-07): the settings app. One GTK4 window mirrors the cooler with a live preview and changes every setting at once, as the service confirms it; it follows the Omarchy theme live and has its own theme elsewhere. Its tests drive the real app through the accessibility interface in an invisible display, against a fake service and against the real one. See [the report](docs/prp/reports/phase-10-settings-app.report.md).
-- **Phase 11** (done, 2026-11-17): the Arch package. One PKGBUILD for the AUR and for a GitHub clone; installing, upgrading and uninstalling leave nothing of OpenDeepCool behind, tested in a rootless throwaway root; the Start at boot switch; `opendeepcool --report` for bug reports; and a full unattended run of every end-to-end check against the installed package on the real cooler, with every row of the parity checklist proven. See [the report](docs/prp/reports/phase-11-packaging-final-validation.report.md).
-- **Phase 11a** (done, 2026-11-24): the owner's review of the settings app, in nine lists. Fans and pump leave the product; the app gets a new header, pages, window size and a Theme card with its own dark and light themes (Dusk and Snowday) and a Default Theme that greys out while the system theme is followed; its tiles go live; the Start at boot switch asks for the password in plain words; two-value pictures are centred on the cooler; the Music modes gain the owner's own emoji. A housekeeping pass over the whole repository closed it: leftovers removed, duplicated tables tied together by tests, large files split into topics. See [the plan](docs/prp/plans/phase-11a-settings-app-ui-review.plan.md) and [the report](docs/prp/reports/phase-11a-settings-app-ui-review.report.md).
-- **Phase 12** (done, 2026-12-16): a deep review of the whole project before the alpha. Seven specialists in turn (software architecture, security, Rust, Arch Linux, clean code, UI/UX and an independent code review) each reviewed everything against the official documentation, fixed what they could justify and committed it; then an integration check, a final validation against the starting baseline and a final report. They made 119 findings, none critical or high; every fix they could justify is in, and the rest are recorded with their reasons. The tests grew from 751 to 869, and every check passed, on the real cooler too. See [the plan](docs/prp/plans/phase-12-deep-review.plan.md), [the tracking file](docs/prp/deep-review/deep_review_tracking.md) and [the report](docs/prp/reports/phase-12-deep-review.report.md).
-- **Releases** (Phase 13, in progress): the alpha, `0.1.0`, then a beta, each a GitHub pre-release for at least a month and until its open bugs are fixed; then `v1.0.0`, on GitHub and the AUR.
+- **OpenDeepCool is in alpha.** `0.1.0` is a GitHub pre-release, meant first for the developer's own PC, so expect bugs, and please [report them](#reporting-a-bug). The alpha lasts at least a month, until every bug found in it is fixed. If you'd rather wait, the beta (`0.9.z`) comes next. The [changelog](CHANGELOG.md) lists what each release holds.
+- **Built with AI.** OpenDeepCool is written with AI coding agents (Claude Code), following a written plan and the developer's decisions.
+- **Thoroughly tested.**
+  - Every code change runs the automated tests before it is committed, and again on GitHub. They draw every display mode in every rotation and unit and check each picture dot by dot, against what DeepCreative itself sends to the cooler wherever OpenDeepCool draws the same.
+  - End-to-end tests drive a real LP360, unattended, before each change to what the cooler shows.
+  - The package is installed, upgraded and removed in a throwaway Arch system, to prove it leaves nothing behind.
 
-The [PRD phase table](docs/prp/prds/opendeepcool-lp360.prd.md#implementation-phases) is the only progress record.
+  Real-hardware tests have run on one PC so far, so reports from other PCs are very welcome.
 
-## Scope
+## What it does
 
-- **Hardware and system**: DeepCool LP360 (USB `3633:000c`) on any desktop PC running Arch Linux or an Arch-based distribution that uses systemd and Arch's packages. Distributions without systemd are out of scope for now and planned for a future version. It finds the PC's CPU and GPU sensors itself, and loads no kernel driver: a reading whose driver the kernel hasn't loaded disables the modes that need it, and the app says why. Tested on real hardware only on the owner's PC; the other sensor drivers are tested against simulated sensor files.
-- **Planned**:
-  - a system service that starts at boot, the same for every user;
-  - a GTK4 settings app that follows the current Omarchy theme live when there is one, with its own default theme everywhere else;
-  - DeepCreative 1.2.14's LP360 display modes under OpenDeepCool's names, Load, Temperature, Power and Music (DeepCreative's Load Mode, Temperature Guardian, Power Guardian and Music Mode), with screen rotation, plus OpenDeepCool's own Dancer and its own three emoji animations (Lub-dub, Coffee break and Cat tail, each over the spectrum and alone) in place of DeepCreative's four.
-- **Themes**: the settings app's **Use system theme** switch follows **only Omarchy's themes** today (their colours, and Omarchy's Window Opacity). On any other system it follows the desktop's dark or light preference where the desktop reports one, and otherwise the app uses its own Dark or Light theme; no other desktop's colour theme is followed yet.
-- **Only the cooler**: OpenDeepCool reads the CPU, GPU and RAM only for what the display shows, and never controls any hardware. To monitor or control the rest of the PC, use dedicated tools, as OpenRGB for lighting.
-- **Not in v1**: display settings DeepCreative's LP page doesn't offer (such as brightness), ARGB lighting (use OpenRGB), other devices.
-- **Never**: DeepCreative's Creative Mode, its 14×14 image editor.
+- **25 display modes**, in four groups:
 
-## Documentation
+  | Group | What the cooler shows |
+  |---|---|
+  | Load | CPU, GPU or RAM usage in %, one reading or two |
+  | Temperature | CPU or GPU temperature in °C or °F, one or both |
+  | Power | CPU or GPU power in W, one or both |
+  | Music | the sound your PC plays as a 14-column spectrum with falling peak dots: full screen, under a reading, or under one of three animations (Lub-dub, Coffee break, Cat tail); the animations alone; and the Dancer, who dances to the bass |
 
-| Document | What it covers |
-|---|---|
-| [PRD](docs/prp/prds/opendeepcool-lp360.prd.md) | Problem, scope, decisions, phases, planned system footprint |
-| [Spec](docs/spec/) | The contract: USB messages, display modes, sensors, settings, expected frames and the parity checklist |
-| [Settings app design](docs/design/README.md) | The settings app's [design](docs/design/settings-app.md): screens, states, theme, keyboard and accessible names, with [mockups](docs/design/mockups/) |
-| [Solution reviews](docs/prp/solution-reviews/README.md) | Architecture, best-practice and security reviews of the whole solution and of each phase's plan, done after planning and before implementation |
-| [Phase 1 report](docs/research/phase1-wine-spike.md) | History: the Wine spike that first recorded DeepCreative; the spec supersedes it |
-| [Music tags](docs/research/phase9-music-tags.md) | Research: could the Music spectrum follow only the sound that players tag as music? (Few tag it, so it follows everything the PC plays) |
-| [LP360 notes](docs/hardware/deepcool-lp360.md) | Wiring, identity, what the manual does and doesn't say |
-| [Reference documents](docs/reference/README.md) | Vendor manuals kept locally (not in git) and where to get them |
-| [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) | Rules and workflow for coding agents working on this repository |
+- **The picture turns** in quarter turns, to suit how the cooler is mounted.
+- **Every value is shown in full**, up to 9999. One that doesn't fit (100 or more) scrolls by itself, and a reading the PC can't give shows as dashes.
+- **The display service**, once turned on, starts at boot, before anyone logs in, with the same settings for every user.
+- **The settings app** shows a live preview of the cooler and applies every change at once. It follows the current Omarchy theme live; elsewhere it uses its own dark or light theme.
+
+It shows only the cooler's display. It controls no fans, pump or lighting (use OpenRGB for lighting), has no brightness setting, and has no image editor (DeepCreative's Creative Mode).
+
+## What you need
+
+- **A DeepCool LP360**, its display cable on one of the motherboard's internal USB 2.0 headers.
+- **Arch Linux or an Arch-based distribution with systemd.** Distributions without systemd (Artix, Obarun and others) can't run it yet; supporting them is planned for a future version.
+- **PipeWire**, for the Music modes. The package installs it; on a system that runs only PulseAudio, the spectrum stays silent.
+- **A polkit authentication agent**, for the Start at boot switch. GNOME, KDE, Xfce, LXQt, MATE, Cinnamon and Hyprland have one; on another window manager [install one](https://wiki.archlinux.org/title/Polkit#Authentication_agents), or turn OpenDeepCool on from a terminal.
+- **Unprivileged user namespaces**, for the sound helper. Arch's kernels allow them, except `linux-hardened` ([Troubleshooting](#troubleshooting)).
+
+OpenDeepCool finds the CPU and GPU sensors itself and loads no kernel driver: a reading whose driver isn't loaded disables the modes that need it, and the app says why. Only one PC's sensors have been tested on real hardware; the other drivers are tested against simulated sensor files. NVIDIA GPUs are untested on real hardware, including NVIDIA's NVML library inside the service's sandbox.
 
 ## Install
 
-The current release is the alpha, `0.1.0` (see Status). OpenDeepCool is built from source on your PC: the package builds the tag of the release it installs, and makepkg refuses a tag that OpenDeepCool's release key didn't sign.
-
-`makepkg` builds one package with Arch's Rust toolchain and runs the tests first, which takes a few minutes. pacman installs what it needs: GTK 4, PipeWire's tools, polkit and the rest of its dependencies. `nvidia-utils` is optional, for NVIDIA GPUs.
-
-### The release key
-
-makepkg checks each tag's signature with the key's public part, so your keyring needs it once. The key's full fingerprint is:
-
-```text
-0F452D13C45030C56686E52FCBCEF9A55159C831
-```
-
-Compare it with the key the project's GitHub account publishes: `curl -s https://github.com/dtmarangoni.gpg | gpg --show-keys` prints that key's fingerprint without importing it. Then import the key in one of two ways:
-
-- from the repository, in the folder that holds the PKGBUILD (`packaging/arch` in the clone below): `gpg --import keys/pgp/0F452D13C45030C56686E52FCBCEF9A55159C831.asc`;
-- from a keyserver: `gpg --recv-keys 0F452D13C45030C56686E52FCBCEF9A55159C831`. Fetch it only by its full fingerprint: a keyserver checks no one's identity, so anyone can upload a key with OpenDeepCool's name on it.
-
-Each upgrade needs the key too. pacman doesn't track it, so uninstalling OpenDeepCool leaves it in your keyring, and `gpg --delete-keys 0F452D13C45030C56686E52FCBCEF9A55159C831` removes it.
-
-### From GitHub
-
-On Arch Linux or an Arch-based distribution:
+OpenDeepCool is built from source with `makepkg`. It builds the release's signed tag, runs the tests first (a few minutes), and installs the package with what it needs: GTK 4, PipeWire's tools, polkit and the rest. `nvidia-utils` is optional, for NVIDIA GPUs.
 
 ```sh
 git clone https://github.com/dtmarangoni/OpenDeepCool.git
@@ -84,20 +56,13 @@ gpg --import keys/pgp/0F452D13C45030C56686E52FCBCEF9A55159C831.asc
 makepkg -si
 ```
 
-### From the AUR
+**The release key.** `gpg --import` adds the key that signs every release, and makepkg refuses a release it didn't sign. Its full fingerprint is `0F452D13C45030C56686E52FCBCEF9A55159C831`. To compare it with the key the project's GitHub account publishes, run `curl -s https://github.com/dtmarangoni.gpg | gpg --show-keys`, which prints its fingerprint without importing it. A keyserver works too, by the full fingerprint only (`gpg --recv-keys 0F452D13C45030C56686E52FCBCEF9A55159C831`), because a keyserver checks no one's identity.
 
-From `v1.0.0` (Phase 13): `yay -S opendeepcool`, or any AUR helper, or clone `https://aur.archlinux.org/opendeepcool.git` and run `makepkg -si` in it. Each needs the release key in your keyring, imported as above.
-
-## What it needs
-
-- **systemd is necessary.** The display service, its helpers, the account and the rules are systemd's units, sysusers and logind. An Arch-based distribution without systemd (Artix, Obarun and others) can't run OpenDeepCool yet; supporting them is out of scope for now and planned for a future version.
-- **PipeWire, for the Music modes.** `pipewire-audio` is a dependency, so pacman installs it. The sound helper records through PipeWire's `pw-record`; on a system that runs only PulseAudio, the Music modes have no sound and the display shows a silent spectrum. The other modes don't use sound.
-- **A polkit authentication agent, for the Start at boot switch.** The switch asks for your password through polkit. GNOME, KDE, Xfce, LXQt, MATE, Cinnamon and Hyprland setups have an agent; on another window manager install one (the [Arch wiki lists them](https://wiki.archlinux.org/title/Polkit#Authentication_agents)), or turn OpenDeepCool on from a terminal, as the next section shows. The other settings need no password.
-- **Unprivileged user namespaces, for the sound helper.** Arch's kernels allow them, except `linux-hardened`. Where they're off, the helper fails to start (`systemctl --user status opendeepcool-audio` shows `status=217/USER` and "Failed to set up user namespacing"), and Music has no sound. Turn them on with `sudo sysctl kernel.unprivileged_userns_clone=1` (put the line in a file in `/etc/sysctl.d/` to keep it). That lets every user create user namespaces, which `linux-hardened` turns off on purpose, so it is your choice; the display service doesn't need it.
+**From the AUR**, from `v1.0.0`: `yay -S opendeepcool`, or any AUR helper, with the same key in your keyring.
 
 ## Turn it on and off
 
-Installing turns nothing on, as Arch's packages do. Turn OpenDeepCool on with the **Start at boot** switch in its settings app, which asks for your password once, or from a terminal:
+Installing turns nothing on. Turn OpenDeepCool on with the **Start at boot** switch in the settings app, which asks for your password, or from a terminal:
 
 ```sh
 sudo systemctl enable --now opendeepcool.service
@@ -112,7 +77,40 @@ sudo systemctl disable --now opendeepcool.service
 sudo systemctl --global disable opendeepcool-audio.service
 ```
 
-NVIDIA support is untested on real hardware, NVML inside the service's sandbox included.
+## Using the settings app
+
+Open **OpenDeepCool** from your app launcher, or run `opendeepcool`. Each change shows on the cooler and in the preview at once, and is kept for the whole PC.
+
+- **Display** (the page it opens on): click a tile to show that mode. Each tile is drawn live, as the cooler would show it. The refresh button (F5) takes fresh readings and restarts the picture.
+- **Configuration** (the gear, or Ctrl+,):
+  - **Theme**: follow the system's theme, or use OpenDeepCool's own: dark or light, opaque, transparent or glassy, with sharp or rounded corners.
+  - **Display**: the rotation, °C or °F, and, on a PC with more than one GPU, which GPU the readings come from (Automatic by default).
+  - **Music**: peak dots on or off, and how fast the bars and the peak dots fall.
+  - **Startup**: the Start at boot switch.
+- **Under the preview**, the status says whether the cooler is connected and the service runs, and, in a Music mode, whether sound comes in.
+
+![The Configuration page: the Theme, Display, Music and Startup settings](docs/screenshots/configuration.png)
+
+Good to know:
+
+- The settings are the same for every user, and only the user at the PC can see or change them: in a remote or inactive session the app shows only a message.
+- The Music modes take the sound of the session at the PC, only while a Music mode is shown. Before anyone logs in, the spectrum is silent.
+- After the PC sleeps, the cooler shows the saved mode again by itself.
+- **Use system theme** follows only Omarchy's themes for now. On other desktops it follows the desktop's dark or light preference, where the desktop gives one.
+- Keys: Ctrl+, opens Configuration, Escape or Alt+Left goes back, F5 or Ctrl+R refreshes, Ctrl+W or Ctrl+Q closes.
+
+## Upgrade
+
+In your clone, with the release key still in your keyring:
+
+```sh
+cd OpenDeepCool
+git pull
+cd packaging/arch
+makepkg -si
+```
+
+The display service and the sound helper restart on the new version by themselves. Reopen the settings app if it was open.
 
 ## Uninstall
 
@@ -120,21 +118,21 @@ NVIDIA support is untested on real hardware, NVML inside the service's sandbox i
 sudo pacman -R opendeepcool
 ```
 
-This removes everything OpenDeepCool installed or made, in the next section's four tables: its files, its system account and group, the links that turn it on, its saved settings, and any file an administrator made under its names in `/etc` and `/run`. A package test proves it: it installs and uninstalls the package in a throwaway Arch root and compares the root with how it started.
+This removes everything OpenDeepCool installed or made: its files, its system account and group, the links that turn it on, its saved settings, and any file an administrator made under its names in `/etc` and `/run`. OpenDeepCool never writes to your home folder.
 
 What stays, because it isn't OpenDeepCool's to delete:
 
-- the journal's lines, until journald rotates them;
-- a core dump of an OpenDeepCool program that crashed, until systemd's cleanup removes it, after two weeks by default;
-- pacman's own log and cache;
-- shadow-utils' backups of the account files, `/etc/passwd-`, `/etc/group-`, `/etc/shadow-` and `/etc/gshadow-`, which keep the `opendeepcool` lines until the next change to any account on the PC;
-- users' home folders, which OpenDeepCool never writes to;
-- software an administrator installed in `/usr/local`;
-- the release key, if you imported it to build the package, which `gpg --delete-keys 0F452D13C45030C56686E52FCBCEF9A55159C831` removes.
+- the journal's lines, and any core dump of a crashed OpenDeepCool program, until systemd cleans them up (core dumps after two weeks, by default);
+- pacman's log and cache;
+- the account files' backups (`/etc/passwd-`, `/etc/group-`, `/etc/shadow-`, `/etc/gshadow-`), which keep the `opendeepcool` lines until the next change to any account;
+- the release key in your keyring: `gpg --delete-keys 0F452D13C45030C56686E52FCBCEF9A55159C831` removes it.
 
 ## Installed on your system
 
-The exact list is [packaging/FILES.md](packaging/FILES.md), and a test fails when this section and that file differ.
+The package installs its programs in `/usr/bin` and `/usr/lib/opendeepcool/`, three systemd units, a system account and group `opendeepcool`, a udev rule, D-Bus and polkit files, a pacman hook, a launcher entry and an icon. It keeps its settings in `/var/lib/opendeepcool/`. The exact list is [packaging/FILES.md](packaging/FILES.md).
+
+<details>
+<summary>Every file and change, and what the uninstall removes</summary>
 
 **Installed by the package**, owned by root, and removed by `pacman -R`:
 
@@ -185,83 +183,37 @@ It also changes two things through the udev rule: the cooler's device node gets 
 | `/etc/sysusers.d/opendeepcool.conf`, `/etc/udev/rules.d/70-opendeepcool.rules`, `/etc/polkit-1/actions/io.github.dtmarangoni.OpenDeepCool1.policy`; the same three under `/run` | a file that overrides the package's, or masks it |
 | `/etc/dbus-1/system.d/io.github.dtmarangoni.OpenDeepCool1.conf`, `/etc/pacman.d/hooks/opendeepcool-restart.hook` | likewise |
 
-## Reporting a crash
+</details>
 
-Run `opendeepcool --report` and paste what it prints into a new issue at <https://github.com/dtmarangoni/OpenDeepCool/issues>. It prints:
+## Troubleshooting
 
-- the version, your distribution and kernel, and whether systemd runs;
-- the state of OpenDeepCool's units;
-- the lines of the display service's and the sound helper's journals, and their warnings and errors since the boot;
-- the crashes of OpenDeepCool's programs that `coredumpctl` lists.
+`journalctl -u opendeepcool` shows what the display service did, and why.
 
-Your host name, machine ID, account name and home folder are taken out of it. It sends nothing, writes nothing, and needs no window and no running service, so it works after a crash. Read it before you post it, and remove what you don't want to share.
+- **"Cooler not connected".** Check the display's USB cable. Changes are still saved, and the cooler shows them when it's back.
+- **"Cooler: no access".** The cooler is plugged in, but the udev rule that gives the service access isn't applied yet. Restart the PC; if that doesn't help, reinstall OpenDeepCool.
+- **A mode is greyed out ("Unavailable").** A reading it needs isn't available on this PC. The reason is under the group's heading.
+- **Music shows a silent spectrum.** Run `systemctl --user status opendeepcool-audio`. If it shows `status=217/USER` and "Failed to set up user namespacing", unprivileged user namespaces are off, as on `linux-hardened`. `sudo sysctl kernel.unprivileged_userns_clone=1` turns them on (a file in `/etc/sysctl.d/` keeps it), but that lets every user create user namespaces, which `linux-hardened` turns off on purpose, so it is your choice. The display service doesn't need it.
+- **Start at boot doesn't change.** The note under the switch says why: the password wasn't accepted, or no password dialog could open, because no polkit agent runs in your session. Install an agent, or use the [terminal commands](#turn-it-on-and-off).
 
-Your account must read the system journal for the service's lines: it can if it is in the `systemd-journal`, `adm` or `wheel` group. Where it can't, the report says what to do.
+## Reporting a bug
 
-A program that panics logs a message that names the source file, line and column, which is usually enough to find the fault. The package carries no debug symbols, and there is nothing for you to rebuild.
+Report every bug, crash or wrong reading as an issue at <https://github.com/dtmarangoni/OpenDeepCool/issues>. You need a GitHub account, nothing else. Search the existing issues first, and open one issue per problem.
 
-Don't attach a core dump, which is a copy of the program's memory, or the output of `coredumpctl info`, which prints your account name, host name and machine ID.
+Put in it:
 
-## Development
+1. **What happened, and what you expected.** List the steps that make it happen, and say whether it happens every time.
+2. **What was on.** Name the mode, as the caption under the preview names it (for example "Temperature · CPU + GPU"), and any setting you changed. Describe what the cooler showed, and add a screenshot of the app if it helps.
+3. **Your CPU and GPU**, if a reading is wrong or missing.
+4. **The output of `opendeepcool --report`**, pasted whole. It holds the version, your distribution and kernel, the state of OpenDeepCool's services, their recent journal lines and warnings, and any crash of its programs. It sends nothing, and works even when the service has crashed. It leaves out your host name, machine ID, account name and home folder; read it before you post it, and remove anything you'd rather not share. For the service's lines your account must be in the `systemd-journal`, `adm` or `wheel` group; where it isn't, the report says what to do.
 
-Install the toolchain once per clone with [mise](https://github.com/jdx/mise). It sets up the Rust version pinned in `mise.toml`, with clippy and rustfmt:
+Don't attach a core dump or the output of `coredumpctl info`: they hold your program's memory, account name, host name and machine ID. There is nothing for you to rebuild or debug: the report is enough.
 
-```sh
-mise install
-```
-
-Enable the commit guard once per clone. It's a Rust program (`tools/guard/`) that git starts at every commit and push. It rejects vendor files, DeepCreative code, binary files and another identity than the GitHub no-reply address, and it runs the checks below whenever a commit touches code or a document the tests read, such as the spec's frames, its D-Bus contract or this README:
-
-```sh
-git config core.hooksPath .githooks
-```
-
-Build, test, lint, format and document the workspace; the documentation is built with warnings as errors, private items included:
-
-```sh
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo fmt --all --check
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
-```
-
-`cargo run -p odc-oracle -- docs/spec/frames` rebuilds the expected frames from the spec's rules. The tests on the real cooler need access to it without root, and so do the tests that read the CPU's power counter: `cargo run -p odc-dev -- setup` sets both up with one `pkexec` step, `check` reports them and `teardown` removes them. `cargo run -p odc-e2e` then runs the end-to-end checks, on the real cooler when one is attached.
-
-While the Arch package is installed, `odc-dev setup` refuses and changes nothing, because the development copy's files in `/etc` would override the package's, and the package's removal would delete them: remove the package first with `sudo pacman -R opendeepcool`. `odc-dev setup --test-access` then gives the tests what they need from the installed package, with one `pkexec` step: your account in the package's group, and the reconnect rule. `odc-dev check` and `teardown` follow whichever is installed.
-
-From Phase 7, `odc-dev setup` also builds a development copy of the display service and installs it as `opendeepcool.service`, enabled at boot. It drives the cooler from then on, as the finished app will, and starts with `--dev`, which adds the test session the end-to-end checks use. Until the settings app exists (Phase 10), change its mode, unit and rotation over D-Bus, and read its journal:
-
-```sh
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetMode u 4
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetMode u 7
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetTemperatureUnit s fahrenheit
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetMode u 10
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetRotation y 1
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 GetState
-journalctl -u opendeepcool
-```
-
-From Phase 9, `odc-dev setup` also installs the sound helper `opendeepcool-audio` as a user unit enabled for every user, so it starts at each login. While the display shows a Music mode (13–16 or 18–26), it hands the service the sound of the session's default output through PipeWire's `pw-record`; in every other mode it captures nothing and only waits. Check it, show the full-screen spectrum and turn its peak dots off:
-
-```sh
-systemctl --user status opendeepcool-audio
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetMode u 13
-busctl call io.github.dtmarangoni.OpenDeepCool1 /io/github/dtmarangoni/OpenDeepCool1 \
-  io.github.dtmarangoni.OpenDeepCool1 SetMusicPeaks b false
-```
-
-From Phase 10, `odc-dev setup` also installs the settings app `opendeepcool` with its launcher entry and icon under `/usr/local`, so the launcher lists OpenDeepCool; `odc-dev teardown` removes them with the rest. `cargo run -p odc-app` starts the app being built, against the dev service on the system bus. It follows the current Omarchy theme live, with your own `~/.config/omarchy/shell.toml` merged over the theme's as Omarchy's shell merges them, and uses its own default theme elsewhere. Besides `--report` ([Reporting a crash](#reporting-a-crash)), its six flags are for the tests only: `--service-address` points it at a fake service on a private bus, `--omarchy-state` at another theme folder, `--omarchy-config` at another folder in place of `~/.config/omarchy` (given another test flag without it, the app reads no `shell.toml` of yours), `--frame-log` makes it write each preview frame it receives to a file, and `--user-bus-address` and `--pkexec` point its Start at boot switch at a fake systemd and a fake `pkexec`. `cargo test -p odc-app --features weston-tests` runs its widget tests in a headless weston (it needs `weston`), and `cargo run -p odc-e2e -- --only app` drives the real app through the accessibility interface (AT-SPI), against a fake service and, where the dev service runs, against that too; nothing appears on your screen.
-
-`cargo run -p odc-e2e -- --only service` drives the dev service through each drawn mode, in each unit it shows, and each scenario it can be driven through, unattended. It tests the installed copy, so run `odc-dev setup` again after changing the service or what it links. `--only display` writes each drawn mode's examples straight to the cooler, from the code just built, and `--modes 7-9` limits either to some modes. `--only music` plays a test tone into a virtual output, checks what the cooler shows for it, and measures the delay from sound to frame. `--only baseline` measures its CPU and memory use over 10 minutes, and `--attended` is an optional tour to watch on the cooler.
+Each confirmed bug gets a test that reproduces it and a fix, and the fix ships in the next release, listed in the [changelog](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE)
+OpenDeepCool is free software under the [MIT license](LICENSE).
+
+## Development
+
+Building from source, the tests and the project's documents: [docs/development.md](docs/development.md).
